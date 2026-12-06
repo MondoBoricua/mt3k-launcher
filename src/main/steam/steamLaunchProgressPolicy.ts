@@ -164,10 +164,13 @@ function applyEvent(
     case 'client-restart':
       // Steam renumbers actions per client session; nothing earlier applies.
       return { ...withoutAction(state), retiredThrough: undefined }
-    case 'exec':
-      // A new launch command opens a new action scope; Steam may also have
-      // restarted and renumbered its actions.
-      return { ...withoutAction(touched), actionSeen: true }
+    case 'exec': {
+      // A new launch command opens a new action scope. The current action is
+      // retired even if it never finished, so its late notifications cannot
+      // revive the wait; only a client restart clears retired IDs.
+      const retired = touched.actionId === undefined ? touched : retire(touched, touched.actionId)
+      return { ...withoutAction(retired), actionSeen: true }
+    }
     case 'process-added':
       return { ...touched, actionSeen: true }
     case 'task': {
