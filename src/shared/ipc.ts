@@ -1,6 +1,8 @@
 import type { Language } from './language'
 import type { OledCareMode } from './oledCarePolicy'
+import type { RommAuthMode, RommErrorCode } from './rommPolicy'
 export type { Language } from './language'
+export type { RommAuthMode, RommErrorCode } from './rommPolicy'
 export type { CustomLauncherMusic, LauncherMusicSource } from './launcherMusic'
 export type { NativeControllerInputSnapshot } from './steamController'
 export type {
@@ -568,6 +570,10 @@ export interface OrbitSettings {
   /** Explicit emulator choice per ROM system. Missing entries use automatic detection. */
   retroSystemEmulators: Partial<Record<RetroSystemId, string>>
   retroAchievementsUsername?: string
+  /** RomM self-hosted ROM server integration. Off by default. */
+  rommEnabled?: boolean
+  /** Validated http(s) base URL for the user's RomM server (never embeds credentials). */
+  rommServerUrl?: string
   playstationRemotePlayPreference: PlayStationRemotePlayPreference
   hardwareControlEnabled: boolean
   hardwareControlButton: HardwareControlButton
@@ -642,6 +648,94 @@ export interface EpicAccount {
 export interface RetroAchievementsCredentialStatus {
   /** True only when the main process can decrypt a stored Web API key. */
   configured: boolean
+}
+
+export interface RommCredentialStatus {
+  /** True only when the main process can decrypt stored RomM credentials via safeStorage. */
+  configured: boolean
+  authMode?: RommAuthMode
+  /** Non-secret username shown for Basic Auth status; passwords and tokens never leave main. */
+  username?: string
+  secureStorageAvailable: boolean
+}
+
+export type RommCredentialInput =
+  | { authMode: 'token'; token: string }
+  | { authMode: 'basic'; username: string; password: string }
+
+export interface RommConnectionTestInput {
+  serverUrl?: string
+  authMode?: RommAuthMode
+  token?: string
+  username?: string
+  password?: string
+}
+
+export type RommConnectionTestResult =
+  | {
+      ok: true
+      serverVersion?: string
+      platformCount: number
+      mappedPlatformCount: number
+      romCount: number
+    }
+  | {
+      ok: false
+      errorCode: RommErrorCode
+      message: string
+    }
+
+export type RommConnectionState =
+  | 'disabled'
+  | 'unconfigured'
+  | 'idle'
+  | 'syncing'
+  | 'connected'
+  | 'error'
+
+export interface RommStatus {
+  enabled: boolean
+  serverUrl?: string
+  state: RommConnectionState
+  credentialStatus: RommCredentialStatus
+  serverVersion?: string
+  platformCount: number
+  mappedPlatformCount: number
+  romCount: number
+  remoteOnlyCount: number
+  deduplicatedCount: number
+  lastSyncedAt?: number
+  lastError?: string
+  lastErrorCode?: RommErrorCode
+}
+
+export type RommDownloadPhase =
+  | 'starting'
+  | 'downloading'
+  | 'verifying'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+
+export interface RommDownloadProgress {
+  gameId: string
+  romId: number
+  systemId: RetroSystemId
+  fileName: string
+  phase: RommDownloadPhase
+  receivedBytes: number
+  totalBytes?: number
+  error?: string
+  errorCode?: RommErrorCode
+}
+
+export interface RommDownloadResult {
+  gameId: string
+  romId: number
+  systemId: RetroSystemId
+  filePath: string
+  fileSizeBytes: number
+  snapshot: LibrarySnapshot
 }
 
 export type PlayStationLoginStatus =
@@ -1303,6 +1397,18 @@ export type RetroAchievementMatch =
   | 'not-configured'
   | 'unsupported'
 
+export interface RetroRommInfo {
+  serverIdentity?: string
+  romId: number
+  platformId: number
+  platformSlug: string
+  fileName: string
+  fileSizeBytes: number
+  multiFile: boolean
+  /** True when the ROM is only on RomM and must be downloaded before launching. */
+  remoteOnly: boolean
+}
+
 export interface RetroGameConfig {
   romPath: string
   sourceDirectory: string
@@ -1317,6 +1423,7 @@ export interface RetroGameConfig {
   retroAchievementsHash?: string
   retroAchievementsGameId?: number
   retroAchievementsMatch: RetroAchievementMatch
+  romm?: RetroRommInfo
 }
 
 export interface DetectedRetroEmulator {
@@ -1577,6 +1684,7 @@ export type LibraryDetectionMethod =
   | 'rom-folders'
   | 'emulator-installations'
   | 'retroachievements-hash'
+  | 'romm-server'
   | 'cached-data'
 export type LibraryProviderIssue =
   | 'not-connected'
@@ -2042,6 +2150,14 @@ export const IPC = {
   retroAchievementsCredentialGet: 'retro-achievements:credential:get',
   retroAchievementsCredentialSet: 'retro-achievements:credential:set',
   retroAchievementsCredentialClear: 'retro-achievements:credential:clear',
+  rommStatusGet: 'romm:status:get',
+  rommCredentialsGet: 'romm:credentials:get',
+  rommCredentialsSet: 'romm:credentials:set',
+  rommCredentialsClear: 'romm:credentials:clear',
+  rommTestConnection: 'romm:test-connection',
+  rommDownloadRom: 'romm:download-rom',
+  rommDownloadCancel: 'romm:download-cancel',
+  rommDownloadProgress: 'romm:download-progress',
   profileAvatarGetCustom: 'profile-avatar:custom:get',
   profileAvatarSelectCustom: 'profile-avatar:custom:select',
   homeWallpaperGet: 'home-wallpaper:get',

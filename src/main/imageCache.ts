@@ -33,6 +33,7 @@ import {
   discoverExactStoreArtwork,
   discoverLibretroArtwork
 } from './artworkFallback'
+import { rommService } from './retro/rommService'
 import {
   artworkIdentitySignature,
   automaticArtworkQuality,
@@ -412,14 +413,36 @@ async function downloadValidated(
 ): Promise<ArtworkNetworkAttempt<ValidatedImage>> {
   try {
     const parsedUrl = new URL(remoteUrl)
-    if (parsedUrl.protocol !== 'https:' || parsedUrl.username || parsedUrl.password) {
+    const rommAuth = rommService.getAuthorizedImageFetchConfig(parsedUrl)
+    const allowedProtocol =
+      parsedUrl.protocol === 'https:' ||
+      (rommAuth !== null && parsedUrl.protocol === 'http:')
+    if (!allowedProtocol || parsedUrl.username || parsedUrl.password) {
       return { state: 'missing' }
     }
     const scope = `artwork:${parsedUrl.hostname.toLowerCase()}`
     return runArtworkNetworkAttempt<ValidatedImage>(scope, async () => {
-      const response = await fetchWithElectronNet(parsedUrl, {
-        signal: AbortSignal.timeout(ASSET_TIMEOUT_MS)
-      })
+      let currentUrl = parsedUrl
+      let response: Response | undefined
+      const maxRedirects = rommAuth ? 3 : 0
+      for (let hop = 0; hop <= maxRedirects; hop += 1) {
+        response = await fetchWithElectronNet(currentUrl, {
+          headers: rommAuth?.headers,
+          redirect: rommAuth ? 'manual' : 'follow',
+          signal: AbortSignal.timeout(ASSET_TIMEOUT_MS)
+        })
+        if (rommAuth && response.status >= 300 && response.status < 400) {
+          const location = response.headers.get('location')
+          await discardResponse(response)
+          if (!location || hop >= maxRedirects) return { state: 'missing' }
+          const nextUrl = new URL(location, currentUrl)
+          if (nextUrl.origin !== parsedUrl.origin) return { state: 'missing' }
+          currentUrl = nextUrl
+          continue
+        }
+        break
+      }
+      if (!response) return { state: 'missing' }
       if (!response.ok) {
         await discardResponse(response)
         return { state: isTransientArtworkStatus(response.status) ? 'unavailable' : 'missing' }
@@ -717,7 +740,9 @@ function remoteProviderMetadataCandidates(
   game: LibraryGame,
   orientation: ImageOrientation
 ): string[] {
-  return providerMetadataCandidates(game, orientation).filter((url) => url.startsWith('https://'))
+  return providerMetadataCandidates(game, orientation).filter(
+    (url) => url.startsWith('https://') || (url.startsWith('http://') && rommService.isAuthorizedRommUrl(url))
+  )
 }
 
 function localProviderMetadataFallbackCandidates(
@@ -731,7 +756,9 @@ function remoteProviderMetadataFallbackCandidates(
   game: LibraryGame,
   orientation: ImageOrientation
 ): string[] {
-  return providerMetadataFallbackCandidates(game, orientation).filter((url) => url.startsWith('https://'))
+  return providerMetadataFallbackCandidates(game, orientation).filter(
+    (url) => url.startsWith('https://') || (url.startsWith('http://') && rommService.isAuthorizedRommUrl(url))
+  )
 }
 
 class ArtworkService extends EventEmitter {

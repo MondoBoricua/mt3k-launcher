@@ -1,3 +1,5 @@
+import { ROMM_SOURCE_DIRECTORY } from '@shared/rommPolicy'
+import { diagnosticLog } from '../diagnosticLogStartup'
 import { EventEmitter } from 'node:events'
 import type { BrowserWindow } from 'electron'
 import Store from 'electron-store'
@@ -25,7 +27,9 @@ import {
   type RetroEmulatorDownloadInput,
   type RetroEmulatorDownloadResult,
   type RetroSystemDirectoryResult,
-  type RetroSystemId
+  type RetroSystemId,
+  type RommDownloadProgress,
+  type RommDownloadResult
 } from '@shared/ipc'
 import { completionTimesService } from '../completionTimes'
 import { artworkService } from '../imageCache'
@@ -47,6 +51,7 @@ import { customArtworkService } from '../customArtwork'
 import { projectLibraryVisibility } from '@shared/libraryVisibility'
 import { retroLibraryService } from '../retro/retroLibrary'
 import { retroSetupService } from '../retro/retroSetup'
+import { rommService } from '../retro/rommService'
 import { gogLibraryService } from '../gog/gogLibrary'
 import { eaLibraryService } from '../ea/eaLibrary'
 import { ubisoftLibraryService } from '../ubisoft/ubisoftLibrary'
@@ -471,11 +476,22 @@ export class UnifiedLibraryService extends EventEmitter {
     return retroLibraryService.getStatus()
   }
 
-  async refreshRetroLibrary(): Promise<RetroLibraryResult> {
-    const status = await retroLibraryService.refresh()
-    artworkService.syncProvider(gameRepository.getGamesByProvider('retro'), 'retro')
-    this.emitSnapshot()
-    return { snapshot: this.getSnapshot(), status }
+  async refreshRetroLibrary(invalidateRomm = false): Promise<RetroLibraryResult> {
+    try {
+      if (invalidateRomm) {
+        rommService.invalidateConnection()
+        gameRepository.removeRetroSource(ROMM_SOURCE_DIRECTORY)
+      }
+      const pending = retroLibraryService.refresh(invalidateRomm)
+      if (invalidateRomm) this.emitSnapshot()
+      const status = await pending
+      artworkService.syncProvider(gameRepository.getGamesByProvider('retro'), 'retro')
+      this.emitSnapshot()
+      return { snapshot: this.getSnapshot(), status }
+    } catch (error) {
+      void diagnosticLog.write('warn', '[retro] Library refresh failed unexpectedly')
+      throw error
+    }
   }
 
   async addRetroLibraryDirectory(mainWindow: BrowserWindow): Promise<RetroLibraryResult | null> {
@@ -490,6 +506,29 @@ export class UnifiedLibraryService extends EventEmitter {
     const status = await retroLibraryService.removeDirectory(directory)
     this.emitSnapshot()
     return { snapshot: this.getSnapshot(), status }
+  }
+
+  async downloadRommRom(
+    gameId: string,
+    onProgress: (progress: RommDownloadProgress) => void
+  ): Promise<RommDownloadResult> {
+    const game = gameRepository.getGame(gameId)
+    if (!game || game.provider !== 'retro' || !game.retro?.romm?.remoteOnly) {
+      throw new Error('Downloadable RomM ROM is not available')
+    }
+    const systemId = game.retro.systemId
+    const downloaded = await rommService.downloadRom(game, onProgress)
+    await retroLibraryService.refresh()
+    artworkService.syncProvider(gameRepository.getGamesByProvider('retro'), 'retro')
+    this.emitSnapshot()
+    return {
+      gameId,
+      romId: downloaded.romId,
+      systemId,
+      filePath: downloaded.filePath,
+      fileSizeBytes: downloaded.fileSizeBytes,
+      snapshot: this.getSnapshot()
+    }
   }
 
   ensureRetroSystemDirectory(systemId: RetroSystemId): Promise<RetroSystemDirectoryResult> {

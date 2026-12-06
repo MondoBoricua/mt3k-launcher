@@ -32,6 +32,13 @@ import {
   matchRetroAchievementHashes
 } from './retroAchievements'
 import { managedEmulatorDirectories, managedRetroCoreDirectories } from './retroManagedPaths'
+import {
+  ROMM_SOURCE_DIRECTORY,
+  reconcileLocalAndRommRoms,
+  rommRemoteProviderGameId,
+  type RommRemoteRom
+} from '@shared/rommPolicy'
+import { rommService } from './rommService'
 
 const MAX_SCAN_DEPTH = 8
 const MAX_SCANNED_ENTRIES = 25_000
@@ -71,6 +78,7 @@ export interface RetroGameRecordInput {
   providerGameId: string
   name: string
   installDir: string
+  installed?: boolean
   metadata: GameMetadata
   retro: RetroGameConfig
 }
@@ -637,11 +645,21 @@ function durableRomId(romPath: string): string {
 function metadataForMatch(
   iconUrl: string | undefined,
   achievementCount: number | undefined,
-  matched: boolean
+  matched: boolean,
+  romm?: Pick<RommRemoteRom, 'coverUrl' | 'summary'>
 ): GameMetadata {
+  const vertical = romm?.coverUrl ? [romm.coverUrl] : undefined
+  const icon = iconUrl ? [iconUrl] : undefined
   return {
     iconUrl,
-    artwork: iconUrl ? { icon: [iconUrl] } : undefined,
+    summary: romm?.summary,
+    artwork:
+      vertical || icon
+        ? {
+            ...(vertical ? { vertical } : {}),
+            ...(icon ? { icon } : {})
+          }
+        : undefined,
     achievementCount,
     features: matched ? ['RetroAchievements'] : undefined
   }
@@ -660,6 +678,7 @@ function cloneStatus(status: RetroLibraryStatus): RetroLibraryStatus {
 }
 
 export class RetroLibraryService {
+  private refreshGeneration = 0
   private refreshInFlight: Promise<RetroLibraryStatus> | null = null
   private status: RetroLibraryStatus = {
     state: 'idle',
@@ -676,35 +695,47 @@ export class RetroLibraryService {
   getProviderStatus(): LibraryProviderStatus {
     const counts = gameRepository.getProviderCounts('retro')
     const hasConfiguredDirectories = settingsStore.store.retroRomDirectories.length > 0
+    const rommEnabled = rommService.isEnabled()
+    const rommStatus = rommService.getStatus()
     const hasMissingDirectory = this.status.directories.some((directory) => directory.state !== 'ready')
     const hasScanIssue = this.status.directories.some((directory) => Boolean(directory.issue))
-    const hasLaunchableGame = gameRepository
-      .getGamesByProvider('retro')
-      .some((game) => Boolean(game.retro?.emulatorPath && game.retro.romPath))
+    const retroGames = gameRepository.getGamesByProvider('retro')
+    const hasLaunchableGame = retroGames.some((game) =>
+      Boolean(game.installed && game.retro?.emulatorPath && game.retro.romPath)
+    )
+    const installableCount = retroGames.filter(
+      (game) => !game.installed && Boolean(game.retro?.romm?.remoteOnly)
+    ).length
+    const hasInstalledGames = retroGames.some((game) => game.installed)
+    const rommHasError = rommEnabled && rommStatus.state === 'error'
     return {
       provider: 'retro',
       state:
         this.status.state === 'scanning'
           ? 'scanning'
-          : !hasConfiguredDirectories
+          : !hasConfiguredDirectories && !rommEnabled
             ? 'idle'
-            : hasMissingDirectory || hasScanIssue || (counts.gameCount > 0 && !hasLaunchableGame)
+            : hasMissingDirectory ||
+                hasScanIssue ||
+                rommHasError ||
+                (hasInstalledGames && !hasLaunchableGame)
               ? 'partial'
               : 'ready',
       connection: 'automatic',
       methods: [
         'rom-folders',
         'emulator-installations',
-        ...(hasRetroAchievementsCredentials() ? ['retroachievements-hash' as const] : [])
+        ...(hasRetroAchievementsCredentials() ? ['retroachievements-hash' as const] : []),
+        ...(rommEnabled ? ['romm-server' as const] : [])
       ],
       ...counts,
-      installableCount: 0,
+      installableCount,
       lastCheckedAt: this.status.scannedAt,
       issue: hasMissingDirectory
         ? 'rom-source-unavailable'
-        : hasScanIssue
+        : hasScanIssue || rommHasError
           ? 'source-unavailable'
-          : counts.gameCount > 0 && !hasLaunchableGame
+          : hasInstalledGames && !hasLaunchableGame
             ? 'emulator-missing'
             : undefined
     }
@@ -743,22 +774,42 @@ export class RetroLibraryService {
     return this.refresh()
   }
 
-  refresh(): Promise<RetroLibraryStatus> {
+  refresh(invalidate = false): Promise<RetroLibraryStatus> {
+    if (invalidate) this.refreshGeneration++
     if (this.refreshInFlight) return this.refreshInFlight
     this.status = { ...this.status, state: 'scanning' }
-    const request = this.doRefresh().finally(() => {
-      if (this.refreshInFlight === request) this.refreshInFlight = null
-    })
+    const refresh = async (): Promise<RetroLibraryStatus> => {
+      try {
+        for (;;) {
+          const generation = this.refreshGeneration
+          try {
+            const result = await this.doRefresh(generation)
+            if (generation === this.refreshGeneration) return result
+          } catch (error) {
+            // An invalidation must get its own refresh even if the old scan failed.
+            if (generation === this.refreshGeneration) throw error
+          }
+        }
+      } finally {
+        this.refreshInFlight = null
+      }
+    }
+    const request = refresh()
     this.refreshInFlight = request
     return request
   }
 
-  private async doRefresh(): Promise<RetroLibraryStatus> {
+  private async doRefresh(generation: number): Promise<RetroLibraryStatus> {
     const configuredDirectories = [...new Set(settingsStore.store.retroRomDirectories.map((path) => path.trim()).filter(Boolean))]
     const emulatorSelections = settingsStore.store.retroSystemEmulators ?? {}
-    const [emulators, scans] = await Promise.all([
+    const rommEnabled = rommService.isEnabled()
+    const serverIdentity = rommService.getServerIdentity()
+    const [emulators, scans, rommSync] = await Promise.all([
       detectEmulators(),
-      Promise.all(configuredDirectories.map((directory) => scanDirectory(directory)))
+      Promise.all(configuredDirectories.map((directory) => scanDirectory(directory))),
+      rommEnabled
+        ? rommService.syncCatalog()
+        : Promise.resolve({ ok: false, platforms: [], roms: [] as RommRemoteRom[] })
     ])
     const roms = scans.flatMap((scan) => scan.roms)
     const credentialsConfigured = hasRetroAchievementsCredentials()
@@ -776,11 +827,32 @@ export class RetroLibraryService {
     )
     const matches = credentialsConfigured ? await matchRetroAchievementHashes(hashTargets) : []
     const matchesByHash = new Map(matches.map((match) => [`${match.systemId}:${match.hash}`, match]))
+    if (generation !== this.refreshGeneration) return this.getStatus()
+    const localIds = roms.map((rom) => durableRomId(rom.romPath))
+    const reconciled = rommEnabled && rommSync.ok
+      ? reconcileLocalAndRommRoms(
+          roms.map((rom, index) => ({
+            providerGameId: localIds[index],
+            romPath: rom.romPath,
+            systemId: rom.systemId,
+            fallbackName: rom.fallbackName,
+            retroAchievementsHash: hashes[index]
+          })),
+          rommSync.roms
+        )
+      : { localEnrichments: new Map<string, RommRemoteRom>(), remoteOnly: [] as RommRemoteRom[], deduplicatedCount: 0 }
+    if (rommEnabled && rommSync.ok) {
+      rommService.recordReconciliationCounts(reconciled.remoteOnly.length, reconciled.deduplicatedCount)
+    } else if (!rommEnabled) {
+      rommService.resetDisabledState()
+    }
+
     let matchedAchievementsCount = 0
-    const records: RetroGameRecordInput[] = roms.map((rom, index) => {
+    const localRecords: RetroGameRecordInput[] = roms.map((rom, index) => {
       const system = retroSystemById(rom.systemId)
       const hash = hashes[index]
       const match = hash ? matchesByHash.get(`${rom.systemId}:${hash}`) : undefined
+      const rommMatch = reconciled.localEnrichments.get(localIds[index])
       const achievementMatch: RetroAchievementMatch = !credentialsConfigured
         ? 'not-configured'
         : !hash
@@ -798,13 +870,15 @@ export class RetroLibraryService {
       )
       const corePath = emulator?.corePaths[rom.systemId]
       return {
-        providerGameId: durableRomId(rom.romPath),
+        providerGameId: localIds[index],
         name: match?.game?.title ?? rom.fallbackName,
         installDir: dirname(rom.romPath),
+        installed: true,
         metadata: metadataForMatch(
           match?.game?.iconUrl,
           match?.game?.achievementCount,
-          achievementMatch === 'matched'
+          achievementMatch === 'matched',
+          rommMatch
         ),
         retro: {
           romPath: rom.romPath,
@@ -817,26 +891,92 @@ export class RetroLibraryService {
           corePath,
           retroAchievementsHash: hash,
           retroAchievementsGameId: match?.game?.id,
-          retroAchievementsMatch: achievementMatch
+          retroAchievementsMatch: achievementMatch,
+          romm: rommMatch
+            ? {
+                serverIdentity,
+                romId: rommMatch.id,
+                platformId: rommMatch.platformId,
+                platformSlug: rommMatch.platformSlug,
+                fileName: rommMatch.fsName,
+                fileSizeBytes: rommMatch.fsSizeBytes,
+                multiFile: rommMatch.multiFile,
+                remoteOnly: false
+              }
+            : undefined
         }
       }
     })
+
+    const remoteRecords: RetroGameRecordInput[] = reconciled.remoteOnly.map((remote) => {
+      const system = retroSystemById(remote.systemId)
+      const emulator = selectRetroEmulator(
+        remote.systemId,
+        emulators,
+        emulatorSelections[remote.systemId]
+      )
+      const corePath = emulator?.corePaths[remote.systemId]
+      return {
+        providerGameId: rommRemoteProviderGameId(remote.id, serverIdentity!),
+        name: remote.name,
+        installDir: '',
+        installed: false,
+        metadata: metadataForMatch(undefined, undefined, false, remote),
+        retro: {
+          romPath: '',
+          sourceDirectory: ROMM_SOURCE_DIRECTORY,
+          systemId: remote.systemId,
+          systemName: system.name,
+          emulatorId: emulator?.id,
+          emulatorName: emulator?.name,
+          emulatorPath: emulator?.executablePath,
+          corePath,
+          retroAchievementsGameId: remote.raId,
+          retroAchievementsHash: remote.raHash,
+          retroAchievementsMatch: remote.raId
+            ? 'matched'
+            : credentialsConfigured
+              ? 'unmatched'
+              : 'not-configured',
+          romm: {
+            serverIdentity,
+            romId: remote.id,
+            platformId: remote.platformId,
+            platformSlug: remote.platformSlug,
+            fileName: remote.fsName,
+            fileSizeBytes: remote.fsSizeBytes,
+            multiFile: remote.multiFile,
+            remoteOnly: true
+          }
+        }
+      }
+    })
+
+    const records = [...localRecords, ...remoteRecords]
     const authoritativeRoots = scans
       .filter((scan) => scan.directory.state === 'ready' && !scan.directory.issue)
       .map((scan) => scan.directory.path)
+    // Also remove legacy or foreign-server records when a replacement sync fails.
+    if (!rommEnabled || rommSync.ok || gameRepository.getGamesByProvider('retro').some((game) =>
+      game.retro?.romm?.remoteOnly && game.retro.romm.serverIdentity !== serverIdentity
+    )) {
+      authoritativeRoots.push(ROMM_SOURCE_DIRECTORY)
+    }
     const unavailableRoots = scans
       .filter((scan) => scan.directory.state !== 'ready')
       .map((scan) => scan.directory.path)
     gameRepository.applyRetroLibraryDelta(records, authoritativeRoots, unavailableRoots)
 
-    const hasPartialScan = scans.some(
-      (scan) => scan.directory.state !== 'ready' || Boolean(scan.directory.issue)
-    )
+    const hasPartialScan =
+      scans.some((scan) => scan.directory.state !== 'ready' || Boolean(scan.directory.issue)) ||
+      (rommEnabled && !rommSync.ok)
     this.status = {
       state:
-        configuredDirectories.length === 0
+        configuredDirectories.length === 0 && !rommEnabled
           ? 'idle'
-          : scans.every((scan) => scan.directory.state !== 'ready')
+          : configuredDirectories.length > 0 &&
+              scans.every((scan) => scan.directory.state !== 'ready') &&
+              !(rommEnabled && rommSync.ok)
             ? 'error'
             : hasPartialScan
               ? 'partial'

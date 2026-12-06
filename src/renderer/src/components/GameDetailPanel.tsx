@@ -37,8 +37,10 @@ import type {
   GameAchievementsSnapshot,
   GameCompletionTimes,
   LauncherDownloadPhase,
-  LibraryGame
+  LibraryGame,
+  RommDownloadProgress
 } from '@shared/ipc'
+import { isRommRemoteGame } from '@shared/rommPolicy'
 import { retroLaunchArguments } from '@shared/retroSystems'
 import { GameImage } from './GameImage'
 import type { GameTrailer } from '@shared/gameTrailer'
@@ -166,7 +168,11 @@ export function GameDetailPanel({ game }: Props): JSX.Element {
   const achievementsSupported =
     game.provider === 'steam' || game.provider === 'retro' || game.provider === 'xbox'
   const closeGame = useGameDetailStore((state) => state.closeGame)
+  const openGame = useGameDetailStore((state) => state.openGame)
   const preferredAction = useGameDetailStore((state) => state.preferredAction)
+  const [rommDownload, setRommDownload] = useState<RommDownloadProgress | null>(null)
+  const [rommDownloadBusy, setRommDownloadBusy] = useState(false)
+  const [rommDownloadError, setRommDownloadError] = useState<string | null>(null)
   const launch = useLaunchGame()
   const detailRootRef = useRef<HTMLDivElement>(null)
   const returnFocusRef = useRef<HTMLElement | null>(null)
@@ -525,24 +531,87 @@ export function GameDetailPanel({ game }: Props): JSX.Element {
   const completionAvailable = completionTimes?.state === 'available'
   const local = game.provider === 'local' ? game.local : undefined
   const retro = game.provider === 'retro' ? game.retro : undefined
+  const isRommRemote = isRommRemoteGame(game)
   const retroDefaultArguments = useMemo(() => {
-    if (!retro) return undefined
+    if (!retro || isRommRemote) return undefined
     try {
       return retroLaunchArguments({ ...retro, launchArguments: undefined })
     } catch {
       return [retro.romPath]
     }
-  }, [retro])
+  }, [retro, isRommRemote])
   const retroEffectiveArguments = useMemo(() => {
-    if (!retro) return undefined
+    if (!retro || isRommRemote) return undefined
     try {
       return retroLaunchArguments(retro)
     } catch {
       return retroDefaultArguments
     }
-  }, [retro, retroDefaultArguments])
-  const retroLaunchCommand = formatWindowsArguments(retroEffectiveArguments)
-  const retroLaunchUnavailable = Boolean(retro && (!game.installed || !retro.emulatorPath))
+  }, [retro, isRommRemote, retroDefaultArguments])
+  const retroLaunchCommand = isRommRemote ? undefined : formatWindowsArguments(retroEffectiveArguments)
+  const retroLaunchUnavailable = Boolean(retro && !isRommRemote && (!game.installed || !retro.emulatorPath))
+
+  useEffect(() => {
+    if (!isRommRemote) return
+    setRommDownload(null)
+    setRommDownloadBusy(false)
+    setRommDownloadError(null)
+    return window.api.romm.onDownloadProgress((progress) => {
+      if (progress.gameId !== game.id) return
+      setRommDownload(progress)
+      if (progress.phase === 'failed') {
+        setRommDownloadError(
+          progress.errorCode === 'already-exists'
+            ? t('details.romm.alreadyExists')
+            : progress.errorCode === 'size-mismatch'
+              ? t('details.romm.sizeMismatch')
+              : t('details.romm.downloadFailed')
+        )
+      }
+    })
+  }, [game.id, isRommRemote, t])
+
+  const handleRommDownload = async (): Promise<void> => {
+    if (!isRommRemote || rommDownloadBusy) return
+    setRommDownloadBusy(true)
+    setRommDownloadError(null)
+    try {
+      const result = await window.api.romm.downloadRom(game.id)
+      useLibraryStore.getState().applySnapshot(result.snapshot)
+      notify({
+        tone: 'success',
+        titleKey: 'details.romm.downloadCompleteTitle',
+        messageKey: 'details.romm.downloadCompleteBody',
+        vars: { game: game.name },
+        force: true,
+        replace: true
+      })
+      const downloadedLocal = result.snapshot.games.find(
+        (candidate) =>
+          candidate.provider === 'retro' &&
+          candidate.installed &&
+          (candidate.retro?.romm?.romId === result.romId ||
+            candidate.retro?.romPath.toLocaleLowerCase('en-US') ===
+              result.filePath.toLocaleLowerCase('en-US'))
+      )
+      if (downloadedLocal) {
+        openGame(downloadedLocal.id)
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      if (/cancel/iu.test(message)) {
+        setRommDownload(null)
+      } else if (/already exists/iu.test(message)) {
+        setRommDownloadError(t('details.romm.alreadyExists'))
+      } else if (/size mismatch/iu.test(message)) {
+        setRommDownloadError(t('details.romm.sizeMismatch'))
+      } else {
+        setRommDownloadError(t('details.romm.downloadFailed'))
+      }
+    } finally {
+      setRommDownloadBusy(false)
+    }
+  }
   const lastBackupLabel =
     backupFeedback === 'failed' || local?.lastBackupState === 'failed'
       ? t('details.backupFailed')
@@ -556,6 +625,10 @@ export function GameDetailPanel({ game }: Props): JSX.Element {
         : t('details.backupNever')
 
   const handleLaunch = async (): Promise<void> => {
+    if (isRommRemote) {
+      await handleRommDownload()
+      return
+    }
     if (retroLaunchUnavailable) return
     if (installationActive && downloadActivity) {
       openDownloadCenter(downloadActivity.id)
@@ -849,7 +922,7 @@ export function GameDetailPanel({ game }: Props): JSX.Element {
     }
   }
 
-  if (local || retro) {
+  if (local || (retro && !isRommRemote)) {
     manageActions.push({
       id: 'launch-options',
       label: t('details.launchOptions'),
@@ -1073,6 +1146,14 @@ export function GameDetailPanel({ game }: Props): JSX.Element {
                           {t('details.installed')}
                         </span>
                       )}
+                      {isRommRemote && (
+                        <span
+                          data-romm-detail-badge="true"
+                          className="rounded-full border border-accent/25 bg-accent/15 px-2 py-1 text-accent"
+                        >
+                          {t('library.romm.onRomm')}
+                        </span>
+                      )}
                       {fsr4Eligible ? <Fsr4LiteBadge view={fsr4.view} /> : null}
                       {geForceNowMatch && (
                         <span className="flex items-center gap-1.5 rounded-full border border-[#9ee34b]/25 bg-[#76b900]/15 px-2 py-1 text-[#b7f16f]">
@@ -1204,17 +1285,19 @@ export function GameDetailPanel({ game }: Props): JSX.Element {
                         {retro.emulatorName ?? t('details.retroMissingEmulator')}
                       </p>
                       <p className="mt-1 text-[10px] text-white/45">
-                        {t(
-                          retro.retroAchievementsMatch === 'matched'
-                            ? 'details.retroAchievementsMatched'
-                            : retro.retroAchievementsMatch === 'not-configured'
-                              ? 'details.retroAchievementsSetup'
-                              : retro.retroAchievementsMatch === 'unmatched'
-                                ? 'details.retroAchievementsUnmatched'
-                                : retro.retroAchievementsMatch === 'unavailable'
-                                  ? 'details.retroAchievementsUnavailable'
-                                  : 'details.retroAchievementsUnsupported'
-                        )}
+                        {isRommRemote && retro.romm
+                          ? t('details.romm.remoteInfo', { file: retro.romm.fileName })
+                          : t(
+                              retro.retroAchievementsMatch === 'matched'
+                                ? 'details.retroAchievementsMatched'
+                                : retro.retroAchievementsMatch === 'not-configured'
+                                  ? 'details.retroAchievementsSetup'
+                                  : retro.retroAchievementsMatch === 'unmatched'
+                                    ? 'details.retroAchievementsUnmatched'
+                                    : retro.retroAchievementsMatch === 'unavailable'
+                                      ? 'details.retroAchievementsUnavailable'
+                                      : 'details.retroAchievementsUnsupported'
+                            )}
                       </p>
                       {retroLaunchCommand && (
                         <p
@@ -1341,13 +1424,75 @@ export function GameDetailPanel({ game }: Props): JSX.Element {
               </section>
             )}
 
+            {isRommRemote && (rommDownloadBusy || rommDownloadError) && (
+              <section
+                data-romm-download-status="true"
+                className="rounded-xl2 border border-accent/20 bg-accent/[0.07] p-3.5 backdrop-blur-md"
+                aria-live="polite"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <p className="flex items-center gap-2 text-sm font-bold text-white">
+                    {rommDownloadBusy ? (
+                      <Loader2 size={15} className="animate-spin text-accent" />
+                    ) : (
+                      <CircleAlert size={15} className="text-amber-300" />
+                    )}
+                    <span className="truncate">
+                      {rommDownloadError
+                        ? rommDownloadError
+                        : rommDownload?.phase === 'verifying'
+                          ? t('details.romm.verifying')
+                          : rommDownload?.totalBytes
+                            ? t('details.romm.downloading', {
+                                percent: Math.min(
+                                  100,
+                                  Math.round((rommDownload.receivedBytes / rommDownload.totalBytes) * 100)
+                                )
+                              })
+                            : t('details.romm.downloadingNoTotal')}
+                    </span>
+                  </p>
+                  {rommDownloadBusy && (
+                    <button
+                      type="button"
+                      data-focusable
+                      onClick={() => void window.api.romm.cancelDownload(game.id)}
+                      className="rounded-full border border-white/15 bg-black/35 px-3 py-1 text-xs font-semibold text-white/80 hover:bg-white/10"
+                    >
+                      {t('details.romm.cancel')}
+                    </button>
+                  )}
+                </div>
+                {rommDownloadBusy && (
+                  <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10">
+                    {rommDownload?.totalBytes ? (
+                      <motion.span
+                        className="block h-full origin-left rounded-full bg-accent"
+                        initial={false}
+                        animate={{
+                          scaleX: Math.min(1, rommDownload.receivedBytes / rommDownload.totalBytes)
+                        }}
+                        transition={{ duration: reduceMotion ? 0 : 0.25 }}
+                      />
+                    ) : (
+                      <motion.span
+                        className="block h-full w-1/3 rounded-full bg-accent"
+                        animate={reduceMotion ? undefined : { x: ['-120%', '320%'] }}
+                        transition={{ duration: 1.35, repeat: Infinity, ease: 'easeInOut' }}
+                      />
+                    )}
+                  </div>
+                )}
+              </section>
+            )}
+
             <div className="game-detail-actions grid gap-2.5">
               <button
                 ref={launchRef}
                 data-focusable
-                aria-disabled={retroLaunchUnavailable || installRequestState === 'requesting'}
-                data-disabled={retroLaunchUnavailable || installRequestState === 'requesting' ? 'true' : undefined}
-                disabled={installRequestState === 'requesting'}
+                aria-disabled={retroLaunchUnavailable || installRequestState === 'requesting' || rommDownloadBusy}
+                data-disabled={retroLaunchUnavailable || installRequestState === 'requesting' || rommDownloadBusy ? 'true' : undefined}
+                disabled={installRequestState === 'requesting' || rommDownloadBusy}
                 onClick={() => void handleLaunch()}
                 className={`game-detail-action game-detail-action--primary border-transparent bg-accent font-bold text-black shadow-[0_12px_40px_rgb(var(--color-accent)/0.25)] ${
                   retroLaunchUnavailable
@@ -1355,10 +1500,12 @@ export function GameDetailPanel({ game }: Props): JSX.Element {
                     : 'hover:scale-[1.015]'
                 }`}
               >
-                {installRequestState === 'requesting' ? (
+                {installRequestState === 'requesting' || rommDownloadBusy ? (
                   <Loader2 size={17} className="animate-spin" />
                 ) : retroLaunchUnavailable ? (
                   <CircleAlert size={17} />
+                ) : isRommRemote ? (
+                  <HardDriveDownload size={17} />
                 ) : installationActive && downloadActivity?.phase === 'paused' ? (
                   <Pause size={17} fill="currentColor" />
                 ) : installationActive || installRequestState === 'requested' ? (
@@ -1368,11 +1515,24 @@ export function GameDetailPanel({ game }: Props): JSX.Element {
                 ) : (
                   <HardDriveDownload size={17} />
                 )}
-                {retro && !game.installed
-                  ? t('details.romMissing')
-                  : retro && !retro.emulatorPath
-                    ? t('details.retroMissingEmulator')
-                    : primaryActionLabel}
+                {isRommRemote
+                  ? rommDownloadBusy
+                    ? rommDownload?.phase === 'verifying'
+                      ? t('details.romm.verifying')
+                      : rommDownload?.totalBytes
+                        ? t('details.romm.downloading', {
+                            percent: Math.min(
+                              100,
+                              Math.round((rommDownload.receivedBytes / rommDownload.totalBytes) * 100)
+                            )
+                          })
+                        : t('details.romm.downloadingNoTotal')
+                    : t('details.romm.download')
+                  : retro && !game.installed
+                    ? t('details.romMissing')
+                    : retro && !retro.emulatorPath
+                      ? t('details.retroMissingEmulator')
+                      : primaryActionLabel}
               </button>
 
               {geForceNowMatch && (

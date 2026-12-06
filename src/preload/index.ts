@@ -97,6 +97,13 @@ import {
   type RetroGameLaunchArgumentsInput,
   type RetroSystemDirectoryResult,
   type RetroSystemId,
+  type RommConnectionTestInput,
+  type RommConnectionTestResult,
+  type RommCredentialInput,
+  type RommCredentialStatus,
+  type RommDownloadProgress,
+  type RommDownloadResult,
+  type RommStatus,
   type SteamAccount,
   type SteamGridDbTokenStatus,
   type SteamWebApiCredentialStatus,
@@ -264,6 +271,27 @@ const orbitApi = {
         ipcRenderer.invoke(IPC.retroAchievementsCredentialSet, apiKey),
       clear: (): Promise<RetroAchievementsCredentialStatus> =>
         ipcRenderer.invoke(IPC.retroAchievementsCredentialClear)
+    }
+  },
+  romm: {
+    getStatus: (): Promise<RommStatus> => ipcRenderer.invoke(IPC.rommStatusGet),
+    credentials: {
+      get: (): Promise<RommCredentialStatus> => ipcRenderer.invoke(IPC.rommCredentialsGet),
+      set: (input: RommCredentialInput): Promise<RommCredentialStatus> =>
+        ipcRenderer.invoke(IPC.rommCredentialsSet, input),
+      clear: (): Promise<RommCredentialStatus> => ipcRenderer.invoke(IPC.rommCredentialsClear)
+    },
+    testConnection: (input?: RommConnectionTestInput): Promise<RommConnectionTestResult> =>
+      ipcRenderer.invoke(IPC.rommTestConnection, input),
+    downloadRom: (gameId: string): Promise<RommDownloadResult> =>
+      ipcRenderer.invoke(IPC.rommDownloadRom, gameId),
+    cancelDownload: (gameId: string): Promise<boolean> =>
+      ipcRenderer.invoke(IPC.rommDownloadCancel, gameId),
+    onDownloadProgress: (listener: (progress: RommDownloadProgress) => void): (() => void) => {
+      const wrapped = (_event: Electron.IpcRendererEvent, progress: RommDownloadProgress): void =>
+        listener(progress)
+      ipcRenderer.on(IPC.rommDownloadProgress, wrapped)
+      return () => ipcRenderer.removeListener(IPC.rommDownloadProgress, wrapped)
     }
   },
   startupVideo: {

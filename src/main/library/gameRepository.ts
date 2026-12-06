@@ -13,6 +13,7 @@ import type {
   LocalGameConfig,
   RetroAchievementMatch,
   RetroGameConfig,
+  RetroRommInfo,
   RetroSystemId
 } from '@shared/ipc'
 import { RETRO_SYSTEMS } from '@shared/retroSystems'
@@ -310,14 +311,47 @@ function optionalText(value: unknown, maximumLength = 4096): string | undefined 
     : undefined
 }
 
+function sanitizeRetroRommInfo(value: unknown): RetroRommInfo | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  const candidate = value as Partial<RetroRommInfo>
+  const romId = Number(candidate.romId)
+  const platformId = Number(candidate.platformId)
+  const platformSlug = optionalText(candidate.platformSlug, 120)
+  const fileName = optionalText(candidate.fileName, 512)
+  const fileSizeBytes = Number(candidate.fileSizeBytes)
+  if (
+    !Number.isInteger(romId) ||
+    romId <= 0 ||
+    !Number.isInteger(platformId) ||
+    platformId <= 0 ||
+    !platformSlug ||
+    !fileName ||
+    !Number.isFinite(fileSizeBytes) ||
+    fileSizeBytes < 0
+  ) {
+    return undefined
+  }
+  return {
+    serverIdentity: optionalText(candidate.serverIdentity, 64),
+    romId,
+    platformId,
+    platformSlug,
+    fileName,
+    fileSizeBytes: Math.trunc(fileSizeBytes),
+    multiFile: candidate.multiFile === true,
+    remoteOnly: candidate.remoteOnly === true
+  }
+}
+
 function sanitizeRetroConfig(value: unknown): RetroGameConfig | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
   const candidate = value as Partial<RetroGameConfig>
-  const romPath = optionalText(candidate.romPath, 32_768)
+  const romm = sanitizeRetroRommInfo(candidate.romm)
+  const romPath = optionalText(candidate.romPath, 32_768) ?? (romm?.remoteOnly ? '' : undefined)
   const sourceDirectory = optionalText(candidate.sourceDirectory, 32_768)
   const systemName = optionalText(candidate.systemName, 120)
   if (
-    !romPath ||
+    romPath === undefined ||
     !sourceDirectory ||
     !systemName ||
     !candidate.systemId ||
@@ -350,7 +384,8 @@ function sanitizeRetroConfig(value: unknown): RetroGameConfig | undefined {
       Number.isInteger(achievementGameId) && achievementGameId > 0
         ? achievementGameId
         : undefined,
-    retroAchievementsMatch: candidate.retroAchievementsMatch
+    retroAchievementsMatch: candidate.retroAchievementsMatch,
+    romm
   }
 }
 
@@ -1281,6 +1316,7 @@ export class GameRepository {
         existing.retro?.emulatorPath === retro.emulatorPath
           ? existing.retro?.launchArguments
           : undefined
+      const installed = input.installed !== false
       this.account.games[id] = {
         ...existing,
         id,
@@ -1293,16 +1329,18 @@ export class GameRepository {
         metadataUpdatedAt: metadataChanged ? now : existing?.metadataUpdatedAt,
         metadataSource: retro.retroAchievementsGameId
           ? 'retroachievements'
-          : 'orbit-retro-library',
-        installed: true,
-        installDir: input.installDir,
+          : retro.romm
+            ? 'romm'
+            : 'orbit-retro-library',
+        installed,
+        installDir: installed ? input.installDir : undefined,
         local: undefined,
         retro: { ...retro, launchArguments: keepLaunchArguments },
         owned: true,
         ownershipSource: retro.sourceDirectory,
         addedAt: existing?.addedAt ?? now,
         updatedAt: now,
-        lastSeenInstalledAt: now
+        lastSeenInstalledAt: installed ? now : existing?.lastSeenInstalledAt
       }
     }
 

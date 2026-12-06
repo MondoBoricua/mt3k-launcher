@@ -5,6 +5,7 @@ import {
   IN_GAME_LIGHTWEIGHT_MODE_DEFAULT,
   normalizeInGameLightweightMode
 } from '@shared/inGamePerformancePolicy'
+import { validateRommServerUrl } from '@shared/rommPolicy'
 import { DEFAULT_LANGUAGE, normalizeLanguage } from '@shared/language'
 import Store from 'electron-store'
 import { normalizeGeForceNowLaunchMode } from '@shared/geforceNow'
@@ -99,6 +100,8 @@ const defaults: OrbitSettings = {
   appUpdateAutoDownload: true,
   retroRomDirectories: [],
   retroSystemEmulators: {},
+  rommEnabled: false,
+  rommServerUrl: undefined,
   playstationRemotePlayPreference: 'auto',
   hardwareControlEnabled: false,
   hardwareControlButton: 'menu',
@@ -151,6 +154,9 @@ export function publicSettingsSnapshot(): OrbitSettings {
   // El backlog es solo una función local de biblioteca: nace apagada y no
   // depende de la plataforma.
   snapshot.backlogEnabled = snapshot.backlogEnabled === true
+  snapshot.rommEnabled = snapshot.rommEnabled === true
+  const validatedRommUrl = validateRommServerUrl(snapshot.rommServerUrl)
+  snapshot.rommServerUrl = validatedRommUrl.ok ? validatedRommUrl.url : undefined
   // Lossless Scaling is Windows-only: elsewhere the feature reads as off everywhere.
   snapshot.losslessScalingEnabled =
     process.platform === 'win32' && snapshot.losslessScalingEnabled === true
@@ -185,6 +191,9 @@ export function publicSettingsSnapshot(): OrbitSettings {
   delete snapshot[LEGACY_RETRO_ACHIEVEMENTS_API_KEY]
   delete snapshot[LEGACY_STEAM_GRID_DB_TOKEN]
   delete snapshot[LEGACY_STEAM_WEB_API_KEY]
+  delete snapshot['rommToken']
+  delete snapshot['rommPassword']
+  delete snapshot['rommApiToken']
   // The guest PIN hash and lockout are owned by the main process only.
   delete snapshot[GUEST_MODE_PIN_HASH]
   delete snapshot[GUEST_MODE_LOCKOUT]

@@ -68,6 +68,7 @@ export function providerAutomationLevel(
 
 export function canRequestGameInstall(game: LibraryGame): boolean {
   if (game.installed) return false
+  if (game.provider === 'retro' && Boolean(game.retro?.romm?.remoteOnly)) return true
   if (game.provider === 'steam') {
     return Number.isSafeInteger(game.appId) && (game.appId ?? 0) > 0
   }
