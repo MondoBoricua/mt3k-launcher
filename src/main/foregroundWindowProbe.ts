@@ -15,6 +15,8 @@ export interface ForegroundProcess {
   pid: number
   /** Lower-case executable name, e.g. `steamwebhelper.exe`. */
   name: string
+  /** Win32 class of the foreground window, e.g. `Progman` for the bare desktop. */
+  className: string
 }
 
 const FOREGROUND_PROBE_SCRIPT = `
@@ -22,24 +24,29 @@ $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 
 public static class OrbitForegroundProbe {
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int capacity);
 
-  public static uint ProcessId() {
+  public static string Describe() {
     IntPtr window = GetForegroundWindow();
-    if (window == IntPtr.Zero) return 0;
+    if (window == IntPtr.Zero) return "";
     uint processId;
     GetWindowThreadProcessId(window, out processId);
-    return processId;
+    StringBuilder name = new StringBuilder(256);
+    GetClassName(window, name, name.Capacity);
+    return processId + "|" + name.ToString();
   }
 }
 '@
-$processId = [OrbitForegroundProbe]::ProcessId()
-if ($processId -eq 0) { exit 2 }
-$process = Get-Process -Id $processId
-[Console]::Out.Write("$processId|$($process.ProcessName).exe")
+$owner = [OrbitForegroundProbe]::Describe()
+if (-not $owner) { exit 2 }
+$processId, $className = $owner -split '\\|', 2
+$process = Get-Process -Id ([int]$processId)
+[Console]::Out.Write("$processId|$($process.ProcessName).exe|$className")
 `
 
 function encodedPowerShell(script: string): string {
@@ -47,11 +54,11 @@ function encodedPowerShell(script: string): string {
 }
 
 export function parseForegroundProbeOutput(output: string): ForegroundProcess | null {
-  const match = /^(\d+)\|(.+\.exe)$/i.exec(output.trim())
+  const match = /^(\d+)\|([^|]+\.exe)\|([^|]*)$/i.exec(output.trim())
   if (!match) return null
   const pid = Number(match[1])
   if (!Number.isSafeInteger(pid) || pid <= 0) return null
-  return { pid, name: match[2].trim().toLowerCase() }
+  return { pid, name: match[2].trim().toLowerCase(), className: match[3].trim() }
 }
 
 /**
