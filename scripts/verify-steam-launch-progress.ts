@@ -260,6 +260,32 @@ assert.equal(STEAM_FOREIGN_ACTIVITY_WINDOW_MS, 60_000)
   assert.equal(restarted.outcome, undefined)
   assert.equal(steamLaunchStage(restarted), 'cloud-sync')
   assert.equal(parseSteamLaunchLogLine(consoleLogStart)?.kind, 'client-restart')
+
+  // Round 4 (reviewer probe): a new ExecCommandLine retires the current action
+  // even when it never finished, so its late prompt cannot revive the wait.
+  const execDuringOpenAction = replayLines([
+    action(4, 'changed task to ShowInterstitials with ""'),
+    FIXTURE.exec,
+    action(4, 'waiting for user response to ShowInterstitials ""')
+  ])
+  assert.equal(execDuringOpenAction.actionId, undefined)
+  assert.equal(execDuringOpenAction.retiredThrough, 4)
+  assert.equal(execDuringOpenAction.waitingForUser, false)
+  assert.equal(execDuringOpenAction.lastAppActivityAt, T0 + 2_000, 'the late line of action 4 is not activity')
+  assert.equal(steamLaunchProgressAt(execDuringOpenAction, { startedAt: T0, now: T0 + 599_000 }), T0 + 2_000)
+  // A newer action after that Exec does count.
+  const newerAfterExec = feed(execDuringOpenAction, 'console', [action(5, 'changed task to RunningInstallScript with ""')], T0 + 4_000)
+  assert.equal(newerAfterExec.actionId, 5)
+  assert.equal(steamLaunchStage(newerAfterExec), 'installing-components')
+  assert.equal(steamLaunchProgressAt(newerAfterExec, { startedAt: T0, now: T0 + 4_000 }), T0 + 4_000)
+  // ...and a late line of action 4 keeps being ignored while action 5 runs.
+  const lateAgain = feed(newerAfterExec, 'console', [action(4, 'waiting for user response to ShowInterstitials ""')], T0 + 5_000)
+  assert.equal(lateAgain.waitingForUser, false)
+  assert.equal(lateAgain.lastAppActivityAt, T0 + 4_000)
+  // Only a client restart clears retired IDs.
+  const afterRestart = feed(execDuringOpenAction, 'console', [consoleLogStart, action(4, 'changed task to SynchronizingCloud with ""')], T0 + 6_000)
+  assert.equal(afterRestart.actionId, 4)
+  assert.equal(steamLaunchStage(afterRestart), 'cloud-sync')
 }
 
 // ---- Tracker extension --------------------------------------------------------
