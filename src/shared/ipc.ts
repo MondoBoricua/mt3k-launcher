@@ -569,6 +569,10 @@ export interface OrbitSettings {
   /** Configured Moonlight hostnames / IP addresses. */
   moonlightHosts?: string[]
   closeLaunchersAfterGame: boolean
+  /** Windows only: start Steam minimized shortly after launch when Steam games are installed. On by default. */
+  steamWarmupEnabled?: boolean
+  /** Windows only: Steam started by MT3K opens in desktop mode (-nobigpicture). On by default. */
+  steamDesktopModeEnabled?: boolean
   /** Reduce non-essential background work, animations and decoded image RAM while a game runs. */
   inGameLightweightMode?: boolean
   notificationsEnabled: boolean

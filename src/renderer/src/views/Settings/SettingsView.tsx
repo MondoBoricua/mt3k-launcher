@@ -913,6 +913,7 @@ export function SettingsView(): JSX.Element {
   const [version, setVersion] = useState('')
   const [logPath, setLogPath] = useState('')
   const [recoveryError, setRecoveryError] = useState(false)
+  const [steamClientError, setSteamClientError] = useState(false)
   const [logFolderError, setLogFolderError] = useState(false)
   const [settings, setSettings] = useState<OrbitSettings | null>(null)
   const [achievementSyncError, setAchievementSyncError] = useState(false)
@@ -2916,6 +2917,35 @@ export function SettingsView(): JSX.Element {
                         onChange={(active) => void setCloseLaunchersAfterGame(active)}
                         t={t}
                       />
+                      <SettingsToggle
+                        id="steamWarmupEnabled"
+                        active={settings?.steamWarmupEnabled === true}
+                        disabled={window.electron?.process.platform !== 'win32'}
+                        title={t('settings.launchBehavior.steamWarmup')}
+                        description={t('settings.launchBehavior.steamWarmupBody')}
+                        defaultActive
+                        onChange={(active) => {
+                          setSteamClientError(false)
+                          void window.api.settings.set({ steamWarmupEnabled: active }).then(setSettings)
+                            .catch(() => setSteamClientError(true))
+                        }}
+                        t={t}
+                      />
+                      <SettingsToggle
+                        id="steamDesktopModeEnabled"
+                        active={settings?.steamDesktopModeEnabled === true}
+                        disabled={window.electron?.process.platform !== 'win32'}
+                        title={t('settings.launchBehavior.steamDesktopMode')}
+                        description={t('settings.launchBehavior.steamDesktopModeBody')}
+                        defaultActive
+                        onChange={(active) => {
+                          setSteamClientError(false)
+                          void window.api.settings.set({ steamDesktopModeEnabled: active }).then(setSettings)
+                            .catch(() => setSteamClientError(true))
+                        }}
+                        t={t}
+                      />
+                      {steamClientError && <p role="alert">{t('launch.actionFailed')}</p>}
                     </div>
                   </div>
                 </SettingsSection>

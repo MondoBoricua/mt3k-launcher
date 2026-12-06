@@ -485,6 +485,12 @@ function validateSettingsPartial(value: unknown): asserts value is Partial<Orbit
       }
     }
   }
+  for (const key of ['steamWarmupEnabled', 'steamDesktopModeEnabled'] as const) {
+    if (key in partial && typeof partial[key] !== 'boolean') throw new Error(`Invalid ${key}`)
+    if (partial[key] === true && process.platform !== 'win32') {
+      throw new Error('Steam client options are only available on Windows')
+    }
+  }
   if ('amazonLibraryEnabled' in partial && typeof partial.amazonLibraryEnabled !== 'boolean') {
     throw new Error('Invalid amazonLibraryEnabled')
   }
