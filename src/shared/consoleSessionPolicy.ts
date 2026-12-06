@@ -20,6 +20,37 @@ export function ownsSessionRoot(input: {
     !input.inBaseline && (input.direct || input.providerReported || input.exactPath)
 }
 
+/** How long ORBIT keeps watching the foreground after it restores itself at the end of a session. */
+export const RETURN_FOCUS_GUARD_MS = 8_000
+/** Upper bound of foreground reclaims per guard; a launcher that keeps winning is left alone. */
+export const RETURN_FOCUS_MAX_RECLAIMS = 3
+/** When the foreground owner cannot be read, reclaim only in this early window (the previous behaviour). */
+export const RETURN_FOCUS_UNKNOWN_OWNER_MS = 1_800
+
+export type ReturnFocusOwner = 'orbit' | 'launcher' | 'other' | 'unknown'
+export type ReturnFocusDecision = 'hold' | 'reclaim' | 'yielded' | 'expired' | 'exhausted' | 'cancelled'
+
+export interface ReturnFocusInput {
+  elapsedMs: number
+  reclaims: number
+  /** A new launch/session owns the foreground slot (token changed or phase launching/running). */
+  sessionActive: boolean
+  /** The window still exists and was not hidden to the tray. */
+  windowAvailable: boolean
+  foreground: ReturnFocusOwner
+}
+
+/** Decide one guard tick after a session ends. Only a launcher (or an unreadable owner right after the restore) is reclaimed. */
+export function returnFocusDecision(input: ReturnFocusInput): ReturnFocusDecision {
+  if (input.sessionActive || !input.windowAvailable) return 'cancelled'
+  if (input.elapsedMs >= RETURN_FOCUS_GUARD_MS) return 'expired'
+  if (input.foreground === 'orbit') return 'hold'
+  if (input.foreground === 'other') return 'yielded'
+  if (input.foreground === 'unknown' && input.elapsedMs >= RETURN_FOCUS_UNKNOWN_OWNER_MS) return 'yielded'
+  if (input.reclaims >= RETURN_FOCUS_MAX_RECLAIMS) return 'exhausted'
+  return 'reclaim'
+}
+
 export function musicRetryDelay(failures: number): number {
   return Math.min(15 * 60_000, 30_000 * 2 ** Math.min(5, Math.max(0, failures - 1)))
 }

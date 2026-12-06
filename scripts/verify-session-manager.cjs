@@ -20,7 +20,7 @@ module.exports = async function verifySessionManager(policy) {
     './i18n': { t: key => key },
     'node:child_process': { execFile: (_exe, _args, _options, done) => { finishCommand = done } }
   }
-  function load(file) {
+  function load(file, context = {}) {
     const exports = {}
     const source = readFileSync(require.resolve(file), 'utf8')
     const compiled = ts.transpileModule(source, { compilerOptions: {
@@ -30,7 +30,8 @@ module.exports = async function verifySessionManager(policy) {
       exports, Buffer, Date: class extends Date { static now() { return now } }, process: { platform: 'win32', env: {} },
       console: { warn: line => logs.push(line) },
       setTimeout: fn => setImmediate(fn), clearTimeout: clearImmediate,
-      require: id => mocks[id] ?? (id.startsWith('node:') ? require(id) : {})
+      require: id => mocks[id] ?? (id.startsWith('node:') ? require(id) : {}),
+      ...context
     })
     return exports
   }
@@ -39,7 +40,7 @@ module.exports = async function verifySessionManager(policy) {
   mocks['./processLiveness'] = { livingProcessRecords: rows => rows.slice() }
   mocks['./geforceNow/geforceNowGameActivity'].isGeForceNowGameWindow = () => false
   const { GameSessionManager } = load('../src/main/gameSessionManager.ts')
-  const win = { isDestroyed: () => false, isFocused: () => true,
+  const win = { isDestroyed: () => false, isFocused: () => true, isVisible: () => true,
     isMinimized: () => false, setAlwaysOnTop() {} }
   const manager = new GameSessionManager(win)
   Object.assign(manager, { status: { phase: 'running' }, recoveryOpen: true,
@@ -159,4 +160,161 @@ module.exports = async function verifySessionManager(policy) {
   background.applyControllerSettings()
   assert.deepEqual(events, [false])
   console.log('Session manager: stale token, surviving root, new root, delayed launch, restore veto, RetroArch priority and denied foreground passed.')
+
+  await verifyExitFocusGuard({ load, mocks, logs })
+}
+
+const settle = async () => {
+  for (let round = 0; round < 25; round++) await new Promise(resolve => setImmediate(resolve))
+}
+
+// Deterministic timers: the guard is time based and must never depend on the host clock.
+function createVirtualClock(start) {
+  const timers = []
+  let sequence = 0
+  const clock = {
+    now: start,
+    setTimeout: (fn, ms = 0) => {
+      const id = ++sequence
+      timers.push({ id, at: clock.now + Math.max(0, Number(ms) || 0), fn })
+      return id
+    },
+    clearTimeout: id => {
+      const index = timers.findIndex(timer => timer.id === id)
+      if (index >= 0) timers.splice(index, 1)
+    },
+    async advance(ms) {
+      const end = clock.now + ms
+      for (;;) {
+        await settle()
+        timers.sort((a, b) => a.at - b.at || a.id - b.id)
+        if (!timers.length || timers[0].at > end) break
+        const next = timers.shift()
+        clock.now = next.at
+        next.fn()
+      }
+      clock.now = end
+      await settle()
+    }
+  }
+  return clock
+}
+
+// A main window whose foreground can be taken by another process at a scripted time.
+function createForegroundWindow(clock) {
+  const state = { focused: true, visible: true, minimized: false, alwaysOnTop: false,
+    foreground: 'orbit', thief: null, steals: 0, focusCalls: 0 }
+  const takeForegroundIfDue = () => {
+    const thief = state.thief
+    if (!thief || !thief.active || thief.done || !state.focused) return
+    state.focused = false
+    state.foreground = thief.name
+    state.steals++
+    if (!thief.persistent) thief.done = true
+  }
+  const win = {
+    isDestroyed: () => false,
+    isVisible: () => state.visible,
+    isMinimized: () => state.minimized,
+    isFocused: () => { takeForegroundIfDue(); return state.focused },
+    restore() { state.minimized = false },
+    minimize() { state.minimized = true },
+    show() {}, moveTop() {}, setFullScreen() {},
+    setAlwaysOnTop: value => { state.alwaysOnTop = value },
+    focus() { state.focusCalls++; state.focused = true; state.foreground = 'orbit' },
+    getNativeWindowHandle: () => Buffer.alloc(0)
+  }
+  const arm = (thief, after) => {
+    state.thief = thief
+    clock.setTimeout(() => { thief.active = true; takeForegroundIfDue() }, after)
+  }
+  return { win, state, arm }
+}
+
+async function verifyExitFocusGuard({ load, mocks, logs }) {
+  const probe = { state: null }
+  mocks['./foregroundWindowProbe'] = {
+    readForegroundProcess: async () => {
+      const foreground = probe.state?.foreground
+      return foreground && foreground !== 'orbit' ? { pid: 77, name: foreground } : null
+    }
+  }
+  const game = { id: 'steam:204450', provider: 'steam', providerGameId: '204450', appId: 204450,
+    name: 'Gunslinger', metadata: {} }
+
+  async function scenario({ thief, path = 'process-exited', at = [] }) {
+    const clock = createVirtualClock(1_700_000_000_000)
+    const { win, state, arm } = createForegroundWindow(clock)
+    probe.state = state
+    const { GameSessionManager } = load('../src/main/gameSessionManager.ts', {
+      Date: class extends Date { static now() { return clock.now } },
+      setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout
+    })
+    const manager = new GameSessionManager(win)
+    const startedAt = clock.now - 60_000
+    Object.assign(manager, { activeToken: 4, activeGame: game, status: {
+      phase: path === 'not-started' ? 'launching' : 'running', gameId: game.id, gameName: game.name,
+      provider: 'steam', startedAt, detectedAt: clock.now - 20_000
+    } })
+    if (thief) arm({ ...thief }, thief.after)
+    for (const [after, action] of at) clock.setTimeout(() => action(manager, state), after)
+    const first = logs.length
+    const ending = path === 'not-started'
+      ? manager.fail(4, 'not started', 'not-started')
+      : manager.returnToOrbit(4, game, startedAt, clock.now - 20_000, clock.now, [], new Set())
+    await clock.advance(14_000)
+    await ending
+    const lines = logs.slice(first).filter(line => typeof line === 'string')
+    return { state, lines, reclaims: lines.filter(line => line.includes('launcher-reclaimed')) }
+  }
+  const steam = { name: 'steamwebhelper.exe' }
+
+  // Measured on the Ally: already-foreground on exit, then Big Picture takes the foreground seconds later.
+  const late = await scenario({ thief: { ...steam, after: 3_000 } })
+  assert.ok(late.lines.some(line => line.includes('launcher-restored') && line.includes('already-foreground')))
+  assert.equal(late.state.steals, 1)
+  assert.equal(late.state.focused, true, 'a launcher taking the foreground after the exit restore must be reclaimed')
+  assert.equal(late.reclaims.length, 1)
+  assert.match(late.reclaims[0], /method=native-activation attempt=1\/\d+ foreground=steamwebhelper\.exe/)
+  assert.equal(late.state.alwaysOnTop, false, 'the temporary z-order shield is released when the guard ends')
+
+  const immediate = await scenario({ thief: { ...steam, after: 50 } })
+  assert.equal(immediate.state.focused, true)
+  assert.equal(immediate.reclaims.length, 1)
+
+  const notStarted = await scenario({ path: 'not-started', thief: { ...steam, after: 6_000 } })
+  assert.equal(notStarted.state.focused, true, 'not-started restores and guards the launcher too')
+  assert.equal(notStarted.reclaims.length, 1)
+
+  const relaunch = await scenario({ thief: { ...steam, after: 3_000 }, at: [[2_500, manager => {
+    manager.activeToken++
+    manager.status = { phase: 'launching', gameId: 'next', provider: 'steam' }
+  }]] })
+  assert.equal(relaunch.reclaims.length, 0, 'a new launch cancels the guard')
+  assert.equal(relaunch.state.focusCalls, 0)
+
+  const expired = await scenario({ thief: { ...steam, after: 10_000 } })
+  assert.equal(expired.state.steals, 1)
+  assert.equal(expired.reclaims.length, 0, 'no reclaim after the guard window')
+  assert.equal(expired.state.focused, false)
+
+  const stubborn = await scenario({ thief: { ...steam, after: 3_000, persistent: true } })
+  assert.equal(stubborn.reclaims.length, 3, 'reclaims are bounded')
+  assert.ok(stubborn.lines.some(line => line.includes('return-guard-ended') && line.includes('reason=exhausted')))
+  assert.equal(stubborn.state.alwaysOnTop, false)
+
+  const desktop = await scenario({ thief: { name: 'explorer.exe', after: 3_000 } })
+  assert.equal(desktop.state.focused, true, 'a bare desktop/taskbar foreground after the exit is reclaimed')
+
+  const userWindow = await scenario({ thief: { name: 'chrome.exe', after: 3_000 } })
+  assert.equal(userWindow.reclaims.length, 0, 'a non-launcher foreground window belongs to the user')
+  assert.equal(userWindow.state.focused, false)
+  assert.ok(userWindow.lines.some(line => line.includes('return-guard-ended') && line.includes('reason=yielded')))
+
+  const tray = await scenario({ thief: { ...steam, after: 3_000 }, at: [[2_500, (_manager, state) => {
+    state.visible = false
+  }]] })
+  assert.equal(tray.reclaims.length, 0, 'a window hidden to the tray is never brought back')
+  assert.equal(tray.state.focusCalls, 0)
+  console.log('Exit focus guard: late launcher reclaimed, not-started guarded, relaunch, expiry, retry limit, user window and tray respected.')
 }
