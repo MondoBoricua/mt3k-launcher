@@ -15,14 +15,17 @@ import {
   Link2,
   ListChecks,
   Loader2,
+  Minus,
   MonitorCog,
   Music2,
+  Plus,
   RefreshCw,
   RotateCcw,
   Save,
   Search,
   ShieldCheck,
   Sparkles,
+  Timer,
   Trophy,
   Video,
   X
@@ -46,6 +49,7 @@ import { storeListToEditorText } from '@shared/gameMetadataSearch'
 import { useBackHandler } from '@renderer/hooks/useBackHandler'
 import { focusElement } from '@renderer/lib/spatialNavigation'
 import { useT, type TFunction } from '@renderer/i18n/useT'
+import { formatPlaytime } from '@renderer/lib/playtime'
 import { useLibraryStore } from '@renderer/state/libraryStore'
 import { GameImage } from './GameImage'
 import { ArtworkPicker } from './ArtworkPicker'
@@ -65,6 +69,7 @@ type ValidationMessage =
   | 'metadata.validation.list'
   | 'metadata.validation.integer'
   | 'metadata.validation.hours'
+  | 'metadata.validation.playtime'
 
 interface DraftIssue {
   section: SectionId
@@ -107,6 +112,8 @@ interface Draft {
   mainExtraHours: string
   completionistHours: string
   allStylesHours: string
+  manualPlaytimeHours: string
+  manualPlaytimeMinutes: string
 }
 
 const INPUT_CLASS =
@@ -141,6 +148,40 @@ function hours(minutes: number | undefined): string {
   return String(Math.round((minutes / 60) * 10) / 10)
 }
 
+function manualPlaytimeParts(
+  seconds: number | undefined
+): Pick<Draft, 'manualPlaytimeHours' | 'manualPlaytimeMinutes'> {
+  if (seconds === undefined) return { manualPlaytimeHours: '', manualPlaytimeMinutes: '' }
+  const wholeSeconds = Math.max(0, Math.round(seconds))
+  return {
+    manualPlaytimeHours: String(Math.floor(wholeSeconds / 3_600)),
+    manualPlaytimeMinutes: String(Math.floor((wholeSeconds % 3_600) / 60))
+  }
+}
+
+/** `''` counts as 0 while the sibling field carries the value. */
+function manualPlaytimeSecondsFromDraft(hoursText: string, minutesText: string): number | null {
+  const hasInput = hoursText.trim() !== '' || minutesText.trim() !== ''
+  if (!hasInput) return null
+  const parsedHours = Number(hoursText)
+  const parsedMinutes = Number(minutesText)
+  const safeHours = Number.isFinite(parsedHours) ? Math.max(0, Math.floor(parsedHours)) : 0
+  const safeMinutes = Number.isFinite(parsedMinutes) ? Math.max(0, Math.floor(parsedMinutes)) : 0
+  return safeHours * 3_600 + safeMinutes * 60
+}
+
+function validManualPlaytimeHours(value: string): boolean {
+  if (!value.trim()) return true
+  const parsed = Number(value)
+  return Number.isInteger(parsed) && parsed >= 0 && parsed <= 100_000
+}
+
+function validManualPlaytimeMinutes(value: string): boolean {
+  if (!value.trim()) return true
+  const parsed = Number(value)
+  return Number.isInteger(parsed) && parsed >= 0 && parsed <= 59
+}
+
 function draftFromGame(game: LibraryGame): Draft {
   const metadata = game.metadata
   const completion = metadata.completionTimes
@@ -173,7 +214,8 @@ function draftFromGame(game: LibraryGame): Draft {
     mainStoryHours: hours(completion?.mainStoryMinutes),
     mainExtraHours: hours(completion?.mainExtraMinutes),
     completionistHours: hours(completion?.completionistMinutes),
-    allStylesHours: hours(completion?.allStylesMinutes)
+    allStylesHours: hours(completion?.allStylesMinutes),
+    ...manualPlaytimeParts(game.manualPlaytimeSeconds)
   }
 }
 
@@ -222,7 +264,7 @@ function validHttps(value: string): boolean {
   return !value.trim() || Boolean(safeExternalHttpsUrl(value.trim()))
 }
 
-function findDraftIssue(draft: Draft, update: GameMetadataUpdateInput): DraftIssue | undefined {
+function findDraftIssue(draft: Draft, update: GameMetadataUpdateInput, backlogEnabled: boolean): DraftIssue | undefined {
   const changed = (key: EditableGameMetadataKey): boolean =>
     patchesGameMetadataField(update, key)
   if (!draft.name.trim()) {
@@ -263,6 +305,12 @@ function findDraftIssue(draft: Draft, update: GameMetadataUpdateInput): DraftIss
       return { section: 'facts', field, message: 'metadata.validation.list' }
     }
   }
+  if (backlogEnabled && (!validManualPlaytimeHours(draft.manualPlaytimeHours) || (Number(draft.manualPlaytimeHours) === 100_000 && Number(draft.manualPlaytimeMinutes) > 0))) {
+    return { section: 'overview', field: 'manualPlaytimeHours', message: 'metadata.validation.playtime' }
+  }
+  if (backlogEnabled && !validManualPlaytimeMinutes(draft.manualPlaytimeMinutes)) {
+    return { section: 'overview', field: 'manualPlaytimeMinutes', message: 'metadata.validation.playtime' }
+  }
   if (changed('platforms') && !validList(draft.platforms)) {
     return { section: 'facts', field: 'platforms', message: 'metadata.validation.list' }
   }
@@ -291,7 +339,7 @@ function same(left: unknown, right: unknown): boolean {
   return JSON.stringify(left) === JSON.stringify(right)
 }
 
-function buildUpdate(game: LibraryGame, draft: Draft): GameMetadataUpdateInput {
+function buildUpdate(game: LibraryGame, draft: Draft, backlogEnabled: boolean): GameMetadataUpdateInput {
   const metadata: GameMetadataOverrides = {}
   const current = game.metadata
   const setText = (key: EditableGameMetadataKey, value: string, initial: string | undefined): void => {
@@ -373,10 +421,18 @@ function buildUpdate(game: LibraryGame, draft: Draft): GameMetadataUpdateInput {
         : null
   }
 
+  const manualPlaytimeSeconds = manualPlaytimeSecondsFromDraft(
+    draft.manualPlaytimeHours,
+    draft.manualPlaytimeMinutes
+  )
+  const manualPlaytimeChanged =
+    manualPlaytimeSeconds !== (game.manualPlaytimeSeconds ?? null)
+
   return {
     gameId: game.id,
     name: draft.name.trim() === game.name ? undefined : draft.name.trim(),
-    metadata: Object.keys(metadata).length > 0 ? metadata : undefined
+    metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
+    ...(backlogEnabled && manualPlaytimeChanged ? { manualPlaytimeSeconds } : {})
   }
 }
 
@@ -387,6 +443,7 @@ function syncSummary(result: GameMetadataSyncResult | null): 'complete' | 'parti
 
 export function GameMetadataEditor({ game, onClose }: Props): JSX.Element {
   const t = useT()
+  const backlogEnabled = usePreferencesStore((s) => s.backlogEnabled)
   const launchProfilesEnabled = usePreferencesStore((s) => s.launchProfilesEnabled)
   const performanceProfilesEnabled = usePreferencesStore((s) => s.performanceProfilesEnabled)
   const reduceMotion = Boolean(useReducedMotion())
@@ -415,9 +472,13 @@ export function GameMetadataEditor({ game, onClose }: Props): JSX.Element {
     icon: false
   })
 
-  const update = useMemo(() => buildUpdate(game, draft), [draft, game])
-  const draftIssue = useMemo(() => findDraftIssue(draft, update), [draft, update])
-  const dirty = Boolean(update.name !== undefined || update.metadata)
+  const update = useMemo(() => buildUpdate(game, draft, backlogEnabled), [draft, game, backlogEnabled])
+  const draftIssue = useMemo(() => findDraftIssue(draft, update, backlogEnabled), [draft, update, backlogEnabled])
+  const dirty = Boolean(
+    update.name !== undefined ||
+      update.metadata ||
+      update.manualPlaytimeSeconds !== undefined
+  )
   const manualOverrideCount =
     Object.keys(game.metadataOverrides ?? {}).length + (game.nameOverride ? 1 : 0)
   const busy = state === 'saving' || state === 'syncing'
@@ -552,6 +613,40 @@ export function GameMetadataEditor({ game, onClose }: Props): JSX.Element {
 
   const applySnapshot = (snapshot: LibrarySnapshot): void => {
     useLibraryStore.getState().applySnapshot(snapshot)
+  }
+
+  const restoreAutomaticPlaytime = async (): Promise<void> => {
+    if (busy || game.manualPlaytimeSeconds === undefined) return
+    setState('saving')
+    try {
+      applySnapshot(
+        await window.api.library.metadata.update({
+          gameId: game.id,
+          manualPlaytimeSeconds: null
+        })
+      )
+      setDraft((current) => ({
+        ...current,
+        manualPlaytimeHours: '',
+        manualPlaytimeMinutes: ''
+      }))
+      setState('saved')
+    } catch {
+      setState('error')
+    }
+  }
+
+  const adjustManualPlaytime = (
+    field: 'manualPlaytimeHours' | 'manualPlaytimeMinutes',
+    delta: number
+  ): void => {
+    const current = Number(draft[field])
+    const safe = Number.isFinite(current) ? Math.floor(current) : 0
+    if (field === 'manualPlaytimeHours') {
+      set(field, String(Math.min(100_000, Math.max(0, safe + delta))))
+    } else {
+      set(field, String(Math.min(59, Math.max(0, safe + delta))))
+    }
   }
 
   const syncGame = async (): Promise<GameMetadataSyncResult> => {
@@ -743,6 +838,102 @@ export function GameMetadataEditor({ game, onClose }: Props): JSX.Element {
                 {performanceProfilesEnabled && <PerformanceProfileEditor gameId={game.id} />}
                 <LosslessScalingGameControl game={game} />
                 <Fsr4LiteGameControl game={game} />
+                {backlogEnabled && <div className="rounded-2xl border border-white/10 bg-white/[0.035] p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="flex items-center gap-2 text-sm font-bold text-white">
+                      <Timer size={16} className="text-accent" />
+                      {t('metadata.playtime.title')}
+                    </p>
+                    <span className="rounded-full border border-white/10 bg-black/30 px-2.5 py-1 text-[10px] font-bold text-white/55">
+                      {t('metadata.playtime.current', {
+                        value:
+                          formatPlaytime(game, t) ?? t('details.notPlayed')
+                      })}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-xs leading-relaxed text-white/45">
+                    {t('metadata.playtime.body')}
+                  </p>
+                  <div className="mt-3 grid grid-cols-2 gap-3">
+                    {(
+                      [
+                        { field: 'manualPlaytimeHours', max: 100_000, suffix: 'h', step: 1 },
+                        { field: 'manualPlaytimeMinutes', max: 59, suffix: 'min', step: 1 }
+                      ] as const
+                    ).map(({ field, suffix, step }) => (
+                      <div key={field}>
+                        <p className="mb-1.5 text-[11px] font-semibold text-white/55">
+                          {t(field === 'manualPlaytimeHours' ? 'metadata.playtime.hours' : 'metadata.playtime.minutes')}
+                        </p>
+                        <div className="flex items-stretch gap-1.5">
+                          <button
+                            data-focusable
+                            type="button"
+                            disabled={busy}
+                            aria-label={t('metadata.playtime.decrease')}
+                            onClick={() => adjustManualPlaytime(field, -step)}
+                            className="flex w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-black/30 text-white/60 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40"
+                          >
+                            <Minus size={15} />
+                          </button>
+                          <input
+                            data-focusable
+                            data-metadata-field={field}
+                            aria-invalid={invalid(field)}
+                            inputMode="numeric"
+                            autoComplete="off"
+                            value={draft[field]}
+                            placeholder="0"
+                            onChange={(event) =>
+                              set(field, event.target.value.replace(/[^\d]/gu, ''))
+                            }
+                            className={`${inputClass(field)} min-w-0 flex-1 text-center tabular-nums`}
+                          />
+                          <button
+                            data-focusable
+                            type="button"
+                            disabled={busy}
+                            aria-label={t('metadata.playtime.increase')}
+                            onClick={() => adjustManualPlaytime(field, step)}
+                            className="flex w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-black/30 text-white/60 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40"
+                          >
+                            <Plus size={15} />
+                          </button>
+                          <span className="flex shrink-0 items-center text-xs font-semibold text-white/40">
+                            {suffix}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  {game.automaticPlaytimeSeconds !== undefined && (
+                    <p className="mt-2.5 text-[11px] text-white/45">
+                      {t('metadata.playtime.automatic', {
+                        value:
+                          formatPlaytime(
+                            { playtimeSeconds: game.automaticPlaytimeSeconds },
+                            t
+                          ) ?? t('details.notPlayed')
+                      })}
+                    </p>
+                  )}
+                  {game.manualPlaytimeSeconds !== undefined && (
+                    <button
+                      data-focusable
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void restoreAutomaticPlaytime()}
+                      className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-white/12 bg-black/25 px-4 py-2.5 text-sm font-semibold text-white/70 transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-45"
+                    >
+                      {state === 'saving' ? (
+                        <Loader2 size={15} className="animate-spin" />
+                      ) : (
+                        <RotateCcw size={15} />
+                      )}
+                      {t('metadata.playtime.restoreAutomatic')}
+                    </button>
+                  )}
+                </div>}
                 <Field label={t('metadata.name')} manual={Boolean(game.nameOverride)}>
                   <input data-focusable data-metadata-field="name" aria-invalid={invalid('name')} autoComplete="off" maxLength={160} value={draft.name} onChange={(event) => set('name', event.target.value)} className={inputClass('name')} />
                 </Field>

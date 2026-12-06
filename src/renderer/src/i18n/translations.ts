@@ -959,7 +959,7 @@ export const translations = {
     'library.nextGame.action': 'Nächstes Spiel wählen',
     'library.nextGame.unlock': 'Spielauswahl mit Plus freischalten',
     'library.nextGame.title': 'Was soll ich als Nächstes spielen?',
-    'library.nextGame.subtitle': '{count} Spiele aus deiner gesamten Library im Lostopf',
+    'library.nextGame.subtitle': 'Spiele im Lostopf: {count}',
     'library.nextGame.includeUninstalled': 'Alle Spiele einbeziehen',
     'library.nextGame.includeUninstalledHint':
       'Erweitert den Lostopf um Spiele, die vor dem Start installiert werden müssen.',
@@ -969,6 +969,11 @@ export const translations = {
       'Setze die aktuellen Filter zurück oder füge dieser Library ein Spiel hinzu – dann entscheidet MT3K Launcher.',
     'library.nextGame.emptyInstalledBody':
       'Keine installierten Spiele in dieser Auswahl. Aktiviere oben „Alle Spiele einbeziehen“, um deinen Backlog mitzulosen.',
+    'library.nextGame.backlogOnly': 'Nur Backlog',
+    'library.nextGame.backlogOnlyHint':
+      'Lost nur Spiele aus, die im Backlog stehen.',
+    'library.nextGame.emptyBacklog':
+      'Keine Spiele im Backlog. Markiere zuerst Spiele über ihre Details als „Backlog“.',
     'library.nextGame.spinning': 'Library wird gelesen',
     'library.nextGame.selected': 'Dein nächstes Spiel steht fest',
     'library.nextGame.yourPick': 'MT3K Launcher wählt',
@@ -1006,6 +1011,7 @@ export const translations = {
     'library.noAccount': 'Verbinde ein unterstütztes Konto oder installiere ein Spiel von Steam, Epic, GOG, Xbox, EA oder Ubisoft für deine Bibliothek.',
     'library.source.label': 'Spielebibliothek',
     'library.source.favorites': 'Favoriten',
+    'library.source.backlog': 'Backlog',
     'library.source.all': 'Alle',
     'library.source.geforceNow': 'GeForce NOW',
     'library.source.steam': 'Steam',
@@ -1030,9 +1036,12 @@ export const translations = {
     'library.sort.titleDescending': 'Titel Z–A',
     'library.sort.recentlyPlayed': 'Zuletzt gespielt',
     'library.sort.mostPlayed': 'Meiste Spielzeit',
+    'library.sort.backlogAdded': 'Zuletzt in den Backlog einsortiert',
+    'library.sort.estimatedTime': 'Geschätzte Spielzeit',
     'library.category.label': 'Nach Kategorie filtern',
     'library.category.all': 'Alle Kategorien',
     'library.favorites.empty': 'Hier erscheinen deine Favoriten. Füge installierte oder nicht installierte Spiele über ihre Detailkarte hinzu.',
+    'library.backlog.empty': 'Dein Backlog ist leer. Öffne ein Spiel und wähle in seinem Fortschrittsstatus „Backlog“, um es hier einzureihen.',
     'library.collection.empty': 'Diese Sammlung ist leer. Füge Spiele über ihre Detailkarte hinzu.',
     'library.geforceNow.web.title': 'Deine GeForce-NOW-Library. In MT3K Launcher.',
     'library.geforceNow.web.body':
@@ -1530,6 +1539,24 @@ export const translations = {
     'metadata.validation.list': 'Nutze höchstens 64 kommagetrennte Werte mit jeweils maximal 160 Zeichen.',
     'metadata.validation.integer': 'Gib eine ganze Zahl innerhalb des erlaubten Bereichs ein.',
     'metadata.validation.hours': 'Gib eine Spielzeit größer als null ein.',
+    'metadata.validation.playtime': 'Gib ganze Stunden (0–100000) und Minuten (0–59) ein.',
+    'backlog.status.backlog': 'Backlog',
+    'backlog.status.playing': 'Am Spielen',
+    'backlog.status.completed': 'Abgeschlossen',
+    'backlog.status.abandoned': 'Aufgegeben',
+    'backlog.status.later': 'Für später',
+    'backlog.status.clear': 'Kein Status',
+    'backlog.status.groupLabel': 'Fortschrittsstatus',
+    'metadata.playtime.title': 'Spielzeit',
+    'metadata.playtime.current': 'Angezeigt: {value}',
+    'metadata.playtime.body':
+      'Gib deine echte Gesamtspielzeit ein. Sie ersetzt die überall angezeigte Zeit, während die automatische Aufzeichnung im Hintergrund weiterzählt.',
+    'metadata.playtime.hours': 'Stunden',
+    'metadata.playtime.minutes': 'Minuten',
+    'metadata.playtime.decrease': 'Verringern',
+    'metadata.playtime.increase': 'Erhöhen',
+    'metadata.playtime.automatic': 'Automatische Aufzeichnung: {value}',
+    'metadata.playtime.restoreAutomatic': 'Zurück zur automatischen Aufzeichnung',
     'notification.libraryExcluded.title': 'Aus Bibliothek ausgeblendet',
     'notification.libraryExcluded.body': '{game} kannst du unter Einstellungen → Bibliothek verwalten.',
     'notification.libraryRestored.title': 'Zurück in deiner Bibliothek',
@@ -1883,6 +1910,9 @@ export const translations = {
       'FLOAT nutzt den Platz für große Hochformatkarten; deshalb sind beide Home-Banner deaktiviert.',
     'settings.visibility.homeBannersAlternative':
       'Nur der MT3K-Launcher-Home-Stil verwendet Banner. Rolling, FLOAT, Cuadro, CoreSense und XMODE reservieren den Platz für ihr eigenes Layout.',
+    'settings.visibility.backlog': 'Backlog und Fortschrittsstatus',
+    'settings.visibility.backlogBody':
+      'Ergänzt die Library um eine Backlog-Ansicht, einen Fortschrittsstatus für jedes Spiel und die manuelle Bearbeitung der Spielzeit. Alles bleibt aus, bis du es einschaltest.',
     'settings.notifications.title': 'Benachrichtigungen',
     'settings.notifications.enabled': 'In-App-Benachrichtigungen anzeigen',
     'settings.notifications.enabledBody':

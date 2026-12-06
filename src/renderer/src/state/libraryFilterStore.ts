@@ -1,9 +1,12 @@
 import { create } from 'zustand'
 import type { GameProvider } from '@shared/ipc'
+import { isBacklogSortOrder } from '@shared/gameBacklog'
+import { usePreferencesStore } from './preferencesStore'
 
 export type LibrarySource =
   | 'favorites'
   | 'all'
+  | 'backlog'
   | 'geforce-now'
   | GameProvider
   | `collection:${string}`
@@ -13,14 +16,18 @@ export type LibrarySortOrder =
   | 'title-descending'
   | 'recently-played'
   | 'most-played'
+  | 'backlog-added'
+  | 'estimated-time'
 
 export const ALL_LIBRARY_CATEGORIES = 'all'
 
 // Add new providers here once their library integration is available. Keeping
 // the order in one place makes LT/RT navigation and the visible tabs agree.
+// The backlog entry is filtered out while the feature is switched off.
 export const LIBRARY_SOURCE_ORDER: LibrarySource[] = [
   'favorites',
   'all',
+  'backlog',
   'geforce-now',
   'steam',
   'epic',
@@ -32,6 +39,13 @@ export const LIBRARY_SOURCE_ORDER: LibrarySource[] = [
   'retro',
   'local'
 ]
+
+/** The backlog source exists only while the feature is switched on. */
+export function visibleLibrarySources(backlogEnabled: boolean): LibrarySource[] {
+  return backlogEnabled
+    ? LIBRARY_SOURCE_ORDER
+    : LIBRARY_SOURCE_ORDER.filter((source) => source !== 'backlog')
+}
 
 export function collectionLibrarySource(collectionId: string): LibrarySource {
   return `collection:${collectionId}`
@@ -58,7 +72,20 @@ export const useLibraryFilterStore = create<LibraryFilterState>((set, get) => ({
   sortOrder: 'installed-first',
   category: ALL_LIBRARY_CATEGORIES,
   collectionIds: [],
-  setSource: (source) => set({ source }),
+  setSource: (source) => {
+    const { sortOrder } = get()
+    // The backlog view has its own sort family; keep the rest of the library
+    // on the standard sorts so an inactive backlog sort never leaks out.
+    if (source === 'backlog' && !isBacklogSortOrder(sortOrder)) {
+      set({ source, sortOrder: 'backlog-added' })
+      return
+    }
+    if (source !== 'backlog' && (sortOrder === 'backlog-added' || sortOrder === 'estimated-time')) {
+      set({ source, sortOrder: 'installed-first' })
+      return
+    }
+    set({ source })
+  },
   setSortOrder: (sortOrder) => set({ sortOrder }),
   setCategory: (category) => set({ category }),
   setCollectionIds: (collectionIds) => {
@@ -71,11 +98,11 @@ export const useLibraryFilterStore = create<LibraryFilterState>((set, get) => ({
   },
   cycleSource: (step) => {
     const order = [
-      ...LIBRARY_SOURCE_ORDER,
+      ...visibleLibrarySources(usePreferencesStore.getState().backlogEnabled === true),
       ...get().collectionIds.map(collectionLibrarySource)
     ]
     const index = order.indexOf(get().source)
     const nextIndex = ((index < 0 ? 0 : index) + step + order.length) % order.length
-    set({ source: order[nextIndex] })
+    get().setSource(order[nextIndex] as LibrarySource)
   }
 }))

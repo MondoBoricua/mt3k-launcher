@@ -14,12 +14,14 @@ import {
   X
 } from 'lucide-react'
 import type { GameCompletionTimes, LibraryGame } from '@shared/ipc'
+import { isBacklogGame } from '@shared/gameBacklog'
 import { GameImage } from './GameImage'
 import { LibraryProviderBadge } from './LibraryProviderBadge'
 import { useBackHandler } from '@renderer/hooks/useBackHandler'
 import { useFocusScope } from '@renderer/hooks/useFocusScope'
 import { useT } from '@renderer/i18n/useT'
 import type { TranslationKey } from '@renderer/i18n/translations'
+import { usePreferencesStore } from '@renderer/state/preferencesStore'
 import { playUiSound } from '@renderer/lib/uiAudio'
 import {
   buildNextGameSpinSequence,
@@ -92,13 +94,20 @@ export function NextGamePickerDialog({
   // global library snapshot and must not silently restart an in-progress reel.
   const [pickerGames] = useState<readonly LibraryGame[]>(() => [...games])
   const [includeUninstalled, setIncludeUninstalled] = useState(true)
+  const backlogEnabled = usePreferencesStore((state) => state.backlogEnabled)
+  const [backlogOnlyRequested, setBacklogOnly] = useState(false)
+  const backlogOnly = backlogEnabled && backlogOnlyRequested
+  const pool = useMemo(
+    () => (backlogOnly ? pickerGames.filter(isBacklogGame) : pickerGames),
+    [backlogOnly, pickerGames]
+  )
   const candidates = useMemo(
-    () => nextGameCandidates(pickerGames, includeUninstalled),
-    [includeUninstalled, pickerGames]
+    () => nextGameCandidates(pool, includeUninstalled),
+    [includeUninstalled, pool]
   )
   const uninstalledCandidateCount = useMemo(
-    () => nextGameCandidates(pickerGames, true).filter((game) => !game.installed).length,
-    [pickerGames]
+    () => nextGameCandidates(pool, true).filter((game) => !game.installed).length,
+    [pool]
   )
   const [phase, setPhase] = useState<PickerPhase>('spinning')
   const [reel, setReel] = useState<NextGameSpinEntry[]>([])
@@ -117,7 +126,7 @@ export function NextGamePickerDialog({
     const generation = ++spinGenerationRef.current
     metadataGenerationRef.current += 1
     const nextWinner = chooseNextGame(
-      pickerGames,
+      pool,
       previousWinnerRef.current,
       Math.random,
       includeUninstalled
@@ -131,7 +140,7 @@ export function NextGamePickerDialog({
 
     previousWinnerRef.current = nextWinner.id
     const nextReel = buildNextGameSpinSequence(
-      pickerGames,
+      pool,
       nextWinner,
       Math.random,
       14,
@@ -172,7 +181,7 @@ export function NextGamePickerDialog({
       }, elapsed)
       spinTimersRef.current.push(timer)
     }
-  }, [clearSpinTimers, includeUninstalled, pickerGames, reduceMotion])
+  }, [clearSpinTimers, includeUninstalled, pool, reduceMotion])
 
   useEffect(() => {
     spin()
@@ -284,7 +293,7 @@ export function NextGamePickerDialog({
           </button>
         </header>
 
-        <div className="flex shrink-0 justify-center border-y border-white/[0.07] bg-black/15 px-[clamp(1rem,2.4vw,1.75rem)] py-1.5">
+        <div className="flex shrink-0 flex-wrap justify-center gap-x-5 border-y border-white/[0.07] bg-black/15 px-[clamp(1rem,2.4vw,1.75rem)] py-1.5">
           <button
             data-focusable
             data-next-game-include-uninstalled="true"
@@ -325,6 +334,48 @@ export function NextGamePickerDialog({
               />
             </span>
           </button>
+          {backlogEnabled && (
+            <button
+              data-focusable
+              data-next-game-backlog-only="true"
+              type="button"
+              role="switch"
+              aria-checked={backlogOnly}
+              aria-label={t('library.nextGame.backlogOnly')}
+              title={t('library.nextGame.backlogOnlyHint')}
+              onClick={() => setBacklogOnly((value) => !value)}
+              className={
+                'group flex min-h-9 items-center gap-3 rounded-xl px-3 py-1.5 text-[10px] font-black transition-colors data-[focused=true]:bg-white/[0.06] data-[focused=true]:shadow-[0_0_0_2px_rgb(var(--color-accent)/0.28)] ' +
+                (backlogOnly
+                  ? 'text-accent'
+                  : 'text-white/52 hover:bg-white/[0.04] hover:text-white/75')
+              }
+            >
+              <span className="whitespace-nowrap">{t('library.nextGame.backlogOnly')}</span>
+              <span
+                aria-hidden="true"
+                className={
+                  'relative flex h-6 w-10 shrink-0 items-center rounded-full border transition-colors ' +
+                  (backlogOnly
+                    ? 'border-accent/70 bg-accent/25 shadow-[0_0_18px_rgb(var(--color-accent)/0.16)]'
+                    : 'border-white/15 bg-black/30')
+                }
+              >
+                <motion.span
+                  animate={{ x: backlogOnly ? 20 : 4 }}
+                  transition={
+                    reduceMotion
+                      ? { duration: 0 }
+                      : { type: 'spring', stiffness: 520, damping: 32 }
+                  }
+                  className={
+                    'absolute left-0 top-1 h-4 w-4 rounded-full shadow-sm ' +
+                    (backlogOnly ? 'bg-accent' : 'bg-white/45')
+                  }
+                />
+              </span>
+            </button>
+          )}
         </div>
 
         {phase === 'empty' ? (
@@ -333,9 +384,11 @@ export function NextGamePickerDialog({
             <h3 className="mt-4 text-xl font-black text-white">{t('library.nextGame.emptyTitle')}</h3>
             <p className="mt-2 max-w-xl text-sm leading-relaxed text-white/48">
               {t(
-                !includeUninstalled && uninstalledCandidateCount > 0
-                  ? 'library.nextGame.emptyInstalledBody'
-                  : 'library.nextGame.emptyBody'
+                backlogOnly && candidates.length === 0
+                  ? 'library.nextGame.emptyBacklog'
+                  : !includeUninstalled && uninstalledCandidateCount > 0
+                    ? 'library.nextGame.emptyInstalledBody'
+                    : 'library.nextGame.emptyBody'
               )}
             </p>
           </div>

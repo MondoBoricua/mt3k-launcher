@@ -33,6 +33,11 @@ import {
   sameGameMetadataOverrides
 } from '@shared/gameMetadataOverrides'
 import {
+  normalizeGameBacklogStatus,
+  normalizeManualPlaytimeSeconds,
+  projectManualPlaytime
+} from '@shared/gameBacklog'
+import {
   playtimeSecondsFrom,
   reconcileProviderPlaytime,
   validPlaytimeSeconds
@@ -383,7 +388,8 @@ function toPublicGame({
   return {
     ...game,
     name: game.nameOverride ?? game.name,
-    metadata: applyGameMetadataOverrides(game.metadata, game.metadataOverrides)
+    metadata: applyGameMetadataOverrides(game.metadata, game.metadataOverrides),
+    ...projectManualPlaytime(game)
   }
 }
 
@@ -989,6 +995,9 @@ export class GameRepository {
     const previousOverrides = game.metadataOverrides
     const previousName = previousNameOverride ?? game.name
     const previousMetadata = applyGameMetadataOverrides(game.metadata, previousOverrides)
+    const previousBacklogStatus = game.backlogStatus
+    const previousBacklogStatusAt = game.backlogStatusAt
+    const previousManualPlaytimeSeconds = game.manualPlaytimeSeconds
     if (input.resetAll) {
       delete game.nameOverride
       delete game.metadataOverrides
@@ -1007,21 +1016,45 @@ export class GameRepository {
       )
     }
 
+    // Progress status and manual playtime are local-only annotations. They are
+    // never provider values, so `resetAll` does not touch them.
+    if (Object.hasOwn(input, 'backlogStatus')) {
+      if (input.backlogStatus === null) {
+        delete game.backlogStatus
+        delete game.backlogStatusAt
+      } else if (input.backlogStatus && input.backlogStatus !== game.backlogStatus) {
+        game.backlogStatus = input.backlogStatus
+        game.backlogStatusAt = Date.now()
+      }
+    }
+    if (Object.hasOwn(input, 'manualPlaytimeSeconds')) {
+      if (input.manualPlaytimeSeconds === null) delete game.manualPlaytimeSeconds
+      else game.manualPlaytimeSeconds = input.manualPlaytimeSeconds
+    }
+
     const nextName = game.nameOverride ?? game.name
     const nextMetadata = applyGameMetadataOverrides(game.metadata, game.metadataOverrides)
     const overrideStateChanged =
       previousNameOverride !== game.nameOverride ||
       !sameGameMetadataOverrides(previousOverrides, game.metadataOverrides)
-    if (
-      !overrideStateChanged &&
-      previousName === nextName &&
-      metadataEquals(previousMetadata, nextMetadata)
-    ) {
+    const metadataChanged =
+      overrideStateChanged ||
+      previousName !== nextName ||
+      !metadataEquals(previousMetadata, nextMetadata)
+    const trackingChanged =
+      previousBacklogStatus !== game.backlogStatus ||
+      previousBacklogStatusAt !== game.backlogStatusAt ||
+      previousManualPlaytimeSeconds !== game.manualPlaytimeSeconds
+    if (!metadataChanged && !trackingChanged) {
       return false
     }
     const now = Date.now()
-    game.metadataRevision += 1
-    game.metadataUpdatedAt = now
+    // Only metadata edits invalidate derived provider content; status/playtime
+    // annotations must not restart artwork, trailer or HLTB resolution.
+    if (metadataChanged) {
+      game.metadataRevision += 1
+      game.metadataUpdatedAt = now
+    }
     game.updatedAt = now
     this.rebuildRecentIds()
     this.commit(now)
@@ -1434,6 +1467,14 @@ export class GameRepository {
         lastLocalStartedAt: candidate.lastLocalStartedAt === 0 ? 0 :
           normalizeLibraryTimestamp(candidate.lastLocalStartedAt) || undefined,
         lastGeForceNowStartedAt: normalizeLibraryTimestamp(candidate.lastGeForceNowStartedAt) || undefined,
+        manualPlaytimeSeconds: normalizeManualPlaytimeSeconds(candidate.manualPlaytimeSeconds),
+        backlogStatus: normalizeGameBacklogStatus(candidate.backlogStatus),
+        backlogStatusAt:
+          typeof candidate.backlogStatusAt === 'number' &&
+          Number.isFinite(candidate.backlogStatusAt) &&
+          candidate.backlogStatusAt > 0
+            ? candidate.backlogStatusAt
+            : undefined,
         installed: Boolean(candidate.installed),
         libraryAccess:
           candidate.libraryAccess === 'owned' || candidate.libraryAccess === 'shared'

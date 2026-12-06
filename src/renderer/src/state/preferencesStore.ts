@@ -105,6 +105,8 @@ interface PreferencesState {
   losslessScalingDefaultForGames: boolean
   /** Windows-only. Apagado: la ficha del juego no muestra FSR 4.1 Lite. */
   fsr4LiteEnabled: boolean
+  /** Vista Backlog, estados de progreso y edición manual de tiempo jugado. */
+  backlogEnabled: boolean
   fsr4LiteAutoUpdate: boolean
   fsr4LiteOverlayDefault: boolean
   fsr4LiteRenderScaleDefault: 'game' | 'native' | 'quality' | 'balanced' | 'performance'
@@ -194,6 +196,7 @@ interface PreferencesState {
   selectCustomUiAudioCue: (cueId: AudioCueId) => Promise<boolean>
   clearCustomUiAudioCue: (cueId: AudioCueId) => Promise<void>
   setShowStoreTab: (visible: boolean) => Promise<void>
+  setBacklogEnabled: (enabled: boolean) => Promise<void>
   setShowFriendsHub: (visible: boolean) => Promise<void>
   setShowHomeBanners: (visible: boolean) => Promise<void>
   setShowAchievements: (visible: boolean) => Promise<void>
@@ -582,6 +585,7 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
   losslessScalingEnabled: false,
   losslessScalingDefaultForGames: false,
   fsr4LiteEnabled: false,
+  backlogEnabled: false,
   fsr4LiteAutoUpdate: true,
   fsr4LiteOverlayDefault: false,
   fsr4LiteRenderScaleDefault: 'game',
@@ -744,6 +748,7 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
       losslessScalingEnabled: settings.losslessScalingEnabled === true,
       losslessScalingDefaultForGames: settings.losslessScalingDefaultForGames === true,
       fsr4LiteEnabled: settings.fsr4LiteEnabled === true,
+      backlogEnabled: settings.backlogEnabled === true,
       fsr4LiteAutoUpdate: settings.fsr4LiteAutoUpdate !== false,
       fsr4LiteOverlayDefault: settings.fsr4LiteOverlayDefault === true,
       fsr4LiteRenderScaleDefault: settings.fsr4LiteRenderScaleDefault === 'native'
@@ -1071,6 +1076,11 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
   setShowStoreTab: async (showStoreTab) => {
     set({ showStoreTab })
     await window.api.settings.set({ showStoreTab })
+  },
+
+  setBacklogEnabled: async (backlogEnabled) => {
+    set({ backlogEnabled })
+    await window.api.settings.set({ backlogEnabled })
   },
 
   setShowFriendsHub: async (showFriendsHub) => {

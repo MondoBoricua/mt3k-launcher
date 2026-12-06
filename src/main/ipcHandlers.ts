@@ -703,6 +703,9 @@ function validateSettingsPartial(value: unknown): asserts value is Partial<Orbit
   ) {
     throw new Error('Invalid RetroArch pause menu state')
   }
+  if ('backlogEnabled' in partial && typeof partial.backlogEnabled !== 'boolean') {
+    throw new Error('Invalid backlog state')
+  }
 }
 
 function validatedImageOrientation(value: unknown): ImageOrientation {
@@ -1756,7 +1759,17 @@ export function registerIpcHandlers(
 
   ipcMain.handle(IPC.libraryGameMetadataUpdate, (_e, value: unknown) => {
     guestModeService.assertActionAllowed('edit-metadata')
-    return libraryService.updateGameMetadata(validateGameMetadataUpdate(value))
+    try {
+      const input = validateGameMetadataUpdate(value)
+      if ((input.backlogStatus !== undefined || input.manualPlaytimeSeconds !== undefined) &&
+          !publicSettingsSnapshot().backlogEnabled) {
+        throw new Error('Backlog is disabled')
+      }
+      return libraryService.updateGameMetadata(input)
+    } catch (error) {
+      console.error('[library metadata update]', error)
+      throw error
+    }
   })
 
   ipcMain.handle(IPC.libraryGameMetadataSync, (_e, gameIdValue: unknown) =>
