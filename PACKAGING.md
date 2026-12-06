@@ -121,10 +121,10 @@ Keep these values stable across upgrades:
 
 Changing the AppX publisher or identity breaks the existing upgrade line and must be treated as a migration, not a routine release change.
 
-## MT3K executable transition (mt3k.16–17)
+## MT3K executable transition (mt3k.18)
 
-`electron-builder.mt3k.yml` builds `MT3KLauncher.exe` while retaining `com.orbit.launcher` for upgrades. CI compiles `scripts/mt3k/LegacyLauncher.cs` with the Windows .NET Framework compiler before electron-builder. Its `afterPack` hook copies the optional `ORBIT.exe` stub into `win-unpacked`, so both NSIS and the update ZIP contain it. Local packaging skips an absent stub; such archives must not be distributed to pre-mt3k.16 updaters. Remove the stub and hook in mt3k.18, two releases after introduction. No binaries are committed.
+`electron-builder.mt3k.yml` builds `MT3KLauncher.exe` while retaining `com.orbit.launcher` for upgrades. The transitional `ORBIT.exe` stub shipped in mt3k.16–17 is retired. CI requires the new executable and rejects the old filename in the update archive. NSIS still recognizes old installations for shutdown and removes the obsolete executable on upgrade/uninstall. Users upgrading directly from mt3k.15 or earlier must use the installer; their in-app Xbox Mode archive helper requires `ORBIT.exe`.
 
-The loose package retains `MT3K.OrbitGamingHome` and Application Id `ORBIT`. Registration resolves either executable and prefers the new name. `Public/registration.json` retains `product: ORBIT` because the signed-package installer and verification tools validate that protocol discriminator. The upstream signed package template remains upstream; the MT3K registration script fills its identity, display name and executable. Historical upstream release documentation retains its original names.
+The loose package retains `MT3K.OrbitGamingHome` and Application Id `ORBIT`. New registrations and in-place refreshes reference `app\MT3KLauncher.exe`; the latter preserve identity and version and are performed before the update helper relaunches the package. A failed refresh causes the archive updater to attempt rollback. Verification and installer scripts still recognize legacy packages. `Public/registration.json` retains `product: ORBIT` because the signed-package installer and verification tools validate that protocol discriminator. The shared package template retains upstream identity but references the new executable; the signed upstream builder normalizes a legacy executable name in its disposable staging folder. Historical upstream release documentation retains its original names.
 
 Data and redirected Documents migration details and Windows acceptance steps are in `RENAME-REPORT.md`.

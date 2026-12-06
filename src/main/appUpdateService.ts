@@ -273,11 +273,12 @@ try {
     & $registrationScript -OnlyIfRegistered -RefreshManifestOnly -AssetsRoot (Join-Path $AppDir 'resources\xbox-mode') -LogPath $LogPath
     if ($LASTEXITCODE -ne 0) { throw 'Xbox Mode manifest refresh failed' }
   } else {
-    # Older archives may not have the refresh switch; rewrite using the preferred
-    # executable and register directly, retaining the package name and AUMID.
+    # Older archives may not have the refresh switch. Only register the new
+    # executable; a legacy-only archive must roll back instead of writing an old manifest.
+    if (!(Test-Path -LiteralPath (Join-Path $AppDir 'MT3KLauncher.exe'))) { throw 'MT3KLauncher.exe is required for Xbox Mode registration' }
     $manifestPath = Join-Path $PackageRoot 'AppxManifest.xml'
     [xml]$updatedManifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8
-    @($updatedManifest.Package.Applications.Application)[0].SetAttribute('Executable', ('app\' + (Resolve-LauncherExe $AppDir)))
+    @($updatedManifest.Package.Applications.Application)[0].SetAttribute('Executable', 'app\MT3KLauncher.exe')
     $updatedManifest.Save($manifestPath)
     if (Get-AppxPackage -Name $updatedManifest.Package.Identity.Name) { Add-AppxPackage -Register $manifestPath }
   }

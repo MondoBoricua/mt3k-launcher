@@ -115,7 +115,7 @@ try {
   }
 
   # Once the caller exits every refresh outcome must bring back the same AUMID.
-  # Failures retain the stub manifest and a build-scoped marker; no automatic loop.
+  # Failures retain the previous manifest and a build-scoped marker; no automatic loop.
   if ($RefreshManifestOnly) {
     $originalManifest = $null
     $manifestPath = $null
@@ -128,8 +128,8 @@ try {
       $originalManifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8
       [xml]$manifest = $originalManifest
       $previousIdentity = $manifest.Package.Identity
-      $exe = @('MT3KLauncher.exe', 'ORBIT.exe') | Where-Object { Test-Path -LiteralPath (Join-Path $Stage "app\$_") } | Select-Object -First 1
-      if (!$exe) { throw 'No launcher executable in registered package.' }
+      $exe = 'MT3KLauncher.exe'
+      if (!(Test-Path -LiteralPath (Join-Path $Stage "app\$exe"))) { throw 'MT3KLauncher.exe is missing; upgrade with the installer.' }
       $manifest = New-LauncherManifest (Resolve-ManifestTemplate) $exe $previousIdentity.Version $previousIdentity.Name $previousIdentity.Publisher $previousIdentity.ProcessorArchitecture
       $manifest.Save($manifestPath)
       Add-AppxPackage -Register $manifestPath
@@ -146,9 +146,9 @@ try {
       try {
         Set-Content -LiteralPath (Join-Path $Stage 'app/manifest-refresh.failed') -Value $refreshError.Exception.Message -Encoding UTF8
       } catch { Write-Step "Failure marker could not be written: $($_.Exception.Message)" }
-      Write-Step "Manifest refresh failed; retaining stub: $($refreshError.Exception.Message)"
+      Write-Step "Manifest refresh failed; restoring previous manifest: $($refreshError.Exception.Message)"
     } finally {
-      # Success launches the new exe; failure launches the restored stub. Wait even
+      # Success launches the new exe; failure attempts activation through the restored manifest. Wait even
       # on preflight failure so activation cannot be swallowed by the exiting app.
       $refreshHandled = $true
       if ($Relaunch) {
@@ -168,7 +168,8 @@ try {
       throw 'Developer Mode is off. Turn it on in Settings > System > For developers, then run this script again.'
     }
     $Source = Resolve-OrbitSource
-    $launcherExe = if (Test-Path -LiteralPath (Join-Path $Source 'MT3KLauncher.exe')) { 'MT3KLauncher.exe' } else { 'ORBIT.exe' }
+    $launcherExe = 'MT3KLauncher.exe'
+    if (!(Test-Path -LiteralPath (Join-Path $Source $launcherExe))) { throw 'MT3KLauncher.exe is missing; upgrade with the installer.' }
     if ([System.IO.Path]::GetFullPath($Source).StartsWith([System.IO.Path]::GetFullPath($Stage).TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Use -RefreshManifestOnly for a staged source.' }
     if (!$AssetsRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'AppxManifest.xml'))) { $AssetsRoot = $PSScriptRoot }
     if ($AssetsRoot) {

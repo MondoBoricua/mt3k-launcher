@@ -31,22 +31,6 @@ try {
 } finally { Remove-Item $temp -Recurse -Force }
 Write-Host 'PASS: six Windows scripts and embedded updater parse; actual archive helper accepts either executable and prefers MT3KLauncher.exe'
 
-# Compile the C# source in memory on this host; Windows CI produces the winexe.
-Add-Type -Path (Join-Path $root 'scripts/mt3k/LegacyLauncher.cs')
-$type = [AppDomain]::CurrentDomain.GetAssemblies() | ForEach-Object { $_.GetType('LegacyLauncher', $false) } | Where-Object { $_ } | Select-Object -First 1
-$quote = $type.GetMethod('Quote', [System.Reflection.BindingFlags]'NonPublic,Static')
-foreach ($case in @(
-  @('', '""'),
-  @('plain', '"plain"'),
-  @('a b', '"a b"'),
-  @('a"b', '"a\"b"'),
-  @('C:\trailing\', '"C:\trailing\\"')
-)) {
-  $actual = $quote.Invoke($null, @($case[0]))
-  if ($actual -cne $case[1]) { throw "Stub quoting failed for $($case[0]): $actual" }
-}
-Write-Host 'PASS: C# source compiles; stub quoting preserves empty arguments, spaces, quotes and trailing backslashes'
-
 # Run the exact NSIS probe with process/sleep mocks in child PowerShell hosts.
 # No executable is launched by the probe; a framework assembly stands in for
 # the managed stub, and this host's native executable for pre-rename Electron.
@@ -87,18 +71,26 @@ $stageFixture = Join-Path ([System.IO.Path]::GetTempPath()) ('mt3k-manifest-' + 
 try {
   New-Item -ItemType Directory (Join-Path $stageFixture 'app') -Force | Out-Null
   New-Item -ItemType File (Join-Path $stageFixture 'app/MT3KLauncher.exe') | Out-Null
-  New-Item -ItemType File (Join-Path $stageFixture 'app/ORBIT.exe') | Out-Null
   $shippedAssets = Join-Path $stageFixture 'app/resources/xbox-mode'
   New-Item -ItemType Directory $shippedAssets -Force | Out-Null
   Copy-Item (Join-Path $root 'build/xbox/AppxManifest.xml') $shippedAssets
   Copy-Item (Join-Path $PSScriptRoot 'Register-Mt3kLauncherXboxMode.ps1') $shippedAssets
   $manifestPath = Join-Path $stageFixture 'AppxManifest.xml'
-  $original = (Get-Content (Join-Path $root 'build/xbox/AppxManifest.xml') -Raw).Replace('ORBIT.GamingHome', 'MT3K.OrbitGamingHome')
+  $original = (Get-Content (Join-Path $root 'build/xbox/AppxManifest.xml') -Raw).Replace('ORBIT.GamingHome', 'MT3K.OrbitGamingHome').Replace('app\MT3KLauncher.exe', 'app\ORBIT.exe')
   $original = $original -replace '<desktop6:(Registry|FileSystem)WriteVirtualization>disabled</desktop6:(Registry|FileSystem)WriteVirtualization>', ''
   $original = $original.Replace('<rescap:Capability Name="unvirtualizedResources" />', '').Replace('Version="0.1.4.0"', 'Version="0.1.4.16"').Replace('Publisher="CN=Open Source Developer Luis Antonio Garcia Roque, O=Open Source Developer, L=Alfdorf, S=Baden-Württemberg, C=DE"', 'Publisher="CN=MT3K Edition"')
   [System.IO.File]::WriteAllText($manifestPath, $original)
   function Get-AppxPackage { param($Name) if ($global:mt3kNoPackage) { return }; [pscustomobject]@{ InstallLocation = $stageFixture; PackageFamilyName = 'MT3K.OrbitGamingHome_123456789abcd' } }
-  function Add-AppxPackage { param($Register) if ($global:mt3kTestFailDeployment) { throw 'Simulated deployment error' }; $global:mt3kTestRegisteredManifest = $Register }
+  function Add-AppxPackage {
+    param($Register)
+    if ($global:mt3kTestFailDeployment) { throw 'Simulated deployment error' }
+    [xml]$candidate = Get-Content -LiteralPath $Register -Raw
+    $target = @($candidate.Package.Applications.Application)[0].Executable
+    if ($target -ne 'app\MT3KLauncher.exe' -or !(Test-Path -LiteralPath (Join-Path $stageFixture $target))) {
+      throw 'Registration references a missing or retired executable'
+    }
+    $global:mt3kTestRegisteredManifest = $Register
+  }
   function Start-Process { param($FilePath, $ArgumentList) $global:mt3kLaunches += $ArgumentList }
   $global:mt3kLaunches = @()
   $global:mt3kNoPackage = $false
@@ -131,7 +123,7 @@ try {
   foreach ($family in $updated.Package.Dependencies.TargetDeviceFamily) {
     if ([version]$family.MinVersion -lt [version]'10.0.18362.0') { throw 'Minimum OS too old for opt-out' }
   }
-  Write-Host 'PASS: old manifest regenerated with AppData/HKCU opt-out, capability order, namespaces and preserved identity/version'
+  Write-Host 'PASS: old manifest regenerated without ORBIT.exe in stage, with AppData/HKCU opt-out, capability order, namespaces and preserved identity/version'
   if ($global:mt3kTestRegisteredManifest -ne $manifestPath) { throw 'Wrong manifest registered' }
   [System.IO.File]::WriteAllText($manifestPath, $original)
   # The already-renamed executable must also receive the opt-out, using the
@@ -148,7 +140,7 @@ try {
   if (!(Test-Path $failureMarker)) { throw 'Failure marker missing from build directory' }
   if ($global:mt3kLaunches.Count -ne 2) { throw 'Failed refresh did not recover via AUMID' }
   # Preflight errors are inside recovery too, before XML mutation / registration.
-  Remove-Item (Join-Path $stageFixture 'app/MT3KLauncher.exe'), (Join-Path $stageFixture 'app/ORBIT.exe')
+  Remove-Item (Join-Path $stageFixture 'app/MT3KLauncher.exe')
   & (Join-Path $shippedAssets 'Register-Mt3kLauncherXboxMode.ps1') -Stage $stageFixture -RefreshManifestOnly -Relaunch
   if ($LASTEXITCODE -ne 1 -or $global:mt3kLaunches.Count -ne 3) { throw 'Preflight failure lost launcher activation' }
   if (!(Test-Path $failureMarker)) { throw 'Preflight failure did not retain marker' }
