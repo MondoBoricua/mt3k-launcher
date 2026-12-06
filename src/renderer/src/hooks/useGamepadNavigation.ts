@@ -3,6 +3,7 @@ import { oledCareControllerPlan } from '@shared/oledCarePolicy'
 import { usePreferencesStore as attractPreferences } from '@renderer/state/preferencesStore'
 import { useEffect } from 'react'
 import { moveFocus, type NavDirection } from '@renderer/lib/spatialNavigation'
+import { requestPulseCollectionStep } from '@renderer/lib/pulseHome'
 import { dispatchBackInput, triggerBack } from '@renderer/lib/backHandlerStack'
 import { getVisibleMainViews, useNavigationStore } from '@renderer/state/navigationStore'
 import { useLibraryFilterStore } from '@renderer/state/libraryFilterStore'
@@ -192,6 +193,12 @@ function cycleMainView(step: 1 | -1): void {
     return
   }
   if (document.querySelector('[data-focus-scope="active"]')) return
+  // Pulse Home reuses LB/RB (and Q/E) to switch its collection rail while a
+  // Pulse control owns focus; every other layout keeps the tab cycling.
+  if (requestPulseCollectionStep(step)) {
+    playUiSound('switch')
+    return
+  }
   const { mainView, setMainView } = useNavigationStore.getState()
   const { showFriendsHub, showStoreTab } = usePreferencesStore.getState()
   const guestModeActive = isGuestModeActive(useGuestModeStore.getState())

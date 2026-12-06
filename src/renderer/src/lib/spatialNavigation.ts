@@ -1,3 +1,5 @@
+import { pulseCoverNeighbour } from '@renderer/lib/pulseHome'
+
 export type NavDirection = 'up' | 'down' | 'left' | 'right'
 export const HOME_SHOW_BANNERS_EVENT = 'orbit:home-show-banners'
 
@@ -52,6 +54,9 @@ export function findNextFocus(
 
   const coreSenseTarget = findCoreSenseTarget(current, direction)
   if (coreSenseTarget) return coreSenseTarget
+
+  const pulseTarget = findPulseTarget(current, direction)
+  if (pulseTarget) return pulseTarget
 
   const shelfRow = Number(current.dataset.storeShelfRow)
   const shelfColumn = Number(current.dataset.storeShelfColumn)
@@ -380,6 +385,58 @@ function applicationNavigationRows(
   }
   for (const row of rows) row.items.sort((left, right) => left.centerX - right.centerX)
   return rows
+}
+
+/**
+ * Pulse keeps three deliberately separated layers (collection rail, hero stage,
+ * cover row). The rail is the leftmost column and the hero is a large artwork
+ * area, so purely geometric jumps would be ambiguous: the D-pad contract is
+ * explicit while left/right inside the cover row stays on the shared geometry
+ * path, where uniform 2:3 covers navigate reliably.
+ */
+function findPulseTarget(
+  current: HTMLElement,
+  direction: NavDirection
+): HTMLElement | null {
+  const pulseHome = document.querySelector<HTMLElement>('[data-pulse-home="true"]')
+  if (!pulseHome) return null
+
+  const activeRailItem = (): HTMLElement | null =>
+    pulseHome.querySelector<HTMLElement>('[data-pulse-rail-item][data-pulse-rail-active="true"]') ??
+    pulseHome.querySelector<HTMLElement>('[data-pulse-rail-item]')
+
+  if (direction === 'down' && current.closest('[data-top-nav]')) {
+    return activeRailItem()
+  }
+
+  if (current.matches('[data-pulse-rail-item="true"]')) {
+    if (direction === 'up') return getPreferredTopNavEntry()
+    if (direction === 'down' || direction === 'right') {
+      return pulseHome.querySelector<HTMLElement>('[data-pulse-play="true"]')
+    }
+    return null
+  }
+
+  if (current.matches('[data-pulse-play="true"]')) {
+    if (direction === 'up' || direction === 'left') return activeRailItem()
+    if (direction === 'down') {
+      return pulseHome.querySelector<HTMLElement>('[data-pulse-cover="true"]')
+    }
+    return null
+  }
+
+  if (current.matches('[data-pulse-cover="true"]')) {
+    if (direction === 'up') {
+      return pulseHome.querySelector<HTMLElement>('[data-pulse-play="true"]')
+    }
+    if (direction === 'down') return null
+    if (direction === 'left' || direction === 'right') {
+      return pulseCoverNeighbour(current, direction)
+    }
+    return null
+  }
+
+  return null
 }
 
 /**

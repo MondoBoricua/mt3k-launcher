@@ -1811,12 +1811,18 @@ export const translations = {
       'Eine konsolenorientierte Bühne mit Spielstartern oben, dem gewählten Spiel unten links und passenden Store-Spielen am unteren Rand.',
     'settings.homeLayout.xmodeBody':
       'Ein Xbox-inspiriertes Dashboard mit sechs quadratischen Startern, direkter Bibliothekssuche, einem MT3K-Launcher-Deal und wechselnden Tipps aus deinen Spielen.',
+    'settings.homeLayout.pulseBody':
+      'Eine schmale Sammlungsleiste links, das gewählte Spiel auf der Bühne mit Logo, Spielzeit und Spielen sowie eine Posterreihe, die jede Coverproportion erhält. LB/RB wechselt die Sammlung.',
     'settings.homeLayout.orbitShort': 'Kompakte Karten · Banner verfügbar',
     'settings.homeLayout.rollingShort': 'Breiter Fokus · rollende Poster',
     'settings.homeLayout.floatShort': 'Große Poster · flache Informationen',
     'settings.homeLayout.cuadroShort': '5er-Raster · Info-Drawer · Spielfarben',
     'settings.homeLayout.coresenseShort': 'Starter oben · Store-Empfehlungen',
     'settings.homeLayout.xmodeShort': 'Sechs Starter · Deals · Bibliothekstipps',
+    'settings.homeLayout.pulseShort': 'Sammlungsleiste · Bühne · Posterreihe',
+    'home.pulse.railLabel': 'Sammlungen',
+    'home.pulse.rowLabel': 'Spiele dieser Sammlung',
+    'home.pulse.collectionHint': 'LB/RB Sammlung',
     'settings.default': 'Standard',
     'settings.defaultOn': 'Standardmäßig aktiv',
     'settings.defaultOff': 'Standardmäßig deaktiviert',
@@ -1832,7 +1838,7 @@ export const translations = {
     'settings.visibility.homeBannersFloat':
       'FLOAT nutzt den Platz für große Hochformatkarten; deshalb sind beide Home-Banner deaktiviert.',
     'settings.visibility.homeBannersAlternative':
-      'Nur der MT3K-Launcher-Home-Stil verwendet Banner. Rolling, FLOAT, Cuadro, CoreSense und XMODE reservieren den Platz für ihr eigenes Layout.',
+      'Nur der MT3K-Launcher-Home-Stil verwendet Banner. Rolling, FLOAT, Cuadro, CoreSense, XMODE und Pulse reservieren den Platz für ihr eigenes Layout.',
     'settings.notifications.title': 'Benachrichtigungen',
     'settings.notifications.enabled': 'In-App-Benachrichtigungen anzeigen',
     'settings.notifications.enabledBody':
