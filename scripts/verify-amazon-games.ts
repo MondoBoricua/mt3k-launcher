@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -16,7 +16,8 @@ import {
 } from '../src/main/amazon/amazonGamesPolicy'
 import {
   PROVIDER_INSTALLATION_CAPABILITIES,
-  canRequestGameUninstall
+  canRequestGameUninstall,
+  delegatesGameUninstallToProvider
 } from '../src/shared/gameInstallation'
 import {
   amazonInstallInfoDatabasePath,
@@ -149,7 +150,7 @@ db.close()
 try {
   const before = sha256Of(databasePath)
   const result = readAmazonInstallInfoRows(databasePath)
-  assert.equal(result.source, 'database')
+  assert.equal(result.source, 'temporary-copy')
   assert.equal(result.rows.length, 2)
   const discovery = normalizeAmazonGames(result.rows, (installDir) => existsSync(installDir))
   assert.equal(discovery.games.size, 2)
@@ -160,8 +161,8 @@ try {
   assert.equal(first.metadata.launchUri, 'amazon-games://play/amzn1.adg.product.0d364464-032c-40c9-a6da-c633a53e3374')
   assert.ok(discovery.games.get('amzn1.adg.product.11111111-2222-3333-4444-555555555555'))
   const after = sha256Of(databasePath)
-  assert.equal(after, before, 'reading must never modify the app database (read-only)')
-  console.log('sqlite round trip: real DbSet schema read via node:sqlite, original bytes unchanged (sha256 match)')
+  assert.equal(after, before, 'reading must never modify the app database (the original is never opened)')
+  console.log('sqlite round trip: real DbSet schema read from a temporary copy, original bytes unchanged (sha256 match)')
 
   // ───────────────── 5. Base bloqueada: copia temporal ─────────────────
   const lock = new DatabaseSync(databasePath)
@@ -169,8 +170,9 @@ try {
   lock.prepare('UPDATE "DbSet" SET "ProductTitle" = ? WHERE "Id" = ?').run('Locked Blue Fire', 'amzn1.adg.product.0d364464-032c-40c9-a6da-c633a53e3374')
   const lockedDigestBefore = sha256Of(databasePath)
   try {
-    // Con la conexión exclusiva abierta, el modo readOnly falla y el lector
-    // debe recuperar las filas desde una copia temporal.
+    // El lector ya no abre el original jamás (ni siquiera en readOnly:
+    // crearía sidecars): toda lectura pasa por copia temporal, base
+    // bloqueada incluida.
     const locked = readAmazonInstallInfoRows(databasePath)
     assert.equal(locked.source, 'temporary-copy')
     assert.equal(locked.rows.length, 2)
@@ -183,7 +185,7 @@ try {
 
   // La fila desinstalada sigue sin aparecer tras liberar la base.
   const unlocked = readAmazonInstallInfoRows(databasePath)
-  assert.equal(unlocked.source, 'database')
+  assert.equal(unlocked.source, 'temporary-copy')
   assert.equal(unlocked.rows.length, 2)
 } finally {
   rmSync(dbRoot, { recursive: true, force: true })
@@ -191,10 +193,36 @@ try {
 
 // ───────────────── 5b. El temporal se limpia aunque la copia falle ─────────────────
 
+/**
+ * Los bloques que cuentan fugas de temporales escanean `tmpdir()`, que es
+ * GLOBAL: si esta suite se lanza dos veces en paralelo (o convive con otra
+ * que use el mismo prefijo), los temporales del otro proceso parecerían
+ * fugas propias. `os.tmpdir()` vuelve a leer TMPDIR en cada llamada (medido
+ * en node 24 y en el Electron del proyecto), así que estos bloques corren
+ * con un TMPDIR privado del proceso y el conteo no se cruza.
+ */
+function withIsolatedTmpdir<T>(run: () => T): T {
+  const sharedTmpdir = tmpdir()
+  const privateTmpdir = mkdtempSync(join(sharedTmpdir, 'mt3k-amazon-private-tmp-'))
+  const previousTmpdir = process.env.TMPDIR
+  const previousTemp = process.env.TEMP
+  process.env.TMPDIR = privateTmpdir
+  process.env.TEMP = privateTmpdir
+  try {
+    return run()
+  } finally {
+    if (previousTmpdir === undefined) delete process.env.TMPDIR
+    else process.env.TMPDIR = previousTmpdir
+    if (previousTemp === undefined) delete process.env.TEMP
+    else process.env.TEMP = previousTemp
+    rmSync(privateTmpdir, { recursive: true, force: true })
+  }
+}
+
 // La apertura y las copias viven dentro del try/finally del ciclo de vida
 // temporal: si copyFileSync falla (p. ej. sidecars a medias durante el cierre
 // del cliente), el directorio temporal no queda huérfano.
-{
+withIsolatedTmpdir(() => {
   const brokenDatabaseRoot = mkdtempSync(join(tmpdir(), 'mt3k-amazon-broken-'))
   const databasePath = join(brokenDatabaseRoot, 'GameInstallInfo.sqlite')
   // existsSync pasa (es un directorio) y copyFileSync falla (ENOTSUP en
@@ -218,7 +246,132 @@ try {
   )
   rmSync(brokenDatabaseRoot, { recursive: true, force: true })
   console.log('temporary copy cleanup: copy failures leave no temporary directories behind')
+})
+
+// ───────────────── 5c. WAL: el directorio origen no cambia NUNCA ─────────────────
+//
+// Requisito estricto (revisión R2, medido con el Electron del proyecto):
+// abrir el original incluso con readOnly:true crea -wal/-shm junto a la base
+// de la app. El lector debe copiar la base y sus sidecars a un temporal propio
+// y abrir SOLO la copia: el inventario de nombres + SHA-256 + mtime de TODO el
+// directorio origen debe quedar idéntico antes y después de cada lectura.
+
+interface SourceInventoryEntry {
+  readonly name: string
+  readonly sha256: string
+  readonly mtimeMs: number
 }
+
+function sourceInventory(directory: string): SourceInventoryEntry[] {
+  return readdirSync(directory)
+    .sort()
+    .map((name) => ({
+      name,
+      sha256: sha256Of(join(directory, name)),
+      mtimeMs: statSync(join(directory, name)).mtimeMs
+    }))
+}
+
+/** Base WAL limpia: cliente cerrado (checkpoint al cierre, sin sidecars). */
+function createWalFixtureDatabase(directory: string, id: string, title: string): string {
+  const fixturePath = join(directory, 'GameInstallInfo.sqlite')
+  mkdirSync(directory, { recursive: true })
+  const fixture = new DatabaseSync(fixturePath)
+  fixture.exec('PRAGMA journal_mode=WAL')
+  fixture.exec(
+    'CREATE TABLE "DbSet" ("Id" TEXT NOT NULL PRIMARY KEY, "ProductTitle" TEXT, "InstallDirectory" TEXT, "Installed" INTEGER NOT NULL DEFAULT 0)'
+  )
+  fixture
+    .prepare('INSERT INTO "DbSet" ("Id", "ProductTitle", "InstallDirectory", "Installed") VALUES (?, ?, ?, ?)')
+    .run(id, title, directory, 1)
+  fixture.close()
+  return fixturePath
+}
+
+// (a) Base en modo WAL sin sidecars.
+{
+  const walRoot = mkdtempSync(join(tmpdir(), 'mt3k-amazon-wal-clean-'))
+  const walDatabasePath = createWalFixtureDatabase(
+    join(walRoot, 'Amazon Games'),
+    'amzn1.adg.product.wa1e0001',
+    'Wal Clean'
+  )
+  // Header bytes 18/19 = 2 marca journal_mode WAL persistido (sin abrir la base).
+  const header = readFileSync(walDatabasePath)
+  assert.equal(header[18], 2, 'fixture must be a persisted WAL-mode database')
+  assert.equal(header[19], 2, 'fixture must be a persisted WAL-mode database')
+  assert.equal(existsSync(`${walDatabasePath}-wal`), false, 'fixture must have no sidecars')
+  assert.equal(existsSync(`${walDatabasePath}-shm`), false, 'fixture must have no sidecars')
+  const walSourceDirectory = join(walRoot, 'Amazon Games')
+  const before = sourceInventory(walSourceDirectory)
+  const walRead = readAmazonInstallInfoRows(walDatabasePath)
+  assert.deepEqual(
+    sourceInventory(walSourceDirectory),
+    before,
+    'reading a WAL database must leave the source directory identical (names + sha256 + mtime)'
+  )
+  assert.equal(walRead.source, 'temporary-copy')
+  assert.equal(walRead.rows.length, 1)
+  rmSync(walRoot, { recursive: true, force: true })
+  console.log('wal (a): clean WAL database read via temporary copy, source inventory identical (after == before)')
+}
+
+// (b) Filas SOLO en el -wal (cliente escribiendo, sin checkpoint): deben leerse.
+{
+  const liveRoot = mkdtempSync(join(tmpdir(), 'mt3k-amazon-wal-live-'))
+  const liveDatabasePath = createWalFixtureDatabase(
+    join(liveRoot, 'Amazon Games'),
+    'amzn1.adg.product.wa1e0002',
+    'Wal Live'
+  )
+  const liveClient = new DatabaseSync(liveDatabasePath)
+  liveClient
+    .prepare('INSERT INTO "DbSet" ("Id", "ProductTitle", "InstallDirectory", "Installed") VALUES (?, ?, ?, ?)')
+    .run('amzn1.adg.product.wa1e0003', 'Wal Only Row', liveRoot, 1)
+  // Sin checkpoint ni cierre: la fila nueva vive en el -wal de la app.
+  assert.equal(existsSync(`${liveDatabasePath}-wal`), true, 'fixture must keep an un-checkpointed -wal')
+  const liveSourceDirectory = join(liveRoot, 'Amazon Games')
+  const before = sourceInventory(liveSourceDirectory)
+  const liveRead = readAmazonInstallInfoRows(liveDatabasePath)
+  assert.deepEqual(
+    sourceInventory(liveSourceDirectory),
+    before,
+    'reading must not touch the source directory while the client is writing'
+  )
+  const walRow = liveRead.rows.find((row) => row.Id === 'amzn1.adg.product.wa1e0003')
+  assert.ok(walRow, 'rows committed only to the -wal must be read from the recovered copy')
+  assert.equal(walRow.ProductTitle, 'Wal Only Row')
+  liveClient.close()
+  rmSync(liveRoot, { recursive: true, force: true })
+  console.log('wal (b): rows living only in the -wal are read; source directory untouched with the client open')
+}
+
+// (c) Copia inconsistente dos veces → error visible de fuente no disponible.
+// El conteo de fugas corre con TMPDIR privado (ver helper arriba) para no
+// cruzarse con temporales de otras ejecuciones de esta suite.
+withIsolatedTmpdir(() => {
+  const garbageRoot = mkdtempSync(join(tmpdir(), 'mt3k-amazon-wal-garbage-'))
+  const garbagePath = join(garbageRoot, 'GameInstallInfo.sqlite')
+  writeFileSync(garbagePath, Buffer.from('not a sqlite database'.repeat(64)))
+  const temporaryDirectoriesBefore = new Set(
+    readdirSync(tmpdir()).filter((name) => name.startsWith('mt3k-amazon-'))
+  )
+  assert.throws(
+    () => readAmazonInstallInfoRows(garbagePath),
+    /unavailable/u,
+    'a consistently unreadable source must fail visibly as source-unavailable'
+  )
+  const leaked = readdirSync(tmpdir()).filter(
+    (name) => name.startsWith('mt3k-amazon-') && !temporaryDirectoriesBefore.has(name)
+  )
+  assert.equal(
+    leaked.length,
+    0,
+    `retry attempts must clean their temporary copies (leaked: ${JSON.stringify(leaked)})`
+  )
+  rmSync(garbageRoot, { recursive: true, force: true })
+  console.log('wal (c): inconsistent copies retry once and then fail visibly as source-unavailable')
+})
 
 // ───────────────────────── 6. Estado "no instalado" en vivo ─────────────────────────
 
@@ -473,6 +626,68 @@ export async function resolve(specifier, context, nextResolve) {
 const amazonCapability = PROVIDER_INSTALLATION_CAPABILITIES.find((capability) => capability.provider === 'amazon')
 assert.ok(amazonCapability)
 assert.equal(amazonCapability.uninstall, 'provider')
+
+// El estado 'provider-opened' tras pedir desinstalar se deriva de la
+// CAPACIDAD de desinstalación delegada, no de una condición exclusiva de
+// Steam: Steam y Amazon delegan en su cliente; Xbox completa en el proceso.
+assert.equal(delegatesGameUninstallToProvider('steam'), true)
+assert.equal(delegatesGameUninstallToProvider('amazon'), true, 'amazon delegates to its client just like steam')
+assert.equal(delegatesGameUninstallToProvider('xbox'), false, 'xbox completes in-process (idle)')
+assert.equal(delegatesGameUninstallToProvider('epic'), false)
+assert.equal(delegatesGameUninstallToProvider('ubisoft'), false)
+console.log('uninstall state: provider-opened derives from the delegated capability for steam AND amazon')
+
+// El panel de detalles debe usar la capacidad delegada y no una comparación
+// exclusiva con Steam (revisión R2, hallazgo MEDIO).
+const panelSource = readFileSync(
+  fileURLToPath(new URL('../src/renderer/src/components/GameDetailPanel.tsx', import.meta.url)),
+  'utf8'
+)
+assert.match(panelSource, /delegatesGameUninstallToProvider\(game\.provider\)/u)
+assert.doesNotMatch(
+  panelSource,
+  /game\.provider === 'steam' \? 'provider-opened'/u,
+  "uninstall 'provider-opened' must not depend on a steam-only comparison"
+)
+
+// El texto de desinstalación NO promete abrir la página del juego: lo que se
+// abre es el cliente genérico del proveedor (compromiso de producto aceptado
+// en la revisión R2: no hay URI documentado de desinstalación por juego).
+// Guardia en los cuatro idiomas del renderer.
+for (const [language, translationFile] of [
+  ['en', 'en.ts'],
+  ['de', 'translations.ts'],
+  ['es', 'es.ts'],
+  ['ru', 'ru.ts']
+] as const) {
+  const translationSource = readFileSync(
+    fileURLToPath(new URL(`../src/renderer/src/i18n/${translationFile}`, import.meta.url)),
+    'utf8'
+  )
+  for (const key of [
+    'details.uninstall',
+    'details.uninstallConfirm',
+    'details.uninstalling',
+    'details.uninstallProviderOpened',
+    'details.uninstallRetry'
+  ]) {
+    const quoted = translationSource.match(new RegExp(`['"]${key.replace('.', '\\.')}['"]:\\s*['"]([^'"]+)['"]`, 'u'))
+    assert.ok(quoted, `${key} must exist in the ${language} translations`)
+    if (key === 'details.uninstallProviderOpened') {
+      assert.match(
+        quoted[1],
+        /launcher|lanzador|лаунчер/iu,
+        `${language} must say the request continues in the provider client/launcher`
+      )
+      assert.doesNotMatch(
+        quoted[1],
+        /\b(juego|game|spiel|игр)/iu,
+        `${language} must not promise opening the game's own page`
+      )
+    }
+  }
+}
+console.log('uninstall copy: 4 languages say "continue in the launcher", none promises the game page')
 
 const uninstallGateGame = {
   id: 'amazon:amzn1.adg.product.aaaa0001',

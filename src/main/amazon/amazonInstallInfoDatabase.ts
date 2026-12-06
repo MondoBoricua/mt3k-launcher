@@ -16,10 +16,27 @@ import {
  * process.versions.node = 24.18.1). No se añade ninguna dependencia nueva.
  * El `--experimental-sqlite` solo hace falta para el `node` de sistema 22.x
  * que usan los scripts de verificación.
+ *
+ * El original JAMÁS se abre: aun con `readOnly: true`, SQLite crea `-wal` y
+ * `-shm` junto a la base si el directorio es escribible (medido en la revisión
+ * R2 con el Electron del proyecto). El directorio de la app no debe cambiar ni
+ * un archivo ni un mtime ni un hash, así que toda lectura pasa por una copia
+ * temporal desechable de la base y de los sidecars que existan.
  */
 
 /** La app guarda la base junto a `-wal`/`-shm` cuando usa journal WAL. */
 const MAX_ROWS = 4_096
+
+/** Sidecars que acompañan a la base y viajan con la copia si existen. */
+const SIDECAR_SUFFIXES = ['-wal', '-shm', '-journal'] as const
+
+/**
+ * Si la copia sale inconsistente (el cliente de Amazon estaba escribiendo a
+ * medias) se reintenta una vez con copia nueva; si tampoco cuadra, error
+ * visible de fuente no disponible (el servicio lo convierte en estado error
+ * con issue 'source-unavailable').
+ */
+const COPY_ATTEMPTS = 2
 
 /** Ruta relativa de la base dentro de LOCALAPPDATA (citada: Playnite AmazonGamesLibrary.cs). */
 export function amazonInstallInfoDatabasePath(localAppData: string): string {
@@ -28,8 +45,8 @@ export function amazonInstallInfoDatabasePath(localAppData: string): string {
 
 export interface AmazonInstallInfoReadResult {
   rows: AmazonInstallInfoRow[]
-  /** Ruta realmente leída (la original o la copia temporal). Para diagnóstico. */
-  source: 'database' | 'temporary-copy'
+  /** Origen de las filas: siempre una copia temporal desechable. */
+  source: 'temporary-copy'
 }
 
 interface SqliteHandle {
@@ -37,13 +54,10 @@ interface SqliteHandle {
   close(): void
 }
 
-function openHandle(path: string, readOnly: boolean): SqliteHandle {
-  // `options` debe omitirse (no `undefined`) en los runtimes estrictos.
-  return (
-    readOnly
-      ? new DatabaseSync(path, { readOnly: true })
-      : new DatabaseSync(path)
-  ) as unknown as SqliteHandle
+function openTemporaryCopyHandle(copyPath: string): SqliteHandle {
+  // La copia es propia y desechable: se abre sin readOnly para que SQLite
+  // recupere el journal/WAL DENTRO del temporal, nunca junto al original.
+  return new DatabaseSync(copyPath) as unknown as SqliteHandle
 }
 
 function readRows(handle: SqliteHandle): AmazonInstallInfoRow[] {
@@ -61,61 +75,52 @@ export function isAmazonSqliteReaderAvailable(): boolean {
 }
 
 /**
- * Lee las filas instaladas en SOLO LECTURA. Si la base está bloqueada por la
- * app (SQLITE_BUSY o recuperación WAL), copia la base y sus archivos de
- * journal a un directorio temporal y lee la copia: la original nunca se
- * escribe. Lanza un error descriptivo si la base no existe o no es válida.
+ * Lee las filas instaladas sin tocar el directorio de la app. Copia la base y
+ * sus sidecars (-wal, -shm, -journal) a un temporal propio, abre y lee SOLO la
+ * copia y borra el temporal en finally (también si la copia o la lectura
+ * fallan). El original nunca se abre ni se escribe.
  */
 export function readAmazonInstallInfoRows(databasePath: string): AmazonInstallInfoReadResult {
   if (!existsSync(databasePath)) {
     throw new Error('Amazon Games install database not found')
   }
 
-  // SQLite difiere el bloqueo hasta la primera lectura: el fallo puede llegar
-  // al abrir o al leer. Ambos caminos caen en la copia temporal.
-  try {
-    const handle = openHandle(databasePath, true)
+  let lastError: unknown
+  for (let attempt = 0; attempt < COPY_ATTEMPTS; attempt += 1) {
+    const temporaryDirectory = mkdtempSync(join(tmpdir(), 'mt3k-amazon-'))
     try {
-      return { rows: readRows(handle), source: 'database' }
+      const copyPath = join(temporaryDirectory, 'GameInstallInfo.sqlite')
+      copyFileSync(databasePath, copyPath)
+      for (const suffix of SIDECAR_SUFFIXES) {
+        const sidecar = `${databasePath}${suffix}`
+        if (existsSync(sidecar)) copyFileSync(sidecar, `${copyPath}${suffix}`)
+      }
+      const handle = openTemporaryCopyHandle(copyPath)
+      try {
+        return { rows: readRows(handle), source: 'temporary-copy' }
+      } finally {
+        try {
+          handle.close()
+        } catch {
+          // El cierre nunca debe enmascarar el resultado de la lectura.
+        }
+      }
+    } catch (attemptError) {
+      // Copia inconsistente o ilegible (cliente escribiendo a medias, base
+      // corrupta): se reintenta con una copia nueva; el temporal de este
+      // intento se limpia en el finally de abajo antes del siguiente intento.
+      lastError = attemptError
     } finally {
       try {
-        handle.close()
-      } catch {
-        // El cierre nunca debe enmascarar el resultado de la lectura.
+        rmSync(temporaryDirectory, { recursive: true, force: true })
+      } catch (cleanupError) {
+        console.warn(`${AMAZON_LOG} temporary copy cleanup failed`, cleanupError)
       }
     }
-  } catch {
-    // La base está bloqueada o necesita recuperación: se lee una copia.
   }
 
-  // Todo el ciclo de vida del temporal vive dentro de un try/finally: si
-  // falla una copia (cierre del cliente con sidecars a medias) o la apertura
-  // de la copia, el directorio temporal se limpia igualmente.
-  const temporaryDirectory = mkdtempSync(join(tmpdir(), 'mt3k-amazon-'))
-  try {
-    const copyPath = join(temporaryDirectory, 'GameInstallInfo.sqlite')
-    copyFileSync(databasePath, copyPath)
-    for (const suffix of ['-wal', '-shm']) {
-      const sidecar = `${databasePath}${suffix}`
-      if (existsSync(sidecar)) copyFileSync(sidecar, `${copyPath}${suffix}`)
-    }
-    // La copia es desechable: se permite que SQLite recupere el journal en
-    // ella. La base original permanece intacta y sin escrituras.
-    const handle = openHandle(copyPath, false)
-    try {
-      return { rows: readRows(handle), source: 'temporary-copy' }
-    } finally {
-      try {
-        handle.close()
-      } catch {
-        // El cierre nunca debe enmascarar el resultado de la lectura.
-      }
-    }
-  } finally {
-    try {
-      rmSync(temporaryDirectory, { recursive: true, force: true })
-    } catch (error) {
-      console.warn(`${AMAZON_LOG} temporary copy cleanup failed`, error)
-    }
-  }
+  const detail = lastError instanceof Error ? lastError.message : String(lastError)
+  throw new Error(
+    `Amazon Games install database source is unavailable after ${COPY_ATTEMPTS} copy attempts: ${detail}`
+  )
 }

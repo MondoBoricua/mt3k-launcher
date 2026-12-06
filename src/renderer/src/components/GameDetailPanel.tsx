@@ -68,7 +68,11 @@ import { useGeForceNowStore } from '@renderer/state/geForceNowStore'
 import { useTitleMusicStore } from '@renderer/state/titleMusicStore'
 import { useDownloadStore } from '@renderer/state/downloadStore'
 import { useOrbitPlusStore } from '@renderer/state/orbitPlusStore'
-import { canRequestGameInstall, canRequestGameUninstall } from '@shared/gameInstallation'
+import {
+  canRequestGameInstall,
+  canRequestGameUninstall,
+  delegatesGameUninstallToProvider
+} from '@shared/gameInstallation'
 import { isActionAllowed, type GuestModeAction } from '@shared/guestModePolicy'
 import { isGuestModeActive, useGuestModeStore } from '@renderer/state/guestModeStore'
 import { clampLauncherProgress } from '@shared/launcherDownloads'
@@ -576,7 +580,10 @@ export function GameDetailPanel({ game }: Props): JSX.Element {
     try {
       const snapshot = await window.api.game.uninstall(game.id)
       useLibraryStore.getState().applySnapshot(snapshot)
-      setUninstallState(game.provider === 'steam' ? 'provider-opened' : 'idle')
+      // La petición se delega en el cliente del proveedor (Steam y Amazon
+      // abren su cliente; Xbox completa aquí): el estado lo decide la
+      // capacidad delegada, no una comparación exclusiva con Steam.
+      setUninstallState(delegatesGameUninstallToProvider(game.provider) ? 'provider-opened' : 'idle')
     } catch {
       setUninstallState('error')
     }
