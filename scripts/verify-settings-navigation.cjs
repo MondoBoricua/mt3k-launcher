@@ -765,6 +765,13 @@ async function main() {
       await key('ArrowRight')
       await key('ArrowDown')
       await waitFor('Boolean(document.activeElement?.matches("[data-pulse-cover]"))')
+      // Offscreen Electron does not reliably deliver native focusin for key
+      // navigation. Sync the real React focus handler before visual capture.
+      await js(`settingsQA.focus('[data-pulse-cover-index="0"]')`)
+      await waitFor(`document.querySelector('[data-pulse-cover-index="0"]')?.dataset.pulseSelected === "true"`)
+      const firstGame = await js('document.activeElement.dataset.gameId')
+      await waitFor(`document.querySelector('[data-pulse-play]')?.dataset.gameId === "${firstGame}"`)
+      await settle()
       const geometry = await assertPulseStructure(`Pulse ${name}`)
       if (width === 5120) {
         assert.ok(geometry.rowCoverage >= 0.75, 'Sparse ultrawide row occupies at least 75% of its shelf')

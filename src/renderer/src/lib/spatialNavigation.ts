@@ -1,5 +1,3 @@
-import { pulseCoverNeighbour } from '@renderer/lib/pulseHome'
-
 export type NavDirection = 'up' | 'down' | 'left' | 'right'
 export const HOME_SHOW_BANNERS_EVENT = 'orbit:home-show-banners'
 
@@ -385,6 +383,24 @@ function applicationNavigationRows(
   }
   for (const row of rows) row.items.sort((left, right) => left.centerX - right.centerX)
   return rows
+}
+
+/** Index-based neighbour walk for the cover row; `null` marks the row edge. */
+function pulseCoverNeighbour(
+  current: HTMLElement,
+  direction: 'left' | 'right'
+): HTMLElement | null {
+  const row = current.closest<HTMLElement>('[data-pulse-row="true"]')
+  if (!row) return null
+  const covers = Array.from(
+    row.querySelectorAll<HTMLElement>('[data-pulse-cover="true"]')
+  ).sort(
+    (left, right) =>
+      Number(left.dataset.pulseCoverIndex) - Number(right.dataset.pulseCoverIndex)
+  )
+  const index = covers.indexOf(current)
+  if (index < 0) return null
+  return covers[index + (direction === 'right' ? 1 : -1)] ?? null
 }
 
 /**

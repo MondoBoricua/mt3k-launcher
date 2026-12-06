@@ -72,24 +72,6 @@ export function requestPulseCollectionStep(step: 1 | -1): boolean {
   return true
 }
 
-/** Index-based neighbour walk for the cover row; `null` marks the row edge. */
-export function pulseCoverNeighbour(
-  current: HTMLElement,
-  direction: 'left' | 'right'
-): HTMLElement | null {
-  const row = current.closest<HTMLElement>('[data-pulse-row="true"]')
-  if (!row) return null
-  const covers = Array.from(
-    row.querySelectorAll<HTMLElement>('[data-pulse-cover="true"]')
-  ).sort(
-    (left, right) =>
-      Number(left.dataset.pulseCoverIndex) - Number(right.dataset.pulseCoverIndex)
-  )
-  const index = covers.indexOf(current)
-  if (index < 0) return null
-  return covers[index + (direction === 'right' ? 1 : -1)] ?? null
-}
-
 export function pulseGameKeyOf(game: HomeGameEntry | null | undefined): string {
   return homeGameKey(game)
 }
