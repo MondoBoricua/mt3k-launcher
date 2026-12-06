@@ -438,6 +438,8 @@ export class AppUpdateService {
   private nsisCancellationExpected = false
   private checkInFlight: Promise<AppUpdateSnapshot> | null = null
   private downloadInFlight: Promise<void> | null = null
+  private automaticChecksPaused = false
+  private pendingAutomaticCheck = false
   private disposed = false
   private lastProgressEmittedAt = 0
   private installFailureHandled = false
@@ -617,6 +619,15 @@ export class AppUpdateService {
     this.scheduleAutomaticCheck(this.manifest.updates.startupDelaySeconds * 1_000)
   }
 
+  setAutomaticChecksPaused(paused: boolean): void {
+    if (this.disposed || this.automaticChecksPaused === paused) return
+    this.automaticChecksPaused = paused
+    if (!paused && this.pendingAutomaticCheck) {
+      this.pendingAutomaticCheck = false
+      this.scheduleAutomaticCheck(1_000)
+    }
+  }
+
   private scheduleAutomaticCheck(delayMs: number): void {
     if (this.disposed || this.snapshot.stage === 'unsupported') return
     if (this.automaticCheckTimer) clearTimeout(this.automaticCheckTimer)
@@ -624,6 +635,10 @@ export class AppUpdateService {
     this.setSnapshot({ nextCheckAt: Date.now() + safeDelay })
     this.automaticCheckTimer = setTimeout(async () => {
       this.automaticCheckTimer = null
+      if (this.automaticChecksPaused) {
+        this.pendingAutomaticCheck = true
+        return
+      }
       const result = await this.check(false)
       if (this.disposed) return
       const normalInterval = this.manifest.updates.checkIntervalHours * 60 * 60 * 1_000

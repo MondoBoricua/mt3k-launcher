@@ -233,6 +233,8 @@ export class GeForceNowCatalogService extends EventEmitter {
   private refreshInFlight: Promise<void> | null = null
   private abortController: AbortController | null = null
   private index = new Map<string, IndexedVariant | null>()
+  private backgroundRefreshPaused = false
+  private pendingStaleRefresh = false
   private disposed = false
 
   constructor() {
@@ -302,8 +304,21 @@ export class GeForceNowCatalogService extends EventEmitter {
     }
   }
 
+  setBackgroundRefreshPaused(paused: boolean): void {
+    if (this.disposed || this.backgroundRefreshPaused === paused) return
+    this.backgroundRefreshPaused = paused
+    if (!paused && this.pendingStaleRefresh) {
+      this.pendingStaleRefresh = false
+      this.refreshIfStale()
+    }
+  }
+
   refreshIfStale(): void {
     if (this.disposed || !orbitPlusService.hasFeature('cloud-gaming')) return
+    if (this.backgroundRefreshPaused) {
+      this.pendingStaleRefresh = true
+      return
+    }
     const current = catalogLocale()
     const fresh =
       this.updatedAt &&

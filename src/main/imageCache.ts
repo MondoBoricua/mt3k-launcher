@@ -749,10 +749,22 @@ class ArtworkService extends EventEmitter {
   private artworkRetryTimer: ReturnType<typeof setTimeout> | undefined
   private artworkRetryWakeAt: number | undefined
   private maintenanceGeneration = 0
+  private paused = false
 
   constructor() {
     super()
     app.on('before-quit', () => this.clearArtworkRetryTimer())
+  }
+
+  setPaused(paused: boolean): void {
+    if (this.paused === paused) return
+    this.paused = paused
+    if (paused) {
+      this.clearArtworkRetryTimer()
+      return
+    }
+    this.pump()
+    this.planArtworkRetryWake()
   }
 
   async clearAutomaticCache(): Promise<ArtworkMaintenanceResult> {
@@ -940,6 +952,7 @@ class ArtworkService extends EventEmitter {
   }
 
   private pump(): void {
+    if (this.paused) return
     while (this.active < MAX_CONCURRENCY && this.queue.length > 0) {
       const item = this.queue.shift() as QueueItem
       const key = artworkKey(item.game.id, item.orientation)
@@ -1467,6 +1480,10 @@ class ArtworkService extends EventEmitter {
   }
 
   private planArtworkRetryWake(): void {
+    if (this.paused) {
+      this.clearArtworkRetryTimer()
+      return
+    }
     let nextRetryAt: number | undefined
     for (const game of this.knownGamesById.values()) {
       for (const orientation of ARTWORK_ORIENTATIONS) {

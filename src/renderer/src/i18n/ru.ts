@@ -1836,6 +1836,8 @@ export const russian = {
   "settings.launchBehavior.swapHint": "Оба действия меняются местами. Эта кнопка и щелчок правой кнопкой всегда выполняют противоположное действие карточки.",
   "settings.launchBehavior.closeLaunchers": "Закрывать лаунчеры после игры",
   "settings.launchBehavior.closeLaunchersBody": "Закрывать только клиенты магазинов, которые MT3K Launcher открыл для этого игрового сеанса. Уже запущенные лаунчеры останутся открытыми.",
+  "settings.launchBehavior.inGameLightweight": "Облегчённый режим во время игры",
+  "settings.launchBehavior.inGameLightweightBody": "Приостанавливает необязательные фоновые задачи, анимации и кэш изображений в памяти во время игры для снижения нагрузки на ЦП и ОЗУ. Активные загрузки, отслеживание сеанса и горячие клавиши контроллера продолжают работать.",
   "settings.backgroundService.title": "Фоновый режим MT3K Launcher",
   "settings.backgroundService.name": "Фоновая служба",
   "settings.backgroundService.body": "Необязательный помощник для Hardware Control: возвращает MT3K Launcher сочетанием кнопок геймпада во время игры. Он не запускает игры, не синхронизирует Steam и бездействует, когда Hardware Control отключён.",

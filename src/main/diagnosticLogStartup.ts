@@ -62,7 +62,7 @@ export async function logReadyDiagnostics(): Promise<void> {
   try {
     const { settingsStore } = await import('./settingsStore')
     const toggles = ['launchProfilesEnabled', 'retroPauseMenuEnabled', 'attractModeEnabled',
-      'captureShelfEnabled', 'guestModeEnabled', 'losslessScalingEnabled'] as const
+      'captureShelfEnabled', 'guestModeEnabled', 'losslessScalingEnabled', 'inGameLightweightMode'] as const
     await diagnosticLog.write('info', `[startup] features ${toggles.map(key => `${key}=${settingsStore.get(key) === true}`).join(' ')}`)
   } catch (error) {
     await diagnosticLog.write('warn', `[startup] settings unavailable ${describe(error)}`)

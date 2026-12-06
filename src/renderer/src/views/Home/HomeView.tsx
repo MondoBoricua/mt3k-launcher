@@ -33,6 +33,10 @@ import { useStoreStore } from '@renderer/state/storeStore'
 import { useStoreNavigationStore } from '@renderer/state/storeNavigationStore'
 import { GameImage, preloadGameImage } from '@renderer/components/GameImage'
 import { HomeWallpaperMedia } from '@renderer/components/HomeWallpaperMedia'
+import {
+  isOrbitPerformanceModeActive,
+  ORBIT_PERFORMANCE_MODE_EVENT
+} from '@renderer/lib/performanceMode'
 import { GameCard } from '@renderer/components/GameCard'
 import { GeForceNowHistoryBadge } from '@renderer/components/GeForceNowHistoryBadge'
 import { buildHomeGameEntries, homeGameLabel, homeGameKey, homeGameActivationTarget, isCloudHomeGame, isHomeGameRunning } from '@renderer/lib/homeGameEntries'
@@ -495,10 +499,30 @@ export function HomeView(): JSX.Element {
 
   useEffect(() => {
     if (!showHomeBanners || wishlistProducts.length <= 1) return
-    const timer = setInterval(() => {
-      setWishlistIndex((current) => (current + 1) % wishlistProducts.length)
-    }, WISHLIST_ROTATION_MS)
-    return () => clearInterval(timer)
+    let timer: ReturnType<typeof setInterval> | undefined
+    const stop = (): void => {
+      if (timer !== undefined) clearInterval(timer)
+      timer = undefined
+    }
+    const sync = (): void => {
+      if (document.hidden || isOrbitPerformanceModeActive()) {
+        stop()
+        return
+      }
+      if (timer === undefined) {
+        timer = setInterval(() => {
+          setWishlistIndex((current) => (current + 1) % wishlistProducts.length)
+        }, WISHLIST_ROTATION_MS)
+      }
+    }
+    sync()
+    document.addEventListener('visibilitychange', sync)
+    window.addEventListener(ORBIT_PERFORMANCE_MODE_EVENT, sync)
+    return () => {
+      stop()
+      document.removeEventListener('visibilitychange', sync)
+      window.removeEventListener(ORBIT_PERFORMANCE_MODE_EVENT, sync)
+    }
   }, [showHomeBanners, wishlistProducts.length, wishlistSignature])
 
   const wishlistOffer = wishlistProducts[wishlistIndex % Math.max(wishlistProducts.length, 1)] ?? null
@@ -561,16 +585,36 @@ export function HomeView(): JSX.Element {
       if (following) void preloadGameImage(following.id, 'horizontal')
     }
 
-    preloadFollowingFrame(backdropSlideshowIndex)
-    const timer = window.setInterval(() => {
-      if (document.hidden) return
-      setBackdropSlideshowIndex((current) => {
-        const next = (current + 1) % backdropRotationGames.length
-        preloadFollowingFrame(next)
-        return next
-      })
-    }, HOME_BACKDROP_SLIDESHOW_MS)
-    return () => window.clearInterval(timer)
+    let timer: number | undefined
+    const stop = (): void => {
+      if (timer !== undefined) window.clearInterval(timer)
+      timer = undefined
+    }
+    const sync = (): void => {
+      if (document.hidden || isOrbitPerformanceModeActive()) {
+        stop()
+        return
+      }
+      preloadFollowingFrame(backdropSlideshowIndex)
+      if (timer === undefined) {
+        timer = window.setInterval(() => {
+          if (document.hidden || isOrbitPerformanceModeActive()) return
+          setBackdropSlideshowIndex((current) => {
+            const next = (current + 1) % backdropRotationGames.length
+            preloadFollowingFrame(next)
+            return next
+          })
+        }, HOME_BACKDROP_SLIDESHOW_MS)
+      }
+    }
+    sync()
+    document.addEventListener('visibilitychange', sync)
+    window.addEventListener(ORBIT_PERFORMANCE_MODE_EVENT, sync)
+    return () => {
+      stop()
+      document.removeEventListener('visibilitychange', sync)
+      window.removeEventListener(ORBIT_PERFORMANCE_MODE_EVENT, sync)
+    }
   }, [
     backdropRotationSignature,
     backdropSlideshowIndex,
@@ -3094,21 +3138,41 @@ function XModeLibraryRecommendations({
 
     let elapsedMs = 0
     let previousTick = performance.now()
-    const timer = window.setInterval(() => {
-      const now = performance.now()
-      const deltaMs = Math.min(500, now - previousTick)
-      previousTick = now
-      if (document.hidden || focusedRef.current || hoveredRef.current) return
-
-      elapsedMs += deltaMs
-      if (elapsedMs >= XMODE_RECOMMENDATION_ROTATION_MS) {
-        elapsedMs %= XMODE_RECOMMENDATION_ROTATION_MS
-        setRecommendationIndex((current) => nextRandomIndex(current, games.length))
+    let timer: number | undefined
+    const stop = (): void => {
+      if (timer !== undefined) window.clearInterval(timer)
+      timer = undefined
+    }
+    const sync = (): void => {
+      if (document.hidden || isOrbitPerformanceModeActive()) {
+        stop()
+        return
       }
-      progress.style.transform = `scaleX(${elapsedMs / XMODE_RECOMMENDATION_ROTATION_MS})`
-    }, 100)
+      previousTick = performance.now()
+      if (timer === undefined) {
+        timer = window.setInterval(() => {
+          const now = performance.now()
+          const deltaMs = Math.min(500, now - previousTick)
+          previousTick = now
+          if (document.hidden || isOrbitPerformanceModeActive() || focusedRef.current || hoveredRef.current) return
 
-    return () => window.clearInterval(timer)
+          elapsedMs += deltaMs
+          if (elapsedMs >= XMODE_RECOMMENDATION_ROTATION_MS) {
+            elapsedMs %= XMODE_RECOMMENDATION_ROTATION_MS
+            setRecommendationIndex((current) => nextRandomIndex(current, games.length))
+          }
+          progress.style.transform = `scaleX(${elapsedMs / XMODE_RECOMMENDATION_ROTATION_MS})`
+        }, 100)
+      }
+    }
+    sync()
+    document.addEventListener('visibilitychange', sync)
+    window.addEventListener(ORBIT_PERFORMANCE_MODE_EVENT, sync)
+    return () => {
+      stop()
+      document.removeEventListener('visibilitychange', sync)
+      window.removeEventListener(ORBIT_PERFORMANCE_MODE_EVENT, sync)
+    }
   }, [games.length, signature])
 
   const recommendation =
@@ -3312,21 +3376,41 @@ function XModeWishlistDeals({
 
     let elapsedMs = 0
     let previousTick = performance.now()
-    const timer = window.setInterval(() => {
-      const now = performance.now()
-      const deltaMs = Math.min(500, now - previousTick)
-      previousTick = now
-      if (document.hidden || focusedRef.current || hoveredRef.current) return
-
-      elapsedMs += deltaMs
-      if (elapsedMs >= WISHLIST_ROTATION_MS) {
-        elapsedMs %= WISHLIST_ROTATION_MS
-        setPageIndex((current) => (current + 1) % pageCount)
+    let timer: number | undefined
+    const stop = (): void => {
+      if (timer !== undefined) window.clearInterval(timer)
+      timer = undefined
+    }
+    const sync = (): void => {
+      if (document.hidden || isOrbitPerformanceModeActive()) {
+        stop()
+        return
       }
-      progress.style.transform = `scaleX(${elapsedMs / WISHLIST_ROTATION_MS})`
-    }, 100)
+      previousTick = performance.now()
+      if (timer === undefined) {
+        timer = window.setInterval(() => {
+          const now = performance.now()
+          const deltaMs = Math.min(500, now - previousTick)
+          previousTick = now
+          if (document.hidden || isOrbitPerformanceModeActive() || focusedRef.current || hoveredRef.current) return
 
-    return () => window.clearInterval(timer)
+          elapsedMs += deltaMs
+          if (elapsedMs >= WISHLIST_ROTATION_MS) {
+            elapsedMs %= WISHLIST_ROTATION_MS
+            setPageIndex((current) => (current + 1) % pageCount)
+          }
+          progress.style.transform = `scaleX(${elapsedMs / WISHLIST_ROTATION_MS})`
+        }, 100)
+      }
+    }
+    sync()
+    document.addEventListener('visibilitychange', sync)
+    window.addEventListener(ORBIT_PERFORMANCE_MODE_EVENT, sync)
+    return () => {
+      stop()
+      document.removeEventListener('visibilitychange', sync)
+      window.removeEventListener(ORBIT_PERFORMANCE_MODE_EVENT, sync)
+    }
   }, [pageCount, signature])
 
   const normalizedPageIndex = pageIndex % pageCount
@@ -3493,11 +3577,32 @@ function WishlistOfferBanner({
     if (!progress || total <= 1) return undefined
     const startedAt = performance.now()
     progress.style.transform = 'scaleX(0)'
-    const timer = window.setInterval(() => {
-      const ratio = Math.min(1, (performance.now() - startedAt) / WISHLIST_ROTATION_MS)
-      progress.style.transform = `scaleX(${ratio})`
-    }, 250)
-    return () => clearInterval(timer)
+    let timer: number | undefined
+    const stop = (): void => {
+      if (timer !== undefined) window.clearInterval(timer)
+      timer = undefined
+    }
+    const sync = (): void => {
+      if (document.hidden || isOrbitPerformanceModeActive()) {
+        stop()
+        return
+      }
+      if (timer === undefined) {
+        timer = window.setInterval(() => {
+          if (document.hidden || isOrbitPerformanceModeActive()) return
+          const ratio = Math.min(1, (performance.now() - startedAt) / WISHLIST_ROTATION_MS)
+          progress.style.transform = `scaleX(${ratio})`
+        }, 250)
+      }
+    }
+    sync()
+    document.addEventListener('visibilitychange', sync)
+    window.addEventListener(ORBIT_PERFORMANCE_MODE_EVENT, sync)
+    return () => {
+      stop()
+      document.removeEventListener('visibilitychange', sync)
+      window.removeEventListener(ORBIT_PERFORMANCE_MODE_EVENT, sync)
+    }
   }, [product.id, total])
 
   return (

@@ -1,5 +1,9 @@
 import { languageLocale } from '@shared/language'
 import { usePreferencesStore } from '@renderer/state/preferencesStore'
+import {
+  isOrbitPerformanceModeActive,
+  ORBIT_PERFORMANCE_MODE_EVENT
+} from '@renderer/lib/performanceMode'
 import { useEffect, useState } from 'react'
 import { AppUpdateStatusChip } from './AppUpdateStatusChip'
 import { SyncStatusIndicator } from './SyncStatusIndicator'
@@ -13,9 +17,29 @@ export function BottomStatusHud(): JSX.Element {
   const [clock, setClock] = useState(() => currentClock(language))
 
   useEffect(() => {
-    setClock(currentClock(language))
-    const id = window.setInterval(() => setClock(currentClock(language)), 15_000)
-    return () => window.clearInterval(id)
+    let id: number | undefined
+    const stop = (): void => {
+      if (id !== undefined) window.clearInterval(id)
+      id = undefined
+    }
+    const sync = (): void => {
+      if (document.hidden || isOrbitPerformanceModeActive()) {
+        stop()
+        return
+      }
+      setClock(currentClock(language))
+      if (id === undefined) {
+        id = window.setInterval(() => setClock(currentClock(language)), 15_000)
+      }
+    }
+    sync()
+    document.addEventListener('visibilitychange', sync)
+    window.addEventListener(ORBIT_PERFORMANCE_MODE_EVENT, sync)
+    return () => {
+      stop()
+      document.removeEventListener('visibilitychange', sync)
+      window.removeEventListener(ORBIT_PERFORMANCE_MODE_EVENT, sync)
+    }
   }, [language])
 
   return (

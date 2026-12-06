@@ -165,6 +165,9 @@ import { orbitPlusService } from './orbitPlus/orbitPlusService'
 import { validateGameMetadataUpdate } from './library/gameMetadataInput'
 import { runSystemPowerAction } from './systemPower'
 import { canRequestGameInstall } from '@shared/gameInstallation'
+import { normalizeInGameLightweightMode } from '@shared/inGamePerformancePolicy'
+import { InGamePerformanceCoordinator } from './inGamePerformance'
+import { steamLibraryService } from './steam/steamLibrary'
 
 const LOSSLESS_SCALING_QUIT_BUDGET_MS = 3_000
 
@@ -771,7 +774,10 @@ function findArtworkGame(gameId: string): LibraryGame | null {
   }
 }
 
-export function registerIpcHandlers(mainWindow: BrowserWindow): void {
+export function registerIpcHandlers(
+  mainWindow: BrowserWindow,
+  options: { setSteamControllerPaused?: (paused: boolean) => void } = {}
+): void {
   const captureAction = async <T>(action: () => Promise<T>): Promise<T> => {
     try { return await action() }
     catch (error) { console.warn('[captures] Request failed', error); throw error }
@@ -1045,9 +1051,15 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   // Cada copia vuelve a preguntar si el juego sigue corriendo.
   fsr4LiteService.bindSession(() => gameSessionManager.getStatus())
   let gameSessionDisposed = false
+  let disposeInGamePerformanceHook: (() => void) | undefined
+  let quitting = false
+  const markQuitting = (): void => { quitting = true }
+  app.prependOnceListener('before-quit', markQuitting)
+  disposeWithMainWindow(() => app.off('before-quit', markQuitting))
   const disposeGameSession = (): void => {
     if (gameSessionDisposed) return
     gameSessionDisposed = true
+    disposeInGamePerformanceHook?.()
     const completed = gameSessionManager.finalizeForShutdown()
     if (completed) {
       libraryService.recordGameSession(
@@ -1181,48 +1193,67 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     syncCoordinator.off('updated', sendSyncUpdate)
     storeService.off('updated', sendStoreUpdate)
   })
-  let gameSessionPerformanceEligible = false
-  let returningFromGame = false
-  let backgroundWorkPausedForGame = false
-  const syncGamePerformanceMode = (): void => {
-    if (mainWindow.isFocused()) {
-      libraryRefreshScheduler.handleWindowFocused(Date.now(), !returningFromGame)
-      returningFromGame = false
-    } else libraryRefreshScheduler.handleWindowBlurred()
-    const shouldPause = gameSessionPerformanceEligible && !mainWindow.isFocused()
-    if (backgroundWorkPausedForGame === shouldPause) return
-    backgroundWorkPausedForGame = shouldPause
-    // These services only feed hidden launcher surfaces. Pause them while the
-    // game owns foreground focus, then restore their live behavior as soon as
-    // the user returns to ORBIT.
-    launcherDownloadMonitor.setPollingPaused(shouldPause)
-    systemStatusService.setPaused(shouldPause)
-    storeService.setBackgroundRefreshPaused(shouldPause)
-    libraryService.setBackgroundEnrichmentPaused(shouldPause)
-    // PackageCatalog events are intentionally not kept resident during play.
-    // On return, scan only installed Xbox packages; account and catalog data
-    // are unrelated to a download that completed while ORBIT was hidden.
-    if (!shouldPause) libraryRefreshScheduler.request({ provider: 'xbox' })
-  }
-  mainWindow.on('focus', syncGamePerformanceMode)
-  mainWindow.on('blur', syncGamePerformanceMode)
-  const sendGameSessionUpdate = (status: ReturnType<typeof gameSessionManager.getStatus>): void => {
-    if (mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
-    if (status.phase === 'returning') returningFromGame = true
-    const performanceEligible = status.phase === 'launching' || status.phase === 'running'
-    if (gameSessionPerformanceEligible !== performanceEligible) {
-      gameSessionPerformanceEligible = performanceEligible
-      syncGamePerformanceMode()
+  const inGamePerformance = new InGamePerformanceCoordinator({
+    mainWindow,
+    initialEnabled: normalizeInGameLightweightMode(settingsStore.store.inGameLightweightMode),
+    initialPhase: gameSessionManager.getStatus().phase,
+    log: (level, message) => {
+      void diagnosticLog.write(level, message)
+    },
+    targets: {
+      hasActiveDownloads: () => launcherDownloadMonitor.hasActiveDownloads(),
+      setDownloadPollingPaused: (paused) => launcherDownloadMonitor.setPollingPaused(paused),
+      setSystemStatusPaused: (paused) => {
+        if (process.platform === 'win32') systemStatusService.setPaused(paused)
+      },
+      setStoreRefreshPaused: (paused) => storeService.setBackgroundRefreshPaused(paused),
+      setLibraryEnrichmentPaused: (paused) => libraryService.setBackgroundEnrichmentPaused(paused),
+      setLibraryRefreshSchedulerPaused: (paused) => libraryRefreshScheduler.setPaused(paused),
+      handleWindowFocused: (now, allowPassiveRefresh) =>
+        libraryRefreshScheduler.handleWindowFocused(now, allowPassiveRefresh),
+      handleWindowBlurred: () => libraryRefreshScheduler.handleWindowBlurred(),
+      requestPostGameXboxRefresh: () => libraryRefreshScheduler.request({ provider: 'xbox' }),
+      setArtworkQueuePaused: (paused) => artworkService.setPaused(paused),
+      setSteamLocalMonitorPaused: (paused) => steamLibraryService.setLocalMonitorPaused(paused),
+      setGeForceNowCatalogPaused: (paused) =>
+        geForceNowCatalogService.setBackgroundRefreshPaused(paused),
+      setAppUpdateChecksPaused: (paused) => appUpdateService.setAutomaticChecksPaused(paused),
+      setSteamControllerPaused: (paused) => {
+        if (process.platform === 'win32') options.setSteamControllerPaused?.(paused)
+      },
+      setDiscordCallbackIntervalMs: (intervalMs) => {
+        if (process.platform === 'win32' && process.arch === 'x64') friendsService.setDiscordCallbackIntervalMs(intervalMs)
+      }
     }
+  })
+  const handleDownloadsUpdatedForPerformance = (): void => inGamePerformance.handleDownloadsUpdated()
+  launcherDownloadMonitor.on('updated', handleDownloadsUpdatedForPerformance)
+  const sendGameSessionUpdate = (status: ReturnType<typeof gameSessionManager.getStatus>): void => {
+    inGamePerformance.handleGameSessionUpdate(status)
+    if (mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
     mainWindow.webContents.send(IPC.gameLaunchStatus, status)
     appUpdateService.refreshBlockers()
   }
   gameSessionManager.on('updated', sendGameSessionUpdate)
-  disposeWithMainWindow(() => {
-    mainWindow.off('focus', syncGamePerformanceMode)
-    mainWindow.off('blur', syncGamePerformanceMode)
+  let inGamePerformanceDisposed = false
+  const disposeInGamePerformance = (): void => {
+    if (inGamePerformanceDisposed) return
+    inGamePerformanceDisposed = true
+    launcherDownloadMonitor.off('updated', handleDownloadsUpdatedForPerformance)
     gameSessionManager.off('updated', sendGameSessionUpdate)
-  })
+    inGamePerformance.dispose(!quitting)
+  }
+  disposeInGamePerformanceHook = disposeInGamePerformance
+  disposeWithMainWindow(disposeInGamePerformance)
+
+  ipcMain.handle(IPC.performanceModeGet, () => inGamePerformance.getState())
+  const reportPerformanceFailure = (event: Electron.IpcMainEvent, operation: unknown): void => {
+    if (mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return
+    if (operation !== 'get-state' && operation !== 'clear-cache') return
+    void diagnosticLog.write('warn', `[ingame-performance] renderer operation failed: ${operation}`)
+  }
+  ipcMain.on(IPC.performanceDiagnostic, reportPerformanceFailure)
+  disposeWithMainWindow(() => ipcMain.off(IPC.performanceDiagnostic, reportPerformanceFailure))
 
   ipcMain.handle(IPC.launcherDownloadsGet, () => launcherDownloadMonitor.getSnapshot())
   ipcMain.handle(
@@ -1289,7 +1320,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   ipcMain.handle(IPC.settingsSet, (_e, partial: unknown) => {
     guestModeService.assertActionAllowed('change-settings')
     validateSettingsPartial(partial)
-    for (const key of ['backgroundModeEnabled', 'startWithWindows', 'attractModeEnabled', 'oledCareEnabled', 'captureShelfEnabled', 'launchProfilesEnabled'] as const) {
+    for (const key of ['backgroundModeEnabled', 'startWithWindows', 'attractModeEnabled', 'oledCareEnabled', 'captureShelfEnabled', 'launchProfilesEnabled', 'inGameLightweightMode'] as const) {
       if (key in partial && typeof partial[key] !== 'boolean') throw new Error(`Invalid ${key}`)
     }
     if ('attractModeIdleMinutes' in partial && !ATTRACT_IDLE_MINUTES.includes(partial.attractModeIdleMinutes as 2 | 5 | 10 | 15)) throw new Error('Invalid attract idle minutes')
@@ -1323,6 +1354,9 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     settingsStore.set(next)
     if ('launchProfilesEnabled' in partial || 'performanceProfilesEnabled' in partial) {
       launchProfileService.preferencesChanged()
+    }
+    if ('inGameLightweightMode' in partial) {
+      inGamePerformance.setEnabled(normalizeInGameLightweightMode(next.inGameLightweightMode))
     }
     if (Object.keys(partial).some((key) => key.startsWith('losslessScaling'))) losslessScalingService.invalidateDiscovery()
     if (partial.fsr4LiteEnabled === true) fsr4LiteService.onFeatureEnabled()

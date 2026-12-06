@@ -32,6 +32,8 @@ import { RetroPauseMenu } from './RetroPauseMenu'
 import { useAppUpdateStore } from '@renderer/state/appUpdateStore'
 import { BottomStatusHud } from './BottomStatusHud'
 import type { GameLaunchStatus } from '@shared/ipc'
+import type { InGamePerformanceState } from '@shared/inGamePerformancePolicy'
+import { IN_GAME_RENDERER_HIBERNATION_DELAY_MS } from '@shared/inGamePerformancePolicy'
 import { DiscordChatController } from './DiscordChatController'
 import { mainViewLoaders } from '@renderer/lib/mainViewLoaders'
 import { setOrbitPerformanceMode } from '@renderer/lib/performanceMode'
@@ -49,7 +51,7 @@ import { PinPadDialog } from './PinPadDialog'
 import { useGuestModeStore } from '@renderer/state/guestModeStore'
 
 const SESSION_SUMMARY_VISIBLE_MS = 6_000
-const RENDERER_HIBERNATION_DELAY_MS = 1_500
+const RENDERER_HIBERNATION_DELAY_MS = IN_GAME_RENDERER_HIBERNATION_DELAY_MS
 
 const ApplicationsView = lazy(() =>
   mainViewLoaders.applications().then((module) => ({ default: module.ApplicationsView }))
@@ -115,6 +117,9 @@ export function MainShell(): JSX.Element {
   const updateBannerVisible = useAppUpdateStore((state) => state.bannerVisible)
   const updatePromptVisible = useAppUpdateStore((state) => state.promptVisible)
   const retroPauseMenuEnabled = usePreferencesStore((state) => state.retroPauseMenuEnabled)
+  const inGameLightweightMode = usePreferencesStore((state) => state.inGameLightweightMode)
+  const [coordinatedPerfState, setCoordinatedPerfState] = useState<InGamePerformanceState | null>(null)
+  const lastCacheReleaseGenRef = useRef(0)
   const pendingSessionSummaryRef = useRef<GameLaunchStatus | null>(null)
   const shellRef = useRef<HTMLDivElement>(null)
   const runningGameId = launchStatus.phase === 'running' ? launchStatus.gameId : undefined
@@ -196,10 +201,45 @@ export function MainShell(): JSX.Element {
   }, [])
 
   useEffect(() => {
+    let active = true
+    const applyState = (next: InGamePerformanceState): void => {
+      if (!active) return
+      setCoordinatedPerfState(next)
+      if (
+        next.releaseRendererMemoryCache &&
+        next.cacheReleaseGeneration > lastCacheReleaseGenRef.current
+      ) {
+        lastCacheReleaseGenRef.current = next.cacheReleaseGeneration
+        try {
+          window.api.performance?.clearRendererMemoryCache?.()
+        } catch (error) {
+          console.warn('[ingame-performance] clear-cache failed', error)
+          window.api.performance?.reportFailure?.('clear-cache')
+        }
+      }
+    }
+    const unsubscribe = window.api.performance?.onStateChanged?.(applyState)
+    void window.api.performance?.getState?.().then(applyState).catch((error) => {
+      console.warn('[ingame-performance] get-state failed', error)
+      window.api.performance?.reportFailure?.('get-state')
+    })
+    return () => {
+      active = false
+      unsubscribe?.()
+    }
+  }, [])
+
+  useEffect(() => {
     const syncPerformanceMode = (): void => {
-      setOrbitPerformanceMode(
-        Boolean(runningGameId) && (document.hidden || !document.hasFocus())
-      )
+      if (!inGameLightweightMode) {
+        setOrbitPerformanceMode(false)
+        return
+      }
+      const localUnattended = document.hidden || !document.hasFocus()
+      const coordinatedActive = coordinatedPerfState?.rendererPerformanceMode === true
+      const localSessionActive =
+        launchStatus.phase === 'launching' || launchStatus.phase === 'running'
+      setOrbitPerformanceMode(coordinatedActive || (localSessionActive && localUnattended))
     }
     syncPerformanceMode()
     document.addEventListener('visibilitychange', syncPerformanceMode)
@@ -211,7 +251,7 @@ export function MainShell(): JSX.Element {
       window.removeEventListener('blur', syncPerformanceMode)
       setOrbitPerformanceMode(false)
     }
-  }, [runningGameId])
+  }, [coordinatedPerfState?.rendererPerformanceMode, inGameLightweightMode, launchStatus.phase])
 
   useEffect(() => {
     let hibernationTimer: number | undefined
@@ -225,7 +265,11 @@ export function MainShell(): JSX.Element {
     }
     const syncVisibility = (): void => {
       cancelHibernation()
-      if (!runningGameId || !document.hidden) {
+      const shouldHibernate =
+        inGameLightweightMode &&
+        Boolean(runningGameId) &&
+        (document.hidden || coordinatedPerfState?.hibernateRendererVisuals === true)
+      if (!shouldHibernate) {
         setVisualsHibernated(false)
         return
       }
@@ -246,7 +290,21 @@ export function MainShell(): JSX.Element {
       document.removeEventListener('visibilitychange', syncVisibility)
       window.removeEventListener('focus', wakeVisuals)
     }
-  }, [runningGameId])
+  }, [coordinatedPerfState?.hibernateRendererVisuals, inGameLightweightMode, runningGameId])
+
+  useEffect(() => {
+    if (!visualsHibernated) return
+    // Release decoded Blink image bitmaps after DOM <img> elements unmount.
+    const frame = requestAnimationFrame(() => {
+      try {
+        window.api.performance?.clearRendererMemoryCache?.()
+      } catch (error) {
+        console.warn('[ingame-performance] clear-cache failed', error)
+        window.api.performance?.reportFailure?.('clear-cache')
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [visualsHibernated])
 
   useEffect(() => {
     if (!sessionSummary) return

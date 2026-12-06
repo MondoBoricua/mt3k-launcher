@@ -193,7 +193,13 @@ if (isHeadlessProcess) {
   ])
 }
 
-function createWindow(registerIpcHandlers: (window: BrowserWindow) => void): BrowserWindow {
+function createWindow(
+  registerIpcHandlers: (
+    window: BrowserWindow,
+    options?: { setSteamControllerPaused?: (paused: boolean) => void }
+  ) => void,
+  SteamControllerInputService: typeof import('./steamControllerInput').SteamControllerInputService
+): BrowserWindow {
   const mainWindow = new BrowserWindow({
     show: false,
     frame: false,
@@ -203,7 +209,8 @@ function createWindow(registerIpcHandlers: (window: BrowserWindow) => void): Bro
     title: 'MT3K Launcher',
     webPreferences: {
       preload: join(__dirname, '../preload/index.mjs'),
-      sandbox: false
+      sandbox: false,
+      backgroundThrottling: true
     }
   })
 
@@ -239,7 +246,13 @@ function createWindow(registerIpcHandlers: (window: BrowserWindow) => void): Bro
     }
   })
 
-  registerIpcHandlers(mainWindow)
+  const steamControllerInput = new SteamControllerInputService(mainWindow)
+  steamControllerInput.start()
+  mainWindow.once('closed', () => steamControllerInput.dispose())
+
+  registerIpcHandlers(mainWindow, {
+    setSteamControllerPaused: (paused) => steamControllerInput.setPaused(paused)
+  })
 
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
     void mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
@@ -326,10 +339,7 @@ async function startOrbitUi(): Promise<void> {
   const { recoverInterruptedRestores } = await import('./saveRestoreService')
   await recoverInterruptedRestores()
 
-  const mainWindow = createWindow(registerIpcHandlers)
-  const steamControllerInput = new SteamControllerInputService(mainWindow)
-  steamControllerInput.start()
-  mainWindow.once('closed', () => steamControllerInput.dispose())
+  const mainWindow = createWindow(registerIpcHandlers, SteamControllerInputService)
   const closeCommandServer = await startOrbitAppCommandServer(mainWindow)
   app.once('before-quit', () => void closeCommandServer())
 
@@ -340,7 +350,9 @@ async function startOrbitUi(): Promise<void> {
   })
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow(registerIpcHandlers)
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow(registerIpcHandlers, SteamControllerInputService)
+    }
   })
 }
 

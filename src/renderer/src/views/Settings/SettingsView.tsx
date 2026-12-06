@@ -713,6 +713,7 @@ export function SettingsView(): JSX.Element {
     gameTitleMusicFadeSeconds,
     gameCardPrimaryAction,
     closeLaunchersAfterGame,
+    inGameLightweightMode,
     notificationsEnabled,
     notificationPosition,
     notificationMotion,
@@ -760,6 +761,7 @@ export function SettingsView(): JSX.Element {
     resetGameTitleMusicSettings,
     setGameCardPrimaryAction,
     setCloseLaunchersAfterGame,
+    setInGameLightweightMode,
     retroPauseMenuEnabled,
     setRetroPauseMenuEnabled,
     setNotificationsEnabled,
@@ -2835,7 +2837,20 @@ export function SettingsView(): JSX.Element {
                       />
                       <span>{t('settings.launchBehavior.swapHint')}</span>
                     </p>
-                    <div className="border-t border-white/[0.07] pt-4">
+                    <div className="space-y-3 border-t border-white/[0.07] pt-4">
+                      <SettingsToggle
+                        id="inGameLightweightMode"
+                        active={inGameLightweightMode}
+                        title={t('settings.launchBehavior.inGameLightweight')}
+                        description={t('settings.launchBehavior.inGameLightweightBody')}
+                        defaultInactive
+                        onChange={(active) => {
+                          void setInGameLightweightMode(active).catch((error) => {
+                            console.warn('[ingame-performance] Could not save lightweight mode setting', error)
+                          })
+                        }}
+                        t={t}
+                      />
                       <SettingsToggle
                         id="closeLaunchersAfterGame"
                         active={closeLaunchersAfterGame}

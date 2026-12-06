@@ -1,5 +1,9 @@
 import { normalizeAttractIdleMinutes } from '@shared/attractModePolicy'
 import {
+  IN_GAME_LIGHTWEIGHT_MODE_DEFAULT,
+  normalizeInGameLightweightMode
+} from '@shared/inGamePerformancePolicy'
+import {
   normalizeOledCareIdleMinutes,
   normalizeOledCareMode,
   type OledCareMode
@@ -149,6 +153,7 @@ interface PreferencesState {
   geForceNowLaunchModeSaving: boolean
   setGeForceNowLaunchMode: (mode: GeForceNowLaunchMode) => Promise<void>
   closeLaunchersAfterGame: boolean
+  inGameLightweightMode: boolean
   notificationsEnabled: boolean
   notificationPosition: NotificationPosition
   notificationMotion: NotificationMotion
@@ -205,6 +210,7 @@ interface PreferencesState {
   resetGameTitleMusicSettings: () => Promise<void>
   setGameCardPrimaryAction: (action: GameCardPrimaryAction) => Promise<void>
   setCloseLaunchersAfterGame: (enabled: boolean) => Promise<void>
+  setInGameLightweightMode: (enabled: boolean) => Promise<void>
   setNotificationsEnabled: (enabled: boolean) => Promise<void>
   setNotificationPosition: (position: NotificationPosition) => Promise<void>
   setNotificationMotion: (motion: NotificationMotion) => Promise<void>
@@ -567,6 +573,7 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
   geForceNowLaunchMode: 'web',
   geForceNowLaunchModeSaving: false,
   closeLaunchersAfterGame: false,
+  inGameLightweightMode: IN_GAME_LIGHTWEIGHT_MODE_DEFAULT,
   notificationsEnabled: true,
   notificationPosition: 'top-right',
   notificationMotion: 'slide',
@@ -727,6 +734,7 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
         ? settings.gameCardPrimaryAction
         : 'launch',
       closeLaunchersAfterGame: settings.closeLaunchersAfterGame ?? false,
+      inGameLightweightMode: normalizeInGameLightweightMode(settings.inGameLightweightMode),
       geForceNowLaunchMode: normalizeGeForceNowLaunchMode(settings.geForceNowLaunchMode),
       notificationsEnabled: settings.notificationsEnabled ?? true,
       notificationPosition: settings.notificationPosition ?? 'top-right',
@@ -1167,6 +1175,20 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
   setCloseLaunchersAfterGame: async (closeLaunchersAfterGame) => {
     set({ closeLaunchersAfterGame })
     await window.api.settings.set({ closeLaunchersAfterGame })
+  },
+
+  setInGameLightweightMode: async (inGameLightweightMode) => {
+    const previous = get().inGameLightweightMode
+    set({ inGameLightweightMode })
+    try {
+      const saved = await window.api.settings.set({ inGameLightweightMode })
+      set({
+        inGameLightweightMode: normalizeInGameLightweightMode(saved.inGameLightweightMode)
+      })
+    } catch (error) {
+      set({ inGameLightweightMode: previous })
+      throw error
+    }
   },
 
   setNotificationsEnabled: async (notificationsEnabled) => {

@@ -1551,6 +1551,7 @@ html[data-orbit-performance='game'] *,
 html[data-orbit-performance='game'] *::before,
 html[data-orbit-performance='game'] *::after {
   animation-play-state: paused !important;
+  transition-duration: 0ms !important;
 }
 
 .ticker-track {

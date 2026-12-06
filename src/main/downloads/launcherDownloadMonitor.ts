@@ -33,6 +33,7 @@ import {
 
 const ACTIVE_POLL_MS = 1_250
 const IDLE_POLL_MS = 5_000
+const IN_GAME_IDLE_POLL_MS = 15_000
 const STEAM_DIRECTORIES_REFRESH_MS = 60_000
 const TRANSIENT_FILE_GRACE_MS = 5_000
 const TERMINAL_VISIBLE_MS = 4_500
@@ -223,6 +224,7 @@ async function latestEpicDiskActivity(sample: EpicDownloadSample): Promise<numbe
 export class LauncherDownloadMonitor extends EventEmitter {
   private running = false
   private pollingPaused = false
+  private scanInProgress = false
   private timer: ReturnType<typeof setTimeout> | undefined
   private steamAppsDirectories: string[] | undefined
   private steamDirectoriesCheckedAt = 0
@@ -305,26 +307,46 @@ export class LauncherDownloadMonitor extends EventEmitter {
     return activity ? { ...activity } : undefined
   }
 
+  hasActiveDownloads(): boolean {
+    return this.snapshot.activities.some(
+      (activity) =>
+        activity.phase === 'downloading' ||
+        activity.phase === 'updating' ||
+        activity.phase === 'installing' ||
+        activity.phase === 'verifying'
+    )
+  }
+
   setPollingPaused(paused: boolean): void {
     if (this.pollingPaused === paused) return
     this.pollingPaused = paused
     if (this.timer) clearTimeout(this.timer)
     this.timer = undefined
     if (!this.running) return
-    if (paused) {
-      // The WinRT PackageCatalog bridge is a persistent PowerShell runtime.
-      // While a game owns the screen its current snapshot is sufficient; stop
-      // the helper completely and recover exact live events on return.
-      xboxPackageActivityMonitor.stop()
-      return
-    }
-    xboxPackageActivityMonitor.start()
-    this.schedule(350)
+    // Keep the Xbox event bridge connected and periodically discover external
+    // Steam/Epic activity even when the last snapshot was idle.
+    this.schedule(paused ? IN_GAME_IDLE_POLL_MS : 350)
   }
 
   private schedule(delay: number): void {
-    if (!this.running || this.pollingPaused) return
-    this.timer = setTimeout(() => void this.scanAndSchedule(), delay)
+    if (!this.running || this.scanInProgress) return
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = setTimeout(async () => {
+      this.timer = undefined
+      this.scanInProgress = true
+      try {
+        await this.scan()
+      } catch (error) {
+        console.warn('[downloads] Background discovery scan failed', error)
+      } finally {
+        this.scanInProgress = false
+        this.schedule(
+          this.hasActiveDownloads() || (!this.pollingPaused && this.snapshot.activities.length > 0)
+            ? ACTIVE_POLL_MS
+            : this.pollingPaused ? IN_GAME_IDLE_POLL_MS : IDLE_POLL_MS
+        )
+      }
+    }, delay)
   }
 
   /** Makes an accepted ORBIT install request visible immediately. The exact
@@ -563,7 +585,7 @@ export class LauncherDownloadMonitor extends EventEmitter {
     this.publish(Date.now())
   }
 
-  private async scanAndSchedule(): Promise<void> {
+  private async scan(): Promise<void> {
     const now = Date.now()
     if (
       !this.steamAppsDirectories ||
@@ -605,7 +627,6 @@ export class LauncherDownloadMonitor extends EventEmitter {
     if (!this.running) return
 
     this.publish(Date.now())
-    this.schedule(this.snapshot.activities.length > 0 ? ACTIVE_POLL_MS : IDLE_POLL_MS)
   }
 
   private reconcileSteam(samples: Map<string, SteamDownloadSample>, now: number): void {

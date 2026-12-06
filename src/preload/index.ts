@@ -12,7 +12,8 @@ import type {
   PerformanceProfileEntry,
   PerformanceSystemStatus
 } from '@shared/launchProfilePolicy'
-import { contextBridge, ipcRenderer } from 'electron'
+import type { InGamePerformanceState } from '@shared/inGamePerformancePolicy'
+import { contextBridge, ipcRenderer, webFrame } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 import {
   IPC,
@@ -750,6 +751,29 @@ const orbitApi = {
       const listener = (_e: Electron.IpcRendererEvent, status: SystemSyncStatus): void => callback(status)
       ipcRenderer.on(IPC.syncUpdated, listener)
       return () => ipcRenderer.removeListener(IPC.syncUpdated, listener)
+    }
+  },
+  performance: {
+    reportFailure: (operation: 'get-state' | 'clear-cache'): void => {
+      ipcRenderer.send(IPC.performanceDiagnostic, operation)
+    },
+    getState: (): Promise<InGamePerformanceState> => ipcRenderer.invoke(IPC.performanceModeGet),
+    onStateChanged: (callback: (state: InGamePerformanceState) => void): (() => void) => {
+      const listener = (_e: Electron.IpcRendererEvent, state: InGamePerformanceState): void =>
+        callback(state)
+      ipcRenderer.on(IPC.performanceModeUpdated, listener)
+      return () => ipcRenderer.removeListener(IPC.performanceModeUpdated, listener)
+    },
+    clearRendererMemoryCache: (): { clearedBytes: number; remainingBytes: number } => {
+      const before = webFrame.getResourceUsage().images.size
+      // Clears only Blink's in-memory decoded image/resource cache; never touches HTTP/disk cache.
+      webFrame.clearCache()
+      const after = webFrame.getResourceUsage().images.size
+      return { clearedBytes: Math.max(0, before - after), remainingBytes: after }
+    },
+    getRendererImageCacheStats: (): { count: number; size: number; liveSize: number } => {
+      const images = webFrame.getResourceUsage().images
+      return { count: images.count, size: images.size, liveSize: images.liveSize }
     }
   },
   system: {
