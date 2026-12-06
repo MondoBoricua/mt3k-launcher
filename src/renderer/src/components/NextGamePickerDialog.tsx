@@ -95,7 +95,8 @@ export function NextGamePickerDialog({
   const [pickerGames] = useState<readonly LibraryGame[]>(() => [...games])
   const [includeUninstalled, setIncludeUninstalled] = useState(true)
   const backlogEnabled = usePreferencesStore((state) => state.backlogEnabled)
-  const [backlogOnly, setBacklogOnly] = useState(false)
+  const [backlogOnlyRequested, setBacklogOnly] = useState(false)
+  const backlogOnly = backlogEnabled && backlogOnlyRequested
   const pool = useMemo(
     () => (backlogOnly ? pickerGames.filter(isBacklogGame) : pickerGames),
     [backlogOnly, pickerGames]

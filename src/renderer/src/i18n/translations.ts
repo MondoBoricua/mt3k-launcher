@@ -909,7 +909,7 @@ export const translations = {
     'library.nextGame.action': 'Nächstes Spiel wählen',
     'library.nextGame.unlock': 'Spielauswahl mit Plus freischalten',
     'library.nextGame.title': 'Was soll ich als Nächstes spielen?',
-    'library.nextGame.subtitle': '{count} Spiele aus deiner gesamten Library im Lostopf',
+    'library.nextGame.subtitle': 'Spiele im Lostopf: {count}',
     'library.nextGame.includeUninstalled': 'Alle Spiele einbeziehen',
     'library.nextGame.includeUninstalledHint':
       'Erweitert den Lostopf um Spiele, die vor dem Start installiert werden müssen.',

@@ -37,6 +37,7 @@ import {
   type LibrarySortOrder,
   type LibrarySource
 } from '@renderer/state/libraryFilterStore'
+import { languageLocale } from '@shared/language'
 import {
   compareBacklogGames,
   isBacklogGame
@@ -327,7 +328,7 @@ export function LibraryView(): JSX.Element {
     [backlogEnabled]
   )
   const titleCollator = useMemo(
-    () => new Intl.Collator(language, { numeric: true, sensitivity: 'base' }),
+    () => new Intl.Collator(languageLocale(language), { numeric: true, sensitivity: 'base' }),
     [language]
   )
   const {

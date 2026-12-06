@@ -838,7 +838,7 @@ export const spanish = {
   "library.nextGame.action": "Elegir mi próximo juego",
   "library.nextGame.unlock": "Desbloquea el selector de juegos con Plus",
   "library.nextGame.title": "¿A qué debería jugar ahora?",
-  "library.nextGame.subtitle": "{count} juegos de toda tu biblioteca en el sorteo",
+  "library.nextGame.subtitle": "Juegos en el sorteo: {count}",
   "library.nextGame.includeUninstalled": "Incluir todos los juegos",
   "library.nextGame.includeUninstalledHint": "Añade al sorteo juegos que deben instalarse antes de jugar.",
   "library.nextGame.close": "Cerrar el selector de juegos",

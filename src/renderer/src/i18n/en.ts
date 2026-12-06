@@ -900,7 +900,7 @@ export const english = {
     'library.nextGame.action': 'Pick my next game',
     'library.nextGame.unlock': 'Unlock the next game picker with Plus',
     'library.nextGame.title': 'What should I play next?',
-    'library.nextGame.subtitle': '{count} games from your full library in the draw',
+    'library.nextGame.subtitle': 'Games in the draw: {count}',
     'library.nextGame.includeUninstalled': 'Include all games',
     'library.nextGame.includeUninstalledHint':
       'Adds games that need to be installed before playing to the draw.',

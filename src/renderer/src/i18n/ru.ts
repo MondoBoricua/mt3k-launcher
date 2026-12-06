@@ -838,7 +838,7 @@ export const russian = {
   "library.nextGame.action": "Выбрать следующую игру",
   "library.nextGame.unlock": "Откройте выбор следующей игры с Plus",
   "library.nextGame.title": "Во что сыграть дальше?",
-  "library.nextGame.subtitle": "В розыгрыше игр из всей библиотеки: {count}",
+  "library.nextGame.subtitle": "Игр в розыгрыше: {count}",
   "library.nextGame.includeUninstalled": "Включить все игры",
   "library.nextGame.includeUninstalledHint": "Добавляет в розыгрыш игры, которые перед запуском потребуется установить.",
   "library.nextGame.close": "Закрыть выбор следующей игры",
