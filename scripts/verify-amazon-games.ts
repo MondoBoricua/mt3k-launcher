@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { register } from 'node:module'
 import { DatabaseSync } from 'node:sqlite'
 import {
   amazonGamesInstallUri,
@@ -13,7 +15,12 @@ import {
   normalizeAmazonGames
 } from '../src/main/amazon/amazonGamesPolicy'
 import {
+  PROVIDER_INSTALLATION_CAPABILITIES,
+  canRequestGameUninstall
+} from '../src/shared/gameInstallation'
+import {
   amazonInstallInfoDatabasePath,
+  isAmazonSqliteReaderAvailable,
   readAmazonInstallInfoRows
 } from '../src/main/amazon/amazonInstallInfoDatabase'
 
@@ -182,6 +189,37 @@ try {
   rmSync(dbRoot, { recursive: true, force: true })
 }
 
+// ───────────────── 5b. El temporal se limpia aunque la copia falle ─────────────────
+
+// La apertura y las copias viven dentro del try/finally del ciclo de vida
+// temporal: si copyFileSync falla (p. ej. sidecars a medias durante el cierre
+// del cliente), el directorio temporal no queda huérfano.
+{
+  const brokenDatabaseRoot = mkdtempSync(join(tmpdir(), 'mt3k-amazon-broken-'))
+  const databasePath = join(brokenDatabaseRoot, 'GameInstallInfo.sqlite')
+  // existsSync pasa (es un directorio) y copyFileSync falla (ENOTSUP en
+  // macOS medido; el errno exacto depende del sistema).
+  mkdirSync(databasePath)
+  const amazonTemporaryPrefix = 'mt3k-amazon-'
+  const temporaryDirectoriesBefore = new Set(
+    readdirSync(tmpdir()).filter((name) => name.startsWith(amazonTemporaryPrefix))
+  )
+  // El errno exacto depende del sistema (ENOTSUP en macOS medido); lo que
+  // importa es que el fallo deje el temporal limpio.
+  assert.throws(() => readAmazonInstallInfoRows(databasePath))
+  const leaked = readdirSync(tmpdir()).filter(
+    (name) =>
+      name.startsWith(amazonTemporaryPrefix) && !temporaryDirectoriesBefore.has(name)
+  )
+  assert.equal(
+    leaked.length,
+    0,
+    `failed copies must not leak temporary directories (leaked: ${JSON.stringify(leaked)})`
+  )
+  rmSync(brokenDatabaseRoot, { recursive: true, force: true })
+  console.log('temporary copy cleanup: copy failures leave no temporary directories behind')
+}
+
 // ───────────────────────── 6. Estado "no instalado" en vivo ─────────────────────────
 
 // Sin base, el lector falla con error descriptivo; el servicio convierte ese
@@ -191,11 +229,307 @@ assert.throws(
   /Amazon Games install database not found/
 )
 
+// Sonda puramente factual de la máquina actual: NO extrapola el estado del
+// proveedor (ese lo decide el servicio en tiempo de ejecución con el
+// interruptor y el escaneo, no la existencia del archivo).
 const localAppDataEnv = process.env.LOCALAPPDATA
 const liveDatabasePath = localAppDataEnv ? amazonInstallInfoDatabasePath(localAppDataEnv) : undefined
-const liveExists = liveDatabasePath ? existsSync(liveDatabasePath) : false
+const liveExists = liveDatabasePath ? existsSync(liveDatabasePath) : undefined
 console.log(
-  `live check: platform=${process.platform} LOCALAPPDATA=${localAppDataEnv ? 'set' : 'unset'} database=${liveExists ? 'found' : 'not found'} (app not installed ⇒ provider stays not-connected with 0 games)`
+  `live check: platform=${process.platform} reader=${isAmazonSqliteReaderAvailable() ? 'available' : 'unavailable'} LOCALAPPDATA=${localAppDataEnv ? 'set' : 'unset'} database=${liveExists === undefined ? 'unknown (LOCALAPPDATA unset)' : liveExists ? 'found' : 'not found'} (existence-only probe; provider state is decided by the service at runtime)`
 )
+
+// ───────────────── 7. Adaptador del servicio (lector → política → repositorio) ─────────────────
+
+/**
+ * El camino de producción del proveedor (settingsStore → amazonLibraryService
+ * → gameRepository) importa electron/electron-store; aquí se sustituyen por
+ * stubs de memoria vía hooks de resolución (patrón de verify-background-service)
+ * y se ejercita el adaptador real contra bases SQLite temporales. Se simula
+ * win32 porque la función es Windows-only (en el runner darwin/linux el
+ * servicio no escanea por diseño).
+ */
+{
+  const serviceUserDir = mkdtempSync(join(tmpdir(), 'mt3k-amazon-user-'))
+  const electronStubSource = `
+const unavailable = (name) => () => { throw new Error(name + ' is not available in verification') }
+const app = {
+  on() { return app },
+  once() { return app },
+  getPath() { return ${JSON.stringify(serviceUserDir)} },
+  isReady: () => false,
+  isPackaged: false,
+  getName: () => 'MT3K Launcher verification',
+  getVersion: () => '0.0.0-verify'
+}
+const BrowserWindow = unavailable('BrowserWindow')
+const Menu = { buildFromTemplate: () => ({}), setApplicationMenu: () => undefined }
+const ipcMain = { handle: () => undefined, on: () => undefined }
+const clipboard = { writeText: unavailable('clipboard.writeText'), readText: () => '' }
+const dialog = { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) }
+const nativeImage = {
+  createEmpty: () => ({}),
+  createFromPath: () => { throw new Error('nativeImage is not available in verification') }
+}
+const net = { request: () => { throw new Error('net is not available in verification') } }
+const powerMonitor = { on: () => undefined }
+const protocol = { handle: () => undefined }
+const safeStorage = { isEncryptionAvailable: () => false }
+const screen = { on: () => undefined }
+const session = { defaultSession: {} }
+const shell = { openPath: async () => '', openExternal: async () => undefined, beep: () => {} }
+const utilityProcess = { fork: unavailable('utilityProcess.fork') }
+const electronAutoUpdater = { on: () => undefined }
+export { app, BrowserWindow, Menu, ipcMain, clipboard, dialog, nativeImage, net, powerMonitor, protocol, safeStorage, screen, session, shell, utilityProcess }
+export { electronAutoUpdater as autoUpdater }
+export default { app, nativeImage, net, safeStorage, shell }
+`
+  const electronStoreStubSource = `
+export default class Store {
+  constructor(options = {}) {
+    this.__data = structuredClone(options.defaults ?? {})
+  }
+  get store() { return this.__data }
+  set store(value) { this.__data = value }
+  get(key) { return this.__data[key] }
+  set(key, value) { if (typeof key === 'object' && key !== null) Object.assign(this.__data, key); else this.__data[key] = value }
+  delete(key) { delete this.__data[key] }
+  has(key) { return key in this.__data }
+  clear() { this.__data = {} }
+  onDidChange() { return () => {} }
+  onDidAnyChange() { return () => {} }
+}
+`
+  const sharedRootHref = new URL('../src/shared/', import.meta.url).href
+  const resolverSource = `
+const stubbedModules = {
+  'electron': 'data:text/javascript,' + encodeURIComponent(${JSON.stringify(electronStubSource)}),
+  'electron-store': 'data:text/javascript,' + encodeURIComponent(${JSON.stringify(electronStoreStubSource)})
+}
+export async function resolve(specifier, context, nextResolve) {
+  const stub = stubbedModules[specifier]
+  if (stub) return { url: stub, shortCircuit: true }
+  if (specifier.startsWith('@shared/')) {
+    return { url: ${JSON.stringify(sharedRootHref)} + specifier.slice(8) + '.ts', shortCircuit: true }
+  }
+  return nextResolve(specifier, context)
+}
+`
+  register(`data:text/javascript,${encodeURIComponent(resolverSource)}`, import.meta.url)
+
+  // Sin red ni IPC: el adaptador no debe necesitarlas para reconciliar.
+  const realFetch = globalThis.fetch
+  globalThis.fetch = (async () => {
+    throw new Error('network disabled in verification')
+  }) as typeof fetch
+
+  const { amazonLibraryService } = await import('../src/main/amazon/amazonLibrary.ts')
+  const { gameRepository } = await import('../src/main/library/gameRepository.ts')
+  const { settingsStore } = await import('../src/main/settingsStore.ts')
+
+  const originalPlatformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform')
+  const originalLocalAppData = process.env.LOCALAPPDATA
+  // La función es Windows-only; el runner no es Windows y el servicio debe
+  // ejercitarse igual (la decisión de plataforma ya está probada arriba).
+  Object.defineProperty(process, 'platform', { value: 'win32' })
+  settingsStore.set('amazonLibraryEnabled', true)
+
+  interface AdapterRow {
+    readonly id: string
+    readonly title: string
+    readonly dir: string
+    readonly installed: number
+  }
+
+  function createServiceInstallDatabase(localAppData: string, rows: readonly AdapterRow[]): string {
+    const serviceDatabasePath = amazonInstallInfoDatabasePath(localAppData)
+    mkdirSync(join(serviceDatabasePath, '..'), { recursive: true })
+    const database = new DatabaseSync(serviceDatabasePath)
+    database.exec(
+      'CREATE TABLE "DbSet" ("Id" TEXT NOT NULL PRIMARY KEY, "ProductTitle" TEXT, "InstallDirectory" TEXT, "Installed" INTEGER NOT NULL DEFAULT 0)'
+    )
+    const insert = database.prepare(
+      'INSERT INTO "DbSet" ("Id", "ProductTitle", "InstallDirectory", "Installed") VALUES (?, ?, ?, ?)'
+    )
+    for (const row of rows) insert.run(row.id, row.title, row.dir, row.installed)
+    database.close()
+    return serviceDatabasePath
+  }
+
+  try {
+    // 7a. UNA fila → UN juego: el adaptador completo (no solo la política).
+    const adapterRoot = mkdtempSync(join(tmpdir(), 'mt3k-amazon-adapter-'))
+    const adapterGameDir = join(adapterRoot, 'Library', 'Adapted Game')
+    mkdirSync(adapterGameDir, { recursive: true })
+    const adapterLocalAppData = join(adapterRoot, 'LocalAppData')
+    createServiceInstallDatabase(adapterLocalAppData, [
+      { id: 'amzn1.adg.product.aaaa0001', title: 'Adapted Game™', dir: adapterGameDir, installed: 1 }
+    ])
+    process.env.LOCALAPPDATA = adapterLocalAppData
+    await amazonLibraryService.refreshInstalledGames()
+    const adapted = gameRepository.getGame('amazon:amzn1.adg.product.aaaa0001')
+    assert.ok(adapted, 'the service adapter must import the installed row')
+    assert.equal(adapted.installed, true)
+    assert.equal(adapted.name, 'Adapted Game')
+    assert.equal(adapted.installDir, adapterGameDir)
+    assert.equal(adapted.metadata.launchUri, 'amazon-games://play/amzn1.adg.product.aaaa0001')
+    assert.equal(gameRepository.getProviderCounts('amazon').installedCount, 1)
+    const readyStatus = amazonLibraryService.getProviderStatus()
+    assert.equal(readyStatus.state, 'ready')
+    assert.equal(readyStatus.connection, 'automatic')
+    assert.equal(readyStatus.issue, undefined)
+    assert.equal(typeof readyStatus.lastCheckedAt, 'number')
+    console.log('service adapter: one installed row → one imported game, provider ready')
+
+    // 7b. Base vacía → ready + no-games-found.
+    const emptyRoot = mkdtempSync(join(tmpdir(), 'mt3k-amazon-empty-'))
+    createServiceInstallDatabase(join(emptyRoot, 'LocalAppData'), [])
+    process.env.LOCALAPPDATA = join(emptyRoot, 'LocalAppData')
+    await amazonLibraryService.refreshInstalledGames()
+    const emptyStatus = amazonLibraryService.getProviderStatus()
+    assert.equal(emptyStatus.state, 'ready')
+    assert.equal(emptyStatus.issue, 'no-games-found')
+    console.log('service adapter: empty database → ready with no-games-found issue')
+
+    // 7c. Base inválida → error + source-unavailable (visible, no tragado).
+    const corruptRoot = mkdtempSync(join(tmpdir(), 'mt3k-amazon-corrupt-'))
+    const corruptDatabasePath = amazonInstallInfoDatabasePath(join(corruptRoot, 'LocalAppData'))
+    mkdirSync(join(corruptDatabasePath, '..'), { recursive: true })
+    writeFileSync(corruptDatabasePath, Buffer.from('not a sqlite database at all'.repeat(16)))
+    process.env.LOCALAPPDATA = join(corruptRoot, 'LocalAppData')
+    await amazonLibraryService.refreshInstalledGames()
+    const corruptStatus = amazonLibraryService.getProviderStatus()
+    assert.equal(corruptStatus.state, 'error')
+    assert.equal(corruptStatus.issue, 'source-unavailable')
+    console.log('service adapter: invalid database → error with source-unavailable issue')
+
+    // 7d. Desinstalación externa: fuera de la BD → no instalado e invisible.
+    const deltaRoot = mkdtempSync(join(tmpdir(), 'mt3k-amazon-delta-'))
+    const deltaDirA = join(deltaRoot, 'Library', 'Delta A')
+    const deltaDirB = join(deltaRoot, 'Library', 'Delta B')
+    mkdirSync(deltaDirA, { recursive: true })
+    mkdirSync(deltaDirB, { recursive: true })
+    const deltaLocalAppData = join(deltaRoot, 'LocalAppData')
+    const deltaDatabasePath = createServiceInstallDatabase(deltaLocalAppData, [
+      { id: 'amzn1.adg.product.bbbb0001', title: 'Delta A', dir: deltaDirA, installed: 1 },
+      { id: 'amzn1.adg.product.bbbb0002', title: 'Delta B', dir: deltaDirB, installed: 1 }
+    ])
+    process.env.LOCALAPPDATA = deltaLocalAppData
+    await amazonLibraryService.refreshInstalledGames()
+    assert.equal(gameRepository.getGame('amazon:amzn1.adg.product.bbbb0002')?.installed, true)
+    rmSync(deltaDirB, { recursive: true, force: true })
+    const deltaDatabase = new DatabaseSync(deltaDatabasePath)
+    deltaDatabase.prepare('UPDATE "DbSet" SET "Installed" = 0 WHERE "Id" = ?').run('amzn1.adg.product.bbbb0002')
+    deltaDatabase.close()
+    await amazonLibraryService.refreshInstalledGames()
+    const removed = gameRepository.getGame('amazon:amzn1.adg.product.bbbb0002')
+    assert.equal(removed?.installed, false, 'a game removed from the database must drop to not-installed')
+    assert.equal(
+      gameRepository.getSnapshot().games.some(
+        (entry) => entry.provider === 'amazon' && entry.providerGameId === 'amzn1.adg.product.bbbb0002'
+      ),
+      false,
+      'a game removed from the database must leave the visible snapshot'
+    )
+    console.log('service adapter: external uninstall reconciles to not-installed (delta)')
+
+    // 7e. Desactivar: activar → importar → apagar deja nada visible/lanzable.
+    const disableRoot = mkdtempSync(join(tmpdir(), 'mt3k-amazon-disable-'))
+    const disableGameDir = join(disableRoot, 'Library', 'Disable Me')
+    mkdirSync(disableGameDir, { recursive: true })
+    createServiceInstallDatabase(join(disableRoot, 'LocalAppData'), [
+      { id: 'amzn1.adg.product.cccc0001', title: 'Disable Me', dir: disableGameDir, installed: 1 }
+    ])
+    process.env.LOCALAPPDATA = join(disableRoot, 'LocalAppData')
+    await amazonLibraryService.refreshInstalledGames()
+    assert.equal(gameRepository.getGame('amazon:amzn1.adg.product.cccc0001')?.installed, true)
+    assert.ok(gameRepository.getSnapshot().games.some((entry) => entry.provider === 'amazon'))
+    amazonLibraryService.reportDisabled()
+    const disabledStatus = amazonLibraryService.getProviderStatus()
+    assert.equal(disabledStatus.state, 'idle')
+    assert.equal(disabledStatus.connection, 'not-connected')
+    assert.equal(
+      gameRepository.getSnapshot().games.filter((entry) => entry.provider === 'amazon').length,
+      0,
+      'disabled provider games must not stay visible'
+    )
+    const disabledGame = gameRepository.getGame('amazon:amzn1.adg.product.cccc0001')
+    assert.equal(disabledGame?.installed, false, 'disabled provider games must not stay launchable')
+    console.log('service adapter: disable reconciles imported games to invisible/not-launchable')
+  } finally {
+    if (originalPlatformDescriptor) Object.defineProperty(process, 'platform', originalPlatformDescriptor)
+    if (originalLocalAppData === undefined) delete process.env.LOCALAPPDATA
+    else process.env.LOCALAPPDATA = originalLocalAppData
+    settingsStore.set('amazonLibraryEnabled', false)
+    globalThis.fetch = realFetch
+  }
+}
+
+// ───────────────── 8. Desinstalar delegando al cliente de Amazon Games ─────────────────
+
+// No hay URI documentado para desinstalar (el esquema público solo documenta
+// play/install; Playnite AmazonGameController.cs → AmazonUninstallController
+// se limita a abrir el cliente). La capacidad deja de ser 'unavailable'.
+const amazonCapability = PROVIDER_INSTALLATION_CAPABILITIES.find((capability) => capability.provider === 'amazon')
+assert.ok(amazonCapability)
+assert.equal(amazonCapability.uninstall, 'provider')
+
+const uninstallGateGame = {
+  id: 'amazon:amzn1.adg.product.aaaa0001',
+  provider: 'amazon',
+  providerGameId: 'amzn1.adg.product.aaaa0001',
+  name: 'Adapted Game',
+  installed: true,
+  owned: false,
+  metadata: {}
+} as unknown as Parameters<typeof canRequestGameUninstall>[0]
+assert.equal(canRequestGameUninstall(uninstallGateGame), true)
+assert.equal(
+  canRequestGameUninstall({ ...uninstallGateGame, installed: false }),
+  false,
+  'uninstalled games stay un-uninstallable'
+)
+console.log('uninstall: capability provider, gate accepts installed amazon games')
+
+// Resolución del ejecutable del cliente desde el registro (Playnite
+// AmazonGames.cs: DisplayName "Amazon Games" + UninstallString con
+// "Uninstall Amazon Games.exe" → <InstallLocation>\Amazon Games.exe).
+{
+  const { amazonClientExecutableFromEntry, findAmazonGamesClientExecutable } = await import(
+    '../src/main/amazon/amazonClient.ts'
+  )
+  assert.equal(
+    amazonClientExecutableFromEntry({
+      displayName: 'Amazon Games',
+      uninstallString: '"C:\\Program Files\\Amazon Games\\Uninstall Amazon Games.exe"',
+      installLocation: 'C:\\Program Files\\Amazon Games'
+    }),
+    'C:\\Program Files\\Amazon Games\\Amazon Games.exe'
+  )
+  assert.equal(
+    amazonClientExecutableFromEntry({ displayName: 'Other App', uninstallString: 'unins000.exe', installLocation: 'C:\\Other' }),
+    undefined,
+    'registry entries of other apps must not produce candidates'
+  )
+  assert.equal(
+    amazonClientExecutableFromEntry({ displayName: 'Amazon Games', uninstallString: 'unins000.exe', installLocation: 'C:\\Amazon Games' }),
+    undefined,
+    'entries without the documented uninstaller marker are ignored'
+  )
+  assert.equal(await findAmazonGamesClientExecutable(), undefined, 'outside Windows there is no client candidate')
+
+  // El launcher delega en el cliente: apertura del exe resuelto y error
+  // visible si el cliente no está (estructura, ya que shell es de electron).
+  const launcherSource = readFileSync(fileURLToPath(new URL('../src/main/gameLauncher.ts', import.meta.url)), 'utf8')
+  const uninstallSlice = launcherSource.slice(
+    launcherSource.indexOf('export async function requestGameUninstall'),
+    launcherSource.indexOf('export async function launchGame')
+  )
+  assert.ok(uninstallSlice.length > 0, 'requestGameUninstall must exist')
+  assert.match(uninstallSlice, /provider === 'amazon'/u)
+  assert.match(uninstallSlice, /findAmazonGamesClientExecutable/u)
+  assert.match(uninstallSlice, /shell\.openPath\(/u)
+  console.log('uninstall: client resolution from registry + launcher delegation wired')
+}
 
 console.log('Amazon Games library verification passed.')

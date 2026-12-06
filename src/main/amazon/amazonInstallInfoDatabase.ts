@@ -88,24 +88,30 @@ export function readAmazonInstallInfoRows(databasePath: string): AmazonInstallIn
     // La base está bloqueada o necesita recuperación: se lee una copia.
   }
 
+  // Todo el ciclo de vida del temporal vive dentro de un try/finally: si
+  // falla una copia (cierre del cliente con sidecars a medias) o la apertura
+  // de la copia, el directorio temporal se limpia igualmente.
   const temporaryDirectory = mkdtempSync(join(tmpdir(), 'mt3k-amazon-'))
-  const copyPath = join(temporaryDirectory, 'GameInstallInfo.sqlite')
-  copyFileSync(databasePath, copyPath)
-  for (const suffix of ['-wal', '-shm']) {
-    const sidecar = `${databasePath}${suffix}`
-    if (existsSync(sidecar)) copyFileSync(sidecar, `${copyPath}${suffix}`)
-  }
-  // La copia es desechable: se permite que SQLite recupere el journal en ella.
-  // La base original permanece intacta y sin escrituras.
-  const handle = openHandle(copyPath, false)
   try {
-    return { rows: readRows(handle), source: 'temporary-copy' }
-  } finally {
-    try {
-      handle.close()
-    } catch {
-      // El cierre nunca debe enmascarar el resultado de la lectura.
+    const copyPath = join(temporaryDirectory, 'GameInstallInfo.sqlite')
+    copyFileSync(databasePath, copyPath)
+    for (const suffix of ['-wal', '-shm']) {
+      const sidecar = `${databasePath}${suffix}`
+      if (existsSync(sidecar)) copyFileSync(sidecar, `${copyPath}${suffix}`)
     }
+    // La copia es desechable: se permite que SQLite recupere el journal en
+    // ella. La base original permanece intacta y sin escrituras.
+    const handle = openHandle(copyPath, false)
+    try {
+      return { rows: readRows(handle), source: 'temporary-copy' }
+    } finally {
+      try {
+        handle.close()
+      } catch {
+        // El cierre nunca debe enmascarar el resultado de la lectura.
+      }
+    }
+  } finally {
     try {
       rmSync(temporaryDirectory, { recursive: true, force: true })
     } catch (error) {

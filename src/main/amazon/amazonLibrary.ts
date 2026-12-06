@@ -84,6 +84,10 @@ export class AmazonLibraryService
   /** Estado visto por el usuario cuando la función está apagada. */
   reportDisabled(): LibrarySnapshot {
     this.setStatus({ state: 'idle', connection: 'not-connected' })
+    // Apagar el proveedor retira sus instalaciones del launcher: con owned
+    // en falso dejan de ser visibles y lanzables. Los registros durables y
+    // su historial quedan intactos y se reimportan al reactivar.
+    gameRepository.applyInstalledProviderDelta('amazon', [])
     this.emitSnapshot()
     return gameRepository.getSnapshot()
   }
@@ -95,7 +99,8 @@ export class AmazonLibraryService
     // La app sin instalar no es un error: la base simplemente no existe y el
     // proveedor se queda en cero juegos (mismo resultado que GOG/EA sin juegos).
     if (!existsSync(databasePath)) return []
-    const rows = readAmazonInstallInfoRows(databasePath)
+    // El lector devuelve {rows, source}; solo las filas entran a la política.
+    const { rows } = readAmazonInstallInfoRows(databasePath)
     const discovery = normalizeAmazonGames(rows, (installDir) => existsSync(installDir))
     return [...discovery.games.values()]
   }
@@ -107,33 +112,35 @@ export class AmazonLibraryService
     syncCoordinator.begin('library', 1, 0, 'amazon-installed', 'amazon')
     try {
       const games = await this.scanInstalledGames()
-      const changedInstalled = games.filter((game) => {
-        const existing = gameRepository.getGame(`amazon:${game.providerGameId}`)
-        return (
-          !existing?.installed ||
-          existing.installDir !== game.installDir ||
-          existing.name !== game.name
-        )
+      // La base local es la autoridad completa de las filas instaladas del
+      // proveedor: se reconcilia con un delta para que un juego desinstalado
+      // fuera del launcher (o con carpeta desaparecida) quede no instalado.
+      gameRepository.applyInstalledProviderDelta(
+        'amazon',
+        games.map((game) => ({
+          providerGameId: game.providerGameId,
+          name: game.name,
+          installDir: game.installDir,
+          metadata: game.metadata
+        }))
+      )
+      artworkService.syncProvider(gameRepository.getGamesByProvider('amazon'), 'amazon')
+      const counts = gameRepository.getProviderCounts('amazon')
+      this.setStatus({
+        state: 'ready',
+        connection: 'automatic',
+        issue: counts.gameCount === 0 ? 'no-games-found' : undefined,
+        lastCheckedAt: Date.now()
       })
-      if (changedInstalled.length > 0) {
-        gameRepository.applyInstalledProviderPatch(
-          'amazon',
-          changedInstalled.map((game) => ({
-            providerGameId: game.providerGameId,
-            name: game.name,
-            installDir: game.installDir,
-            metadata: game.metadata
-          }))
-        )
-        const updated = changedInstalled
-          .map((game) => gameRepository.getGame(`amazon:${game.providerGameId}`))
-          .filter((game): game is NonNullable<typeof game> => Boolean(game))
-        if (updated.length > 0) artworkService.syncProvider(updated, 'amazon')
-        this.emitSnapshot()
-      }
       syncCoordinator.complete('library', 'amazon-installed', 'amazon')
     } catch (error) {
       console.warn(`${AMAZON_LOG} installed-games reconciliation failed`, error)
+      this.setStatus({
+        state: 'error',
+        connection: 'automatic',
+        issue: 'source-unavailable',
+        lastCheckedAt: Date.now()
+      })
       syncCoordinator.fail('library', 'amazon-installed', 'amazon')
     }
     return gameRepository.getSnapshot()

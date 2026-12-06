@@ -55,7 +55,9 @@ export const PROVIDER_INSTALLATION_CAPABILITIES: readonly ProviderInstallationCa
     install: 'provider',
     progress: 'unavailable',
     controls: 'provider',
-    uninstall: 'unavailable'
+    // No hay URI documentado para desinstalar; se delega abriendo el cliente
+    // (fuente: Playnite AmazonGameController.cs → AmazonUninstallController).
+    uninstall: 'provider'
   }
 ]
 
@@ -94,8 +96,10 @@ export function canRequestGameUninstall(game: LibraryGame): boolean {
   if (game.provider === 'steam') {
     return Number.isSafeInteger(game.appId) && (game.appId ?? 0) > 0
   }
-  return (
-    game.provider === 'xbox' &&
-    Boolean(game.metadata.providerPackageFamilyName?.trim())
-  )
+  if (game.provider === 'xbox') {
+    return Boolean(game.metadata.providerPackageFamilyName?.trim())
+  }
+  // Amazon no tiene URI de desinstalación: se abre el cliente para que el
+  // usuario complete la desinstalación dentro de la app (igual que Playnite).
+  return game.provider === 'amazon' && Boolean(game.providerGameId.trim())
 }
