@@ -2,6 +2,50 @@
 
 MT3K Launcher empezó como la MT3K Edition, un fork de ORBIT 0.1.4 de Luis Garcia. Las versiones mantienen el formato `X.Y.Z-mt3k.N` para que las actualizaciones dentro de la app sigan funcionando.
 
+## 0.1.4-mt3k.18
+
+Base: ORBIT 0.1.4 con los cambios de 0.1.4-mt3k.17.
+
+### Consola sin teclado ni ratón
+
+- **Lanzar con el mando sin sustos.** Un B pulsado por accidente justo después de elegir un juego ya no lo cancela; un B deliberado mientras aparece el telón sí lo cancela antes de abrir nada. Si la tienda tarda en mostrar el juego, el telón lo avisa y ofrece abrir el cliente con Y.
+- **Volver a MT3K al cerrar el juego.** Al terminar la sesión el launcher vuelve al frente con el foco en la tarjeta del juego que acabas de cerrar, listo para elegir otro con el mando.
+- **Recuperación con mando (Windows, opcional).** Manteniendo el atajo que elijas se abre un menú para volver a MT3K, abrir el teclado táctil de Windows o cerrar el juego que lanzó el launcher, con confirmación. Solo cierra un juego que el launcher identificó por su proceso y su hora exacta de inicio; si no hay identidad segura, el botón no aparece.
+- **Diagnóstico.** El log registra cada paso de la sesión (`[session]`) y si el foco volvió. La música de títulos se detiene durante la partida y espacia los reintentos cuando falla.
+
+### Rendimiento por juego (Configuración → Hardware)
+
+- **Modo de energía y límite de FPS por contexto.** Viene **apagado** y solo aparece en Windows. Cada juego puede tener valores distintos en portátil, dock y eGPU (la eGPU manda sobre el dock), desde su editor, pestaña *Overview*.
+- **Convive con otros gestores.** Si Winhanced, Armoury Crate, Handheld Companion o G-Helper ya controlan el plan de energía, el launcher lo avisa y no lo toca.
+- **Límite de FPS con RTSS.** Si RivaTuner Statistics Server está instalado, fija el tope en su perfil del juego con copia previa; si no está, el control sale deshabilitado.
+- **Siempre reversible.** Todo se deshace al cerrar el juego, al cerrar el launcher, al apagar la función o en el siguiente arranque si el launcher se cerró de golpe.
+
+### Modo ligero durante el juego (Configuración → Experiencia)
+
+- Viene **apagado**. Al activarlo, mientras juegas se pausan las tareas que no hacen falta (carátulas, refrescos de biblioteca y tienda, Discord pasa de 20 a 1 actualización por segundo sin cerrar sesión) y la ventana del launcher deja de animar. Las descargas, la detección de la sesión y el atajo del mando siguen activos. Al volver, todo se reanuda de forma escalonada.
+
+### Home "Pulse"
+
+- **Nuevo estilo de Inicio.** Colecciones a la izquierda (toda la biblioteca y una por tienda) que se cambian con LB/RB, el juego seleccionado en grande con su arte, logo, tiempo jugado y botón Jugar, y una fila de portadas 2:3 abajo. Se elige en Configuración → Apariencia → Estilo de Inicio. Probado a 1280×800, 1920×1080 y 5120×1440.
+
+### Backlog (Configuración → Experiencia → Visibilidad)
+
+- Viene **apagado**. Marca el estado de cada juego (pendiente, jugando, terminado…), ordena el backlog por fecha, duración estimada o última sesión, y deja que el selector de próximo juego elija entre los pendientes. También permite corregir a mano el tiempo jugado y volver al registro automático. En modo invitado se ve pero no se puede cambiar.
+
+### Bibliotecas nuevas (Configuración → Bibliotecas)
+
+- **Xbox Cloud Gaming.** Viene **apagado**. Muestra el catálogo de xCloud, marca los juegos de tu biblioteca que están en la nube y los abre en una ventana de navegador a pantalla completa controlable con mando. No guarda credenciales de Microsoft.
+- **Moonlight.** Viene **apagado** y solo en Windows. Importa las apps de tus equipos emparejados con Sunshine o GameStream a una biblioteca *Streaming* y las lanza con seguimiento de sesión. Si Moonlight no está instalado, indica dónde conseguirlo.
+- **RomM.** Viene **apagado**. Conecta tu servidor RomM con token o usuario y contraseña (guardados con el cifrado del sistema), muestra sus ROMs junto a las locales sin duplicarlas, carga sus portadas y descarga cada ROM a la carpeta de su consola comprobando el tamaño.
+
+### Arreglos
+
+- **Consultas de Windows sin CIM.** Los procesos nuevos de esta versión (detección de GPU para los perfiles de rendimiento) también usan la alternativa WMI de mt3k.17, y una prueba impide volver a llamar a CIM sin ella.
+
+### Fin de la compatibilidad con `ORBIT.exe`
+
+- Como se anunció en mt3k.16, ya no se incluye el pequeño `ORBIT.exe`: solo `MT3KLauncher.exe`. Desde mt3k.16 o mt3k.17 se actualiza normalmente, y en Xbox Mode el manifiesto se renueva conservando la identidad de la app. **Desde mt3k.15 o anterior, usa `MT3K-Launcher-Setup`** en lugar de la actualización dentro de la app, porque esas versiones todavía buscan `ORBIT.exe`.
+
 ## 0.1.4-mt3k.17
 
 Base: ORBIT 0.1.4 con los cambios de 0.1.4-mt3k.16.
