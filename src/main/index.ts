@@ -43,9 +43,12 @@ const startInBackground = isBackgroundAgent || process.argv.includes('--orbit-ba
 const MAINTENANCE_SHUTDOWN_TIMEOUT_MS = 8_000
 const MAINTENANCE_STOP_CONFIRMATIONS = 3
 
-// ORBIT has a bounded set of singleton services with independent shutdown hooks.
-// Keep EventEmitter leak detection enabled above that known baseline.
-app.setMaxListeners(20)
+// MT3K has a bounded set of singleton services with independent shutdown hooks
+// (24 before-quit registrations in mt3k.18). Keep EventEmitter leak
+// detection enabled above that known baseline; scripts/verify-before-quit-budget.ts
+// fails when the registrations get too close to this limit.
+const APP_MAX_LISTENERS = 40
+app.setMaxListeners(APP_MAX_LISTENERS)
 
 function delay(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds))
