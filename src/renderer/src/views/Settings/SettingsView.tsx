@@ -883,6 +883,7 @@ export function SettingsView(): JSX.Element {
   const previousAccountSignature = useRef(accountSignature)
   const [version, setVersion] = useState('')
   const [logPath, setLogPath] = useState('')
+  const [recoveryError, setRecoveryError] = useState(false)
   const [logFolderError, setLogFolderError] = useState(false)
   const [settings, setSettings] = useState<OrbitSettings | null>(null)
   const [achievementSyncError, setAchievementSyncError] = useState(false)
@@ -2862,6 +2863,21 @@ export function SettingsView(): JSX.Element {
                         }}
                         t={t}
                       />
+                      <SettingsToggle
+                        id="consoleRecoveryEnabled"
+                        active={settings?.consoleRecoveryEnabled === true}
+                        disabled={window.electron?.process.platform !== 'win32'}
+                        title={t('launch.recovery')}
+                        description={t('launch.recoveryBody')}
+                        defaultInactive
+                        onChange={(active) => {
+                          setRecoveryError(false)
+                          void window.api.settings.set({ consoleRecoveryEnabled: active }).then(setSettings)
+                            .catch(() => setRecoveryError(true))
+                        }}
+                        t={t}
+                      />
+                      {recoveryError && <p role="alert">{t('launch.actionFailed')}</p>}
                       <SettingsToggle
                         id="closeLaunchersAfterGame"
                         active={closeLaunchersAfterGame}

@@ -145,7 +145,9 @@ export function MainShell(): JSX.Element {
   const launcherMusicSuspended =
     Boolean(playingTitleMusicGameId) || Boolean(fullScreenTrailerGameId)
   const launchOverlayVisible =
-    launchStatus.phase !== 'idle' && launchStatus.phase !== 'running'
+    launchStatus.phase === 'returning' || launchStatus.phase === 'error' ||
+    launchStatus.recoveryId !== undefined ||
+    launchStatus.phase === 'launching' || launchStatus.waitingForWindow === true
   const detailGame = useLibraryStore((state) => {
     if (!detailGameId) return undefined
     return (

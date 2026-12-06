@@ -104,6 +104,7 @@ const defaults: OrbitSettings = {
   hardwareControlButton: 'menu',
   hardwareControlHoldSeconds: 2,
   // El menú de pausa nace apagado: sin toggle no hay UDP ni cambios al cfg.
+  consoleRecoveryEnabled: false,
   retroPauseMenuEnabled: false,
   // El backlog nace apagado: sin interruptor no hay vista, estados ni editor de tiempo.
   backlogEnabled: false,
@@ -156,6 +157,7 @@ export function publicSettingsSnapshot(): OrbitSettings {
   snapshot.losslessScalingDefaultForGames = snapshot.losslessScalingDefaultForGames === true
   snapshot.losslessScalingCloseOnExit = snapshot.losslessScalingCloseOnExit !== false
   // FSR 4.1 Lite es solo Windows: en otro sistema el interruptor se lee apagado.
+  snapshot.consoleRecoveryEnabled = process.platform === 'win32' && snapshot.consoleRecoveryEnabled === true
   snapshot.fsr4LiteEnabled = process.platform === 'win32' && snapshot.fsr4LiteEnabled === true
   snapshot.fsr4LiteAutoUpdate = snapshot.fsr4LiteAutoUpdate !== false
   snapshot.fsr4LiteOverlayDefault = snapshot.fsr4LiteOverlayDefault === true

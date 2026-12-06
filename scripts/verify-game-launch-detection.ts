@@ -139,7 +139,7 @@ const targetedWmiIndex = sessionManagerSource.indexOf(
 assert.ok(fastBaselineIndex >= 0 && targetedWmiIndex > fastBaselineIndex)
 assert.equal(sessionManagerSource.includes('[Console]::In.ReadLineAsync()'), false)
 assert.equal(sessionManagerSource.includes('setSampleInterval('), false)
-const gameDispatchIndex = sessionManagerSource.indexOf('const receipt = await launchGame(game)')
+const gameDispatchIndex = sessionManagerSource.indexOf('const receipt = await launchGame(game,')
 const unmonitoredLaunchIndex = sessionManagerSource.indexOf(
   "void this.fail(token, monitorFailureMessage, 'monitor-unavailable')",
   gameDispatchIndex

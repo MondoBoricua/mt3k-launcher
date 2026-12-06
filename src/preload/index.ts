@@ -626,9 +626,12 @@ const orbitApi = {
     uninstall: (gameId: string): Promise<LibrarySnapshot> =>
       ipcRenderer.invoke(IPC.gameUninstall, gameId),
     cancelLaunch: (): Promise<boolean> => ipcRenderer.invoke(IPC.gameLaunchCancel),
+    closeSession: (id: number): Promise<boolean> => ipcRenderer.invoke(IPC.gameSessionClose, id),
+    resumeSession: (): Promise<boolean> => ipcRenderer.invoke(IPC.gameSessionResume),
+    launcherKeyboard: (): Promise<boolean> => ipcRenderer.invoke(IPC.gameLauncherKeyboard),
     stopTracking: (): Promise<boolean> => ipcRenderer.invoke(IPC.gameTrackingStop),
     getLaunchStatus: (): Promise<GameLaunchStatus> => ipcRenderer.invoke(IPC.gameLaunchGet),
-    revealLauncher: (): Promise<void> => ipcRenderer.invoke(IPC.gameLaunchRevealLauncher),
+    revealLauncher: (): Promise<boolean> => ipcRenderer.invoke(IPC.gameLaunchRevealLauncher),
     onLaunchStatus: (callback: (status: GameLaunchStatus) => void): (() => void) => {
       const listener = (_e: Electron.IpcRendererEvent, status: GameLaunchStatus): void =>
         callback(status)

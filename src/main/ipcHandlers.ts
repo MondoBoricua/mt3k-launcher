@@ -118,6 +118,8 @@ import {
   clearSaveBackupDirectory,
   readSaveBackupDirectoryStatus
 } from './saveRestoreService'
+import { setTitleMusicSessionActive } from './titleMusic/titleMusicProtocol'
+import { revealOrbitWindow } from './orbitWindow'
 import { GameSessionManager } from './gameSessionManager'
 import {
   launchGame,
@@ -226,14 +228,16 @@ function validateCustomGameLaunchArguments(value: unknown): CustomGameLaunchArgu
   }
 }
 
-async function showWindowsSystemKeyboard(): Promise<boolean> {
+async function showWindowsSystemKeyboard(accessibility = false): Promise<boolean> {
   if (process.platform !== 'win32') return false
   const commonProgramDirectories = [
     process.env.CommonProgramW6432,
     process.env.CommonProgramFiles,
     'C:\\Program Files\\Common Files'
   ].filter((value): value is string => Boolean(value))
-  const keyboardPath = commonProgramDirectories
+  const keyboardPath = accessibility
+    ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'osk.exe')
+    : commonProgramDirectories
     .map((directory) => join(directory, 'microsoft shared', 'ink', 'TabTip.exe'))
     .find((candidate) => existsSync(candidate))
   if (!keyboardPath) return false
@@ -418,6 +422,10 @@ function validateSettingsPartial(value: unknown): asserts value is Partial<Orbit
   }
   if ('fsr4LiteRenderScaleDefault' in partial && !isFsr4RenderScale(partial.fsr4LiteRenderScaleDefault)) {
     throw new Error('Invalid fsr4LiteRenderScaleDefault')
+  }
+  if ('consoleRecoveryEnabled' in partial && (typeof partial.consoleRecoveryEnabled !== 'boolean' ||
+      (partial.consoleRecoveryEnabled && process.platform !== 'win32'))) {
+    throw new Error(t('consoleRecoveryUnavailable'))
   }
   if (partial.fsr4LiteEnabled === true && process.platform !== 'win32') {
     throw new Error('FSR 4.1 Lite is only available on Windows')
@@ -1077,6 +1085,7 @@ export function registerIpcHandlers(
   const backgroundServiceManager = new OrbitBackgroundMode(mainWindow, {
     // El atajo de hardware solo abre el menú si el toggle está prendido
     // y la sesión que corre es RetroArch, no un emulador suelto.
+    onRecovery: (focused) => gameSessionManager.openRecovery(focused),
     retroArchPauseEligible: () =>
       settingsStore.store.retroPauseMenuEnabled === true &&
       gameSessionManager.isRetroArchSession()
@@ -1234,6 +1243,7 @@ export function registerIpcHandlers(
   const sendGameSessionUpdate = (status: ReturnType<typeof gameSessionManager.getStatus>): void => {
     inGamePerformance.handleGameSessionUpdate(status)
     if (mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
+    setTitleMusicSessionActive(status.phase !== 'idle')
     mainWindow.webContents.send(IPC.gameLaunchStatus, status)
     appUpdateService.refreshBlockers()
   }
@@ -1371,6 +1381,7 @@ export function registerIpcHandlers(
     }
     if (
       'hardwareControlEnabled' in partial ||
+      'consoleRecoveryEnabled' in partial ||
       'hardwareControlButton' in partial ||
       'hardwareControlHoldSeconds' in partial ||
       'backgroundModeEnabled' in partial ||
@@ -2043,6 +2054,22 @@ export function registerIpcHandlers(
   ipcMain.handle(IPC.gameLaunchCancel, () => gameSessionManager.cancelPendingLaunch())
   ipcMain.handle(IPC.gameTrackingStop, () => gameSessionManager.stopTracking())
   ipcMain.handle(IPC.gameLaunchGet, () => gameSessionManager.getStatus())
+  ipcMain.handle(IPC.gameSessionClose, (_event, id: unknown) => {
+    guestModeService.assertActionAllowed('change-settings')
+    return typeof id === 'number' && gameSessionManager.closeOwnedGame(id)
+  })
+  ipcMain.handle(IPC.gameSessionResume, () => gameSessionManager.resumeRecoveredGame())
+  ipcMain.handle(IPC.gameLauncherKeyboard, async () => {
+    guestModeService.assertActionAllowed('launch-application')
+    if (!settingsStore.store.consoleRecoveryEnabled || process.platform !== 'win32') return false
+    if (!await gameSessionManager.revealLauncher()) return false
+    const opened = await showWindowsSystemKeyboard(true)
+    if (!opened) {
+      console.warn('[session] launcher-keyboard-failed')
+      await revealOrbitWindow(mainWindow)
+    }
+    return opened
+  })
   ipcMain.handle(IPC.gameLaunchRevealLauncher, () => gameSessionManager.revealLauncher())
 
   // Con el toggle apagado no se abre el socket. El renderer traduce `error`.
@@ -2118,7 +2145,7 @@ export function registerIpcHandlers(
   })
   ipcMain.handle(IPC.gameTitleMusicResolve, async (_e, value: unknown) => {
     const gameId = validatedShortString(value, 'title music game ID')
-    if (settingsStore.get('gameTitleMusic') === false) return null
+    if (gameSessionManager.getStatus().phase !== 'idle' || settingsStore.get('gameTitleMusic') === false) return null
     const game = libraryService.getGame(gameId)
     if (!game) return null
     const { resolveGameTitleMusic } = await import('./titleMusic/gameTitleMusicService')

@@ -23,6 +23,7 @@ const LOGIN_NAME = 'MT3K Launcher'
 
 export interface OrbitBackgroundModeOptions {
   /** True solo con el toggle prendido y una sesión de RetroArch ya corriendo. */
+  onRecovery?: (focused: boolean) => boolean
   retroArchPauseEligible?: () => boolean
 }
 
@@ -65,7 +66,7 @@ export class OrbitBackgroundMode {
       this.ready = true
       if (!this.disposed) {
         if (!this.tray && !this.window.isDestroyed()) this.window.show()
-        this.controller.updateSettings(settingsStore.store); this.send()
+        this.applyControllerSettings(); this.send()
       }
     })
   }
@@ -106,7 +107,7 @@ export class OrbitBackgroundMode {
     this.ready = true
     powerMonitor.on('resume', this.recover)
     powerMonitor.on('unlock-screen', this.recover)
-    this.controller.updateSettings(settingsStore.store)
+    this.applyControllerSettings()
     this.send()
   }
   getStatus(): OrbitBackgroundServiceStatus {
@@ -122,8 +123,12 @@ export class OrbitBackgroundMode {
     if (action === 'restart' || action === 'repair') this.recover()
     return this.getStatus()
   }
+  private applyControllerSettings(): void {
+    this.controller.updateSettings(settingsStore.store)
+  }
+
   reloadSettings(): void {
-    if (this.ready && !this.suspended) this.controller.updateSettings(settingsStore.store)
+    if (this.ready && !this.suspended) this.applyControllerSettings()
     this.updateTray()
     // Turning off tray persistence while hidden must not strand the application.
     if (settingsStore.store.backgroundModeEnabled === false && !this.window.isVisible()) this.window.show()
@@ -194,27 +199,34 @@ ConvertTo-Json -InputObject $result -Compress`
       }
     }
     this.suspended = false
-    if (this.ready) this.controller.updateSettings(settingsStore.store)
+    if (this.ready) this.applyControllerSettings()
   }
   private async activate(): Promise<void> {
     if (this.disposed || this.suspended || this.activationInFlight) return
     this.activationInFlight = true
-    try { this.activationResult = await revealOrbitWindow(this.window) ? 'focused' : 'failed' }
-    catch { this.activationResult = 'failed' }
-    finally {
+    const available = (): boolean => !this.disposed && !this.suspended &&
+      !this.window.isDestroyed() && !this.window.webContents.isDestroyed()
+    try {
+      let focused = await revealOrbitWindow(this.window).catch(() => false)
+      if (!focused && available()) {
+        console.warn('[session] recovery-focus-retry')
+        focused = await revealOrbitWindow(this.window).catch(() => false)
+      }
+      this.activationResult = focused ? 'focused' : 'failed'
+      if (!available()) return
+      if (!focused) {
+        console.warn(`[session] recovery-not-focused windowsStore=${process.windowsStore === true}`)
+        this.window.flashFrame(true)
+      }
+      if (this.options.retroArchPauseEligible?.()) {
+        if (focused) this.window.webContents.send(IPC.retroArchPauseRequested)
+      } else {
+        this.options.onRecovery?.(focused)
+      }
+    } finally {
       this.activationInFlight = false
       this.activationAt = Date.now()
       this.send()
-      // El menú se abre aquí, no en cada focus. Si el toggle está apagado
-      // o el juego no es RetroArch, retroArchPauseEligible responde false.
-      if (
-        this.activationResult === 'focused' &&
-        !this.window.isDestroyed() &&
-        !this.window.webContents.isDestroyed() &&
-        this.options.retroArchPauseEligible?.()
-      ) {
-        this.window.webContents.send(IPC.retroArchPauseRequested)
-      }
     }
   }
   private updateTray(): void {

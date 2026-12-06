@@ -2,6 +2,7 @@ import type { Language } from '@shared/language'
 
 export const mainTranslations = {
   "en": {
+    "consoleRecoveryUnavailable": "Controller recovery requires Windows.",
     "saveRestoreLaunchBlocked": "Wait until the save restore finishes before launching this game.",
     "Windows games": "Windows games",
     "noActiveSession": "No active Steam session",
@@ -68,6 +69,7 @@ export const mainTranslations = {
     "The game name must be between 1 and 120 characters.": "The game name must be between 1 and 120 characters."
   },
   "de": {
+    "consoleRecoveryUnavailable": "Die Rückkehr per Controller erfordert Windows.",
     "saveRestoreLaunchBlocked": "Warte, bis die Wiederherstellung des Spielstands abgeschlossen ist, bevor du dieses Spiel startest.",
     "Windows games": "Windows-Spiele",
     "noActiveSession": "Keine aktive Steam-Session",
@@ -134,6 +136,7 @@ export const mainTranslations = {
     "The game name must be between 1 and 120 characters.": "Der Spielname muss zwischen 1 und 120 Zeichen lang sein."
   },
   "es": {
+    "consoleRecoveryUnavailable": "La recuperación con mando requiere Windows.",
     "saveRestoreLaunchBlocked": "Espera a que termine la restauración de la partida antes de iniciar este juego.",
     "Windows games": "Juegos de Windows",
     "noActiveSession": "No hay ninguna sesión activa de Steam",
@@ -200,6 +203,7 @@ export const mainTranslations = {
     "The game name must be between 1 and 120 characters.": "El nombre del juego debe tener entre 1 y 120 caracteres."
   },
   "ru": {
+    "consoleRecoveryUnavailable": "Для возврата с геймпада требуется Windows.",
     "saveRestoreLaunchBlocked": "Дождитесь завершения восстановления сохранения, прежде чем запускать эту игру.",
     "Windows games": "Игры Windows",
     "noActiveSession": "Нет активного сеанса Steam",

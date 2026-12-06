@@ -14,7 +14,7 @@ import {
   type ThemeMusicCandidate
 } from './themeMusicCandidates'
 import { evaluateYouTubePlayerScript } from './youtubePlayerEvaluator'
-import { registerTitleMusicStream } from './titleMusicProtocol'
+import { clearMusicFailure, musicCoolingDown, prepareWithMusicBackoff, recordMusicFailure, registerTitleMusicStream, titleMusicPlaybackSignal } from './titleMusicProtocol'
 import { prepareTitleMusicAudioSource } from './titleMusicSabrService'
 
 export { handleTitleMusicMediaRequest } from './titleMusicProtocol'
@@ -194,17 +194,13 @@ async function searchCandidates(
 async function resolveStream(
   candidate: ThemeMusicCandidate
 ): Promise<GameTitleMusic | null> {
-  try {
-    const source = await prepareTitleMusicAudioSource(candidate.videoId)
-    return {
-      ...candidate,
-      url: registerTitleMusicStream(source),
-      mimeType: source.mimeType,
-      source: 'youtube'
-    }
-  } catch (error) {
-    console.warn(`[title-music] Could not prepare audio for ${candidate.videoId}:`, error)
-    return null
+  const source = await prepareWithMusicBackoff(candidate.videoId, prepareTitleMusicAudioSource)
+  if (!source) return null
+  return {
+    ...candidate,
+    url: registerTitleMusicStream(source),
+    mimeType: source.mimeType,
+    source: 'youtube'
   }
 }
 
@@ -212,7 +208,9 @@ async function resolve(
   game: LibraryGame,
   language: Language,
   key: string
-): Promise<GameTitleMusic | null> {
+): Promise<GameTitleMusic | null | undefined> {
+  const signal = titleMusicPlaybackSignal()
+  signal.throwIfAborted()
   const selectedVideoId = youtubeVideoIdFromUrl(game.metadata.titleMusicUrl)
   if (selectedVideoId) {
     return resolveStream({
@@ -228,20 +226,24 @@ async function resolve(
   if (!candidates) {
     candidates = await searchCandidates(game, language)
     storeCandidates(key, game.name, candidates)
-  } else {
+  } else if (candidates.length) {
     storeCandidates(key, game.name, candidates)
   }
-  if (!candidates.length) return null
+  if (!candidates.length) return undefined
 
   for (const candidate of candidates) {
+    signal.throwIfAborted()
     const music = await resolveStream(candidate)
     if (music) return music
   }
 
   if (usedCachedCandidates) {
+    signal.throwIfAborted()
     const refreshed = await searchCandidates(game, language)
     storeCandidates(key, game.name, refreshed)
+    if (!refreshed.length) return undefined
     for (const candidate of refreshed) {
+      signal.throwIfAborted()
       const music = await resolveStream(candidate)
       if (music) return music
     }
@@ -254,10 +256,18 @@ export function resolveGameTitleMusic(
   language: Language
 ): Promise<GameTitleMusic | null> {
   const key = cacheKey(game)
+  const failureKey = `game:${key}`
+  if (musicCoolingDown(failureKey)) return Promise.resolve(null)
+  const signal = titleMusicPlaybackSignal()
   const current = resolutionTasks.get(key)
   if (current) return current
   const task = resolve(game, language, key)
     .catch(() => null)
+    .then(music => {
+      if (music) clearMusicFailure(failureKey)
+      else if (music === null && !signal.aborted) recordMusicFailure(failureKey, 'resolve')
+      return music ?? null
+    })
     .finally(() => resolutionTasks.delete(key))
   resolutionTasks.set(key, task)
   return task
