@@ -645,6 +645,12 @@ export class UnifiedLibraryService extends EventEmitter {
     gameRepository.openProfile(steamAccount?.steamId)
     syncCoordinator.beginSession()
     artworkService.beginSyncSession()
+    // Streaming discovery publishes its own snapshot; offline hosts must not delay store sync.
+    if (settingsStore.get('moonlightEnabled') === true) {
+      void moonlightService.refresh().catch((error) => console.warn('[moonlight] Refresh failed:', error))
+    } else {
+      moonlightService.clearLibrary()
+    }
     const batches: ReadonlyArray<ReadonlyArray<() => Promise<unknown>>> = [
       [
         () => steamLibraryService.refresh(steamAuthManager),
@@ -659,8 +665,7 @@ export class UnifiedLibraryService extends EventEmitter {
       [
         () => gogLibraryService.refresh(),
         () => eaLibraryService.refresh(),
-        () => ubisoftLibraryService.refresh(),
-        () => (settingsStore.get('moonlightEnabled') === true ? moonlightService.refresh() : Promise.resolve())
+        () => ubisoftLibraryService.refresh()
       ],
       [() => retroLibraryService.refresh()]
     ]

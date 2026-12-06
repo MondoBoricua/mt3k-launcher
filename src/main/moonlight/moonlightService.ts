@@ -154,6 +154,7 @@ export class MoonlightService extends EventEmitter {
   private detectedAt = 0
   private checkedAt = 0
   private hostStatuses = new Map<string, MoonlightHostStatus>()
+  private refreshGeneration = 0
   private refreshInFlight: Promise<MoonlightStatusSnapshot> | null = null
 
   private isSupported(): boolean {
@@ -207,6 +208,8 @@ export class MoonlightService extends EventEmitter {
   }
 
   clearLibrary(): void {
+    this.refreshGeneration++
+    this.refreshInFlight = null
     this.hostStatuses.clear()
     gameRepository.replaceMoonlightGames([])
     this.emit('updated')
@@ -216,12 +219,22 @@ export class MoonlightService extends EventEmitter {
     if (!this.isSupported()) return this.getStatus()
     if (this.refreshInFlight && !force) return this.refreshInFlight
 
+    const generation = ++this.refreshGeneration
+    const hosts = this.configuredHosts()
+    const isCurrent = (): boolean =>
+      generation === this.refreshGeneration &&
+      this.isEnabled() &&
+      JSON.stringify(hosts) === JSON.stringify(this.configuredHosts())
+
+    if (!this.isEnabled()) {
+      this.clearLibrary()
+      return this.getStatus()
+    }
+    if (gameRepository.hideUnconfiguredMoonlightGames(hosts)) this.emit('updated')
+
     const run = (async (): Promise<MoonlightStatusSnapshot> => {
       await this.ensureDetection(force)
-      if (!this.isEnabled()) {
-        this.clearLibrary()
-        return this.getStatus()
-      }
+      if (!isCurrent()) return this.getStatus()
 
       const executablePath = this.executablePath
       if (!executablePath || !existsSync(executablePath)) {
@@ -231,11 +244,10 @@ export class MoonlightService extends EventEmitter {
         return this.getStatus()
       }
 
-      const hosts = this.configuredHosts()
       const nextStatuses = new Map<string, MoonlightHostStatus>()
       const deltas: MoonlightGameDelta[] = []
 
-      for (const host of hosts) {
+      await Promise.all(hosts.map(async (host) => {
         const key = host.toLocaleLowerCase('en-US')
         const checkedAt = Date.now()
         try {
@@ -277,8 +289,9 @@ export class MoonlightService extends EventEmitter {
           })
           console.warn(`[moonlight] Could not list apps on host ${host} (${issue}):`, stderr.trim() || error)
         }
-      }
+      }))
 
+      if (!isCurrent()) return this.getStatus()
       this.hostStatuses = nextStatuses
       this.checkedAt = Date.now()
       gameRepository.replaceMoonlightGames(deltas)
@@ -341,7 +354,13 @@ export class MoonlightService extends EventEmitter {
       throw new Error('Moonlight is not installed')
     }
     const config = game.moonlight
-    if (!config || !normalizeMoonlightHost(config.host) || !isValidMoonlightAppName(config.appName)) {
+    if (
+      !this.isEnabled() ||
+      !config ||
+      !normalizeMoonlightHost(config.host) ||
+      !this.configuredHosts().some((host) => host.toLowerCase() === config.host.toLowerCase()) ||
+      !isValidMoonlightAppName(config.appName)
+    ) {
       throw new Error('Invalid Moonlight stream configuration')
     }
     const args = moonlightStreamArguments(config.host, config.appName)

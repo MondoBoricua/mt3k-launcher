@@ -871,13 +871,37 @@ export class GameRepository {
         lastSeenInstalledAt: now
       }
     }
+    let changed = seen.size > 0
     for (const [id, game] of Object.entries(this.account.games)) {
-      if (game.provider === 'moonlight' && !seen.has(id)) {
-        delete this.account.games[id]
+      if (game.provider === 'moonlight' && !seen.has(id) && (game.installed || game.owned)) {
+        changed = true
+        // Availability is transient. Retain identity, playtime and overrides.
+        game.installed = false
+        game.owned = false
       }
     }
-    this.rebuildRecentIds()
-    this.commit(now)
+    if (changed) {
+      this.rebuildRecentIds()
+      this.commit(now)
+    }
+  }
+
+  hideUnconfiguredMoonlightGames(hosts: readonly string[]): boolean {
+    this.ensureOpen()
+    const configured = new Set(hosts.map((host) => host.toLowerCase()))
+    let changed = false
+    for (const game of Object.values(this.account.games)) {
+      if (game.provider !== 'moonlight' || configured.has(game.moonlight?.host.toLowerCase() ?? '')) continue
+      if (!game.installed && !game.owned) continue
+      game.installed = false
+      game.owned = false
+      changed = true
+    }
+    if (changed) {
+      this.rebuildRecentIds()
+      this.commit(Date.now())
+    }
+    return changed
   }
 
   // Steam compatibility wrappers keep the existing adapter small while all

@@ -3,6 +3,7 @@
  * Runs in pure Node without Electron or network access.
  */
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import type { LibraryGame, XCloudCatalogGame } from '../src/shared/ipc.ts'
 import {
@@ -264,3 +265,5 @@ assert.match(settingsSource, /moonlightHosts:\s*\[\]/)
 console.log(
   'Cloud & streaming: xCloud SIGL/DisplayCatalog/URL/matching, Moonlight CLI/CSV/host validation, platform gates, provider tracking and off-by-default checks passed.'
 )
+
+execFileSync(process.execPath, ['--experimental-strip-types', 'scripts/verify-moonlight-refresh.ts'], { stdio: 'inherit' })

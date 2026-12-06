@@ -30,6 +30,7 @@ interface XCloudCacheSchema {
   schemaVersion: number
   locale?: string
   market?: string
+  requestedMarket?: string
   updatedAt?: number
   catalogSize?: number
   games?: XCloudCatalogGame[]
@@ -171,6 +172,7 @@ export class XCloudCatalogService extends EventEmitter {
   private catalogSize = 0
   private locale: string | undefined
   private market: string | undefined
+  private requestedMarket: string | undefined
   private updatedAt: number | undefined
   private issue: XCloudCatalogSnapshot['issue']
   private refreshInFlight: Promise<void> | null = null
@@ -185,6 +187,7 @@ export class XCloudCatalogService extends EventEmitter {
     this.catalogSize = cached.catalogSize ?? this.games.length
     this.locale = cached.locale
     this.market = cached.market
+    this.requestedMarket = cached.requestedMarket ?? cached.market
     this.updatedAt = cached.updatedAt
   }
 
@@ -218,7 +221,7 @@ export class XCloudCatalogService extends EventEmitter {
     }
 
     const hasCatalog = this.games.length > 0 && Boolean(this.updatedAt)
-    const wrongLocale = this.locale !== current.locale || this.market !== current.market
+    const wrongLocale = this.locale !== current.locale || this.requestedMarket !== current.market
     const stale = !this.updatedAt || Date.now() - this.updatedAt >= CATALOG_TTL_MS || wrongLocale
     const state: XCloudCatalogSnapshot['state'] = !hasCatalog
       ? this.refreshInFlight
@@ -250,7 +253,7 @@ export class XCloudCatalogService extends EventEmitter {
       this.updatedAt &&
       Date.now() - this.updatedAt < CATALOG_TTL_MS &&
       this.locale === current.locale &&
-      this.market === current.market
+      this.requestedMarket === current.market
     if (!fresh) void this.refresh().catch(() => undefined)
   }
 
@@ -279,7 +282,7 @@ export class XCloudCatalogService extends EventEmitter {
         this.updatedAt &&
         Date.now() - this.updatedAt < CATALOG_TTL_MS &&
         this.locale === current.locale &&
-        this.market === current.market
+        this.requestedMarket === current.market
       ) {
         return
       }
@@ -327,12 +330,14 @@ export class XCloudCatalogService extends EventEmitter {
       this.catalogSize = catalogSize
       this.locale = locale
       this.market = market
+      this.requestedMarket = xCloudCatalogLocaleParams(language).market
       this.updatedAt = updatedAt
       this.issue = undefined
       catalogStore.store = {
         schemaVersion: CATALOG_SCHEMA_VERSION,
         locale,
         market,
+        requestedMarket: this.requestedMarket,
         updatedAt,
         catalogSize,
         games
