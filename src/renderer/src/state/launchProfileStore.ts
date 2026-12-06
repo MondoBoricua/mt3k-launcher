@@ -1,5 +1,23 @@
 import { create } from 'zustand'
-import type { DisplayMode, DisplayModeList, LaunchProfile, LaunchProfileEntry, LaunchProfileEvent } from '@shared/launchProfilePolicy'
+import type {
+  DisplayMode,
+  DisplayModeList,
+  LaunchProfile,
+  LaunchProfileEntry,
+  LaunchProfileEvent,
+  PerformanceWarningReason
+} from '@shared/launchProfilePolicy'
+
+const PERF_WARNING_KEYS: Record<PerformanceWarningReason, TranslationKey> = {
+  'power-conflict': 'performanceProfiles.warn.powerConflict',
+  'power-apply-failed': 'performanceProfiles.warn.powerApply',
+  'power-restore-failed': 'performanceProfiles.warn.powerRestore',
+  'power-no-effect': 'performanceProfiles.warn.powerNoEffect',
+  'rtss-missing': 'performanceProfiles.warn.rtssMissing',
+  'rtss-no-exe': 'performanceProfiles.warn.rtssNoExe',
+  'rtss-apply-failed': 'performanceProfiles.warn.rtssApply',
+  'rtss-restore-failed': 'performanceProfiles.warn.rtssRestore'
+}
 import type { TranslationKey } from '@renderer/i18n/translations'
 import { notify } from './notificationStore'
 
@@ -66,6 +84,15 @@ export const useLaunchProfileStore = create<LaunchProfileState>((set, get) => ({
         'Display operation failed',
         event.reason === 'pending-journal' ? 'launchProfiles.pendingBlocksLaunch' : 'launchProfiles.error'
       )
+    }
+    if (event.kind === 'perf-warning') {
+      notify({
+        titleKey: 'performanceProfiles.title',
+        messageKey: PERF_WARNING_KEYS[event.reason],
+        ...(event.manager ? { vars: { managers: event.manager } } : {}),
+        tone: 'error',
+        force: true
+      })
     }
     if (event.kind === 'restored') notify({ titleKey: 'launchProfiles.title', messageKey: 'launchProfiles.restored', force: true })
   },

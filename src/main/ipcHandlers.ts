@@ -419,6 +419,12 @@ function validateSettingsPartial(value: unknown): asserts value is Partial<Orbit
   if (partial.fsr4LiteEnabled === true && process.platform !== 'win32') {
     throw new Error('FSR 4.1 Lite is only available on Windows')
   }
+  if ('performanceProfilesEnabled' in partial && typeof partial.performanceProfilesEnabled !== 'boolean') {
+    throw new Error('Invalid performanceProfilesEnabled')
+  }
+  if (partial.performanceProfilesEnabled === true && process.platform !== 'win32') {
+    throw new Error('Performance profiles are only available on Windows')
+  }
   if ('retroRomDirectories' in partial) {
     if (
       !Array.isArray(partial.retroRomDirectories) ||
@@ -808,15 +814,45 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   ipcMain.handle(IPC.displayListModes, (event) => profileRequest(event, () => launchProfileService.listModes()))
   ipcMain.handle(IPC.launchProfilesGet, (event, id: unknown) => profileRequest(event, () => launchProfileService.get(profileGameId(id))))
   ipcMain.handle(IPC.launchProfilesSave, (event, id: unknown, mode: unknown, profile: unknown) => profileRequest(event, () => launchProfileService.save(profileGameId(id), mode, profile)))
-  ipcMain.handle(IPC.launchProfilesConfirm, (event, token: unknown) => profileRequest(event, () => launchProfileService.confirm(token)))
-  ipcMain.handle(IPC.launchProfilesRevert, (event) => profileRequest(event, () => launchProfileService.restore()))
-  ipcMain.handle(IPC.launchProfilesError, (event) => profileRequest(event, () => launchProfileService.takeError()))
   // Olvidar el journal funciona aunque el toggle esté apagado: es el escape si el monitor no vuelve.
   const assertProfileSender = (event: Electron.IpcMainInvokeEvent): void => {
     if (event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) {
       throw new Error('Invalid display request sender')
     }
   }
+  ipcMain.handle(IPC.launchProfilesConfirm, (event, token: unknown) => profileRequest(event, () => launchProfileService.confirm(token)))
+  ipcMain.handle(IPC.launchProfilesRevert, (event) => profileRequest(event, () => launchProfileService.restore()))
+  ipcMain.handle(IPC.launchProfilesError, (event) => {
+    assertProfileSender(event)
+    if (
+      settingsStore.get('launchProfilesEnabled') !== true &&
+      !(process.platform === 'win32' && settingsStore.get('performanceProfilesEnabled') === true)
+    ) {
+      throw new Error('Launch profiles disabled')
+    }
+    return launchProfileService.takeError()
+  })
+  ipcMain.handle(IPC.performanceProfilesStatus, (event, forceRefresh?: unknown) => {
+    assertProfileSender(event)
+    return launchProfileService.getPerformanceStatus(forceRefresh === true)
+  })
+  ipcMain.handle(IPC.performanceProfilesGet, (event, id: unknown, forceRefresh?: unknown) => {
+    assertProfileSender(event)
+    if (process.platform !== 'win32' || settingsStore.get('performanceProfilesEnabled') !== true) {
+      throw new Error('Performance profiles disabled')
+    }
+    const game = libraryService.getGame(profileGameId(id))
+    if (!game) throw new Error('Invalid library game')
+    return launchProfileService.getPerformance(game, forceRefresh === true)
+  })
+  ipcMain.handle(IPC.performanceProfilesSave, (event, id: unknown, context: unknown, profile: unknown) => {
+    assertProfileSender(event)
+    guestModeService.assertActionAllowed('edit-metadata')
+    if (process.platform !== 'win32' || settingsStore.get('performanceProfilesEnabled') !== true) {
+      throw new Error('Performance profiles disabled')
+    }
+    return launchProfileService.savePerformance(profileGameId(id), context, profile)
+  })
   losslessScalingService.initialize((event) => {
     try {
       if (!mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) mainWindow.webContents.send(IPC.losslessScalingEvent, event)
@@ -982,7 +1018,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   )
   disposeWithMainWindow(() => libraryRefreshScheduler.dispose())
   const gameSessionManager = new GameSessionManager(mainWindow, {
-    beforeLocalLaunch: (game) => launchProfileService.beforeLaunch(game.id),
+    beforeLocalLaunch: (game) => launchProfileService.beforeLaunch(game),
     restoreLaunchProfile: () => launchProfileService.restore(),
     startLaunchCompanions: (game) => losslessScalingService.beforeLaunch(game),
     stopLaunchCompanions: (session) => void losslessScalingService.sessionEnded(session),
@@ -1285,7 +1321,9 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
       partial.retroPauseMenuEnabled === false && settingsStore.get('retroPauseMenuEnabled') === true
     const next = { ...publicSettingsSnapshot(), ...partial }
     settingsStore.set(next)
-    if ('launchProfilesEnabled' in partial) launchProfileService.preferencesChanged()
+    if ('launchProfilesEnabled' in partial || 'performanceProfilesEnabled' in partial) {
+      launchProfileService.preferencesChanged()
+    }
     if (Object.keys(partial).some((key) => key.startsWith('losslessScaling'))) losslessScalingService.invalidateDiscovery()
     if (partial.fsr4LiteEnabled === true) fsr4LiteService.onFeatureEnabled()
     if (retroPauseTurningOff) void restoreRetroArchNetworkCommandsOnDisable()

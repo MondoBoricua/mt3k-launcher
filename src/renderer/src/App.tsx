@@ -80,6 +80,7 @@ function initialStartupMode(): StartupAnimationMode {
 
 function OrbitApp(): JSX.Element | null {
   const launchProfilesEnabled = usePreferencesStore((s) => s.launchProfilesEnabled)
+  const performanceProfilesEnabled = usePreferencesStore((s) => s.performanceProfilesEnabled)
   const losslessScalingEnabled = usePreferencesStore((s) => s.losslessScalingEnabled)
   const fsr4LiteEnabled = usePreferencesStore((s) => s.fsr4LiteEnabled)
   const oledCareEnabled = usePreferencesStore((s) => s.oledCareEnabled)
@@ -222,7 +223,7 @@ function OrbitApp(): JSX.Element | null {
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-base">
-      {ready && launchProfilesEnabled && <LaunchProfileListener />}
+      {ready && (launchProfilesEnabled || performanceProfilesEnabled) && <LaunchProfileListener />}
       {ready && losslessScalingEnabled && <LosslessScalingListener />}
       {ready && fsr4LiteEnabled && <Fsr4LiteListener />}
       <div

@@ -1,4 +1,4 @@
-import { LaunchProfileEditor } from './LaunchProfileEditor'
+import { LaunchProfileEditor, PerformanceProfileEditor } from './LaunchProfileEditor'
 import { LosslessScalingGameControl } from './LosslessScalingGameControl'
 import { Fsr4LiteGameControl } from './Fsr4LiteGameControl'
 import { usePreferencesStore } from '@renderer/state/preferencesStore'
@@ -388,6 +388,7 @@ function syncSummary(result: GameMetadataSyncResult | null): 'complete' | 'parti
 export function GameMetadataEditor({ game, onClose }: Props): JSX.Element {
   const t = useT()
   const launchProfilesEnabled = usePreferencesStore((s) => s.launchProfilesEnabled)
+  const performanceProfilesEnabled = usePreferencesStore((s) => s.performanceProfilesEnabled)
   const reduceMotion = Boolean(useReducedMotion())
   const rootRef = useRef<HTMLDivElement>(null)
   const firstTabRef = useRef<HTMLButtonElement>(null)
@@ -739,6 +740,7 @@ export function GameMetadataEditor({ game, onClose }: Props): JSX.Element {
                   </p>
                 )}
                 {launchProfilesEnabled && <LaunchProfileEditor gameId={game.id} />}
+                {performanceProfilesEnabled && <PerformanceProfileEditor gameId={game.id} />}
                 <LosslessScalingGameControl game={game} />
                 <Fsr4LiteGameControl game={game} />
                 <Field label={t('metadata.name')} manual={Boolean(game.nameOverride)}>

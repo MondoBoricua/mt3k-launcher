@@ -1,5 +1,105 @@
+import { execFile } from 'node:child_process'
+import { win32 as winPath } from 'node:path'
 import koffi from 'koffi'
-import { isProfile, type LaunchProfile, type DisplaySnapshot } from '@shared/launchProfilePolicy'
+import {
+  isProfile,
+  type DisplaySnapshot,
+  type LaunchProfile,
+  type VideoAdapterInfo
+} from '@shared/launchProfilePolicy'
+
+const WINDOWS_POWERSHELL_PATH = winPath.join(
+  process.env.SystemRoot ?? 'C:\\Windows',
+  'System32',
+  'WindowsPowerShell',
+  'v1.0',
+  'powershell.exe'
+)
+
+const VIDEO_ADAPTERS_SCRIPT = `
+$ErrorActionPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$gpus = @(Get-CimInstance Win32_VideoController | ForEach-Object {
+  $pnp = [string]$_.PNPDeviceID
+  $bus = ''
+  if ($pnp) {
+    try {
+      $cur = $pnp
+      for ($i = 0; $i -lt 5 -and $cur; $i++) {
+        $prop = Get-PnpDeviceProperty -InstanceId $cur -KeyName 'DEVPKEY_Device_Parent' -ErrorAction SilentlyContinue
+        $parent = [string]$prop.Data
+        if (-not $parent) { break }
+        if ($parent -match 'USB4|THUNDERBOLT|TBT|OCULINK') { $bus = $parent; break }
+        $pDev = Get-PnpDevice -InstanceId $parent -ErrorAction SilentlyContinue
+        if ($pDev -and ([string]$pDev.FriendlyName -match 'Thunderbolt|USB4|OCuLink|eGPU')) { $bus = [string]$pDev.FriendlyName; break }
+        $cur = $parent
+      }
+    } catch {}
+  }
+  [pscustomobject]@{
+    name = [string]$_.Name
+    pnpDeviceId = $pnp
+    adapterCompatibility = [string]$_.AdapterCompatibility
+    status = [string]$_.Status
+    configManagerErrorCode = if ($null -ne $_.ConfigManagerErrorCode) { [int]$_.ConfigManagerErrorCode } else { 0 }
+    busHint = $bus
+  }
+})
+ConvertTo-Json -InputObject @($gpus) -Compress -Depth 3
+`
+
+let adapterCache: { at: number; adapters: VideoAdapterInfo[] } | undefined
+const ADAPTER_CACHE_TTL_MS = 8_000
+
+/**
+ * Query active video controllers from Win32_VideoController plus PnP parent bus hints.
+ * Non-Windows platforms always return an empty list.
+ */
+export async function listVideoAdapters(forceRefresh = false): Promise<VideoAdapterInfo[]> {
+  if (process.platform !== 'win32') return []
+  if (!forceRefresh && adapterCache && Date.now() - adapterCache.at < ADAPTER_CACHE_TTL_MS) {
+    return adapterCache.adapters.map((item) => ({ ...item }))
+  }
+  const encoded = Buffer.from(VIDEO_ADAPTERS_SCRIPT, 'utf16le').toString('base64')
+  try {
+    const stdout = await new Promise<string>((resolve, reject) => {
+      execFile(
+        WINDOWS_POWERSHELL_PATH,
+        ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+        { windowsHide: true, timeout: 5_000, maxBuffer: 512_000 },
+        (error, output) => {
+          if (error) reject(error)
+          else resolve(String(output ?? ''))
+        }
+      )
+    })
+    const trimmed = stdout.trim()
+    if (!trimmed) {
+      adapterCache = { at: Date.now(), adapters: [] }
+      return []
+    }
+    const parsed: unknown = JSON.parse(trimmed)
+    const rawList = Array.isArray(parsed) ? parsed : [parsed]
+    const adapters: VideoAdapterInfo[] = rawList
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      .map((item) => ({
+        name: typeof item.name === 'string' ? item.name : '',
+        pnpDeviceId: typeof item.pnpDeviceId === 'string' ? item.pnpDeviceId : undefined,
+        adapterCompatibility:
+          typeof item.adapterCompatibility === 'string' ? item.adapterCompatibility : undefined,
+        status: typeof item.status === 'string' ? item.status : undefined,
+        configManagerErrorCode:
+          typeof item.configManagerErrorCode === 'number' ? item.configManagerErrorCode : undefined,
+        busHint: typeof item.busHint === 'string' && item.busHint ? item.busHint : undefined
+      }))
+      .filter((item) => item.name.trim().length > 0)
+    adapterCache = { at: Date.now(), adapters }
+    return adapters.map((item) => ({ ...item }))
+  } catch (error) {
+    console.warn('[launch-profiles] Could not enumerate video adapters:', error)
+    return adapterCache ? adapterCache.adapters.map((item) => ({ ...item })) : []
+  }
+}
 
 // DEVMODEW is 220 bytes on both Win32 and Win64; WCHAR arrays are UTF-16.
 // Only resolution and refresh are changed, preserving orientation, position and depth.

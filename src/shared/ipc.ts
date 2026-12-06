@@ -483,6 +483,8 @@ export interface OrbitSettings {
   oledCareMode?: OledCareMode
   captureShelfEnabled?: boolean
   launchProfilesEnabled?: boolean
+  /** Per-game Windows power mode and optional RTSS FPS limit (Windows only). Off by default. */
+  performanceProfilesEnabled?: boolean
   /** Start Lossless Scaling with local games (Windows only). Off by default. */
   losslessScalingEnabled?: boolean
   /** Newly launched local games use Lossless Scaling unless the game says otherwise. */
@@ -1875,6 +1877,9 @@ export const IPC = {
   launchProfilesPending: "launchProfiles:pending",
   launchProfilesDiscard: "launchProfiles:discard",
   launchProfilesEvent: "launchProfiles:event",
+  performanceProfilesStatus: "performanceProfiles:status",
+  performanceProfilesGet: "performanceProfiles:get",
+  performanceProfilesSave: "performanceProfiles:save",
   losslessScalingStatus: 'losslessScaling:status',
   losslessScalingChoosePath: 'losslessScaling:choose-path',
   losslessScalingClearPath: 'losslessScaling:clear-path',
