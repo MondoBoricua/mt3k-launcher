@@ -854,6 +854,13 @@ export function registerIpcHandlers(
     try { return await action() }
     catch (error) { console.warn('[captures] Request failed', error); throw error }
   }
+  // An explicit hand-off to another app, page or folder: the post-session focus guard must not cover it.
+  function handleExternalOpen(channel: string, handler: Parameters<typeof ipcMain.handle>[1]): void {
+    ipcMain.handle(channel, (event, ...args) => {
+      gameSessionManager.yieldReturnFocus(channel)
+      return handler(event, ...args)
+    })
+  }
   ipcMain.handle(IPC.attractArtwork, (): Record<string, string> => {
     if (settingsStore.get('attractModeEnabled') !== true) return {}
     const snapshot = libraryService.getSnapshot()
@@ -864,11 +871,11 @@ export function registerIpcHandlers(
     }))
   })
   ipcMain.handle(IPC.capturesList, () => captureAction(listCaptures))
-  ipcMain.handle(IPC.capturesOpen, (_event, value: unknown) => {
+  handleExternalOpen(IPC.capturesOpen, (_event, value: unknown) => {
     guestModeService.assertActionAllowed('open-captures')
     return captureAction(() => openCapture(value))
   })
-  ipcMain.handle(IPC.capturesOpenFolder, () => {
+  handleExternalOpen(IPC.capturesOpenFolder, () => {
     guestModeService.assertActionAllowed('open-captures')
     return captureAction(openCapturesFolder)
   })
@@ -1352,7 +1359,7 @@ export function registerIpcHandlers(
   disposeWithMainWindow(() => ipcMain.off(IPC.performanceDiagnostic, reportPerformanceFailure))
 
   ipcMain.handle(IPC.launcherDownloadsGet, () => launcherDownloadMonitor.getSnapshot())
-  ipcMain.handle(
+  handleExternalOpen(
     IPC.launcherDownloadsControl,
     async (_event, activityIdValue: unknown, actionValue: unknown) => {
       const activityId = validatedShortString(
@@ -1517,7 +1524,7 @@ export function registerIpcHandlers(
   ipcMain.handle(IPC.orbitPlusRefresh, (_event, force: unknown) =>
     orbitPlusService.refresh(force)
   )
-  ipcMain.handle(IPC.orbitPlusPatreonConnect, () => {
+  handleExternalOpen(IPC.orbitPlusPatreonConnect, () => {
     const sendStatus = (status: OrbitPlusConnectionStatus): void => {
       if (mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
       mainWindow.webContents.send(IPC.orbitPlusStatus, status)
@@ -1527,7 +1534,7 @@ export function registerIpcHandlers(
   ipcMain.handle(IPC.orbitPlusPatreonCancel, () =>
     orbitPlusService.cancelPatreonConnection()
   )
-  ipcMain.handle(IPC.orbitPlusCheckoutOpen, (_event, plan: unknown) =>
+  handleExternalOpen(IPC.orbitPlusCheckoutOpen, (_event, plan: unknown) =>
     orbitPlusService.openCheckout(plan)
   )
   ipcMain.handle(IPC.orbitPlusLicenseActivate, (_event, key: unknown) =>
@@ -1602,7 +1609,7 @@ export function registerIpcHandlers(
 
   ipcMain.handle(IPC.appVersion, () => getDisplayVersion())
   ipcMain.handle(IPC.appLogPath, () => diagnosticLog.path)
-  ipcMain.handle(IPC.appOpenLogFolder, async () => {
+  handleExternalOpen(IPC.appOpenLogFolder, async () => {
     guestModeService.assertActionAllowed('change-settings')
     try {
       await mkdir(diagnosticLogDirectory, { recursive: true })
@@ -1660,7 +1667,7 @@ export function registerIpcHandlers(
   )
   ipcMain.handle(IPC.applicationsGet, () => applicationService.getSnapshot())
   ipcMain.handle(IPC.applicationsRefresh, () => applicationService.getSnapshot(true))
-  ipcMain.handle(IPC.applicationsLaunch, async (_e, applicationIdValue: unknown) => {
+  handleExternalOpen(IPC.applicationsLaunch, async (_e, applicationIdValue: unknown) => {
     guestModeService.assertActionAllowed('launch-application')
     const applicationId = validatedShortString(applicationIdValue, 'application ID', 160)
     const result = await applicationService.launch(applicationId, mainWindow)
@@ -1696,7 +1703,7 @@ export function registerIpcHandlers(
     })
   })
   ipcMain.handle(IPC.geforceNowNativeAvailable, () => applicationService.isGeForceNowNativeAvailable())
-  ipcMain.handle(IPC.geforceNowOpenBrowser, () => geForceNowWebService.launchInBrowser())
+  handleExternalOpen(IPC.geforceNowOpenBrowser, () => geForceNowWebService.launchInBrowser())
   ipcMain.handle(IPC.xcloudCatalogGet, () => {
     xCloudCatalogService.refreshIfStale()
     return currentXCloudSnapshot()
@@ -1706,7 +1713,7 @@ export function registerIpcHandlers(
     return currentXCloudSnapshot()
   })
   ipcMain.handle(IPC.xcloudWebAvailable, () => xCloudWebService.isAvailable())
-  ipcMain.handle(IPC.xcloudGameLaunch, async (_e, payload: unknown) => {
+  handleExternalOpen(IPC.xcloudGameLaunch, async (_e, payload: unknown) => {
     if (!xCloudCatalogService.isEnabled()) {
       throw new Error('Xbox Cloud Gaming is disabled')
     }
@@ -1742,7 +1749,7 @@ export function registerIpcHandlers(
     guestModeService.assertActionAllowed('change-settings')
     return moonlightService.removeHost(host)
   })
-  ipcMain.handle(IPC.moonlightOpenDownload, () => {
+  handleExternalOpen(IPC.moonlightOpenDownload, () => {
     guestModeService.assertActionAllowed('change-settings')
     return moonlightService.openOfficialDownload()
   })
@@ -1791,12 +1798,12 @@ export function registerIpcHandlers(
   })
   ipcMain.handle(IPC.syncGet, () => syncCoordinator.getStatus())
   ipcMain.handle(IPC.systemUpdatesCheck, () => systemUpdateService.check())
-  ipcMain.handle(IPC.systemOpenUpdateSettings, () => shell.openExternal('ms-settings:windowsupdate'))
+  handleExternalOpen(IPC.systemOpenUpdateSettings, () => shell.openExternal('ms-settings:windowsupdate'))
   ipcMain.handle(IPC.systemStatusGet, () => systemStatusService.getSnapshot())
   ipcMain.handle(IPC.systemStatusRefresh, () => systemStatusService.refresh())
   ipcMain.handle(IPC.systemKeyboardShow, () => showWindowsSystemKeyboard())
   ipcMain.handle(IPC.systemWallpaperApply, () => applyOrbitWallpaper())
-  ipcMain.handle(IPC.systemOpenSettings, (_e, target: unknown) => {
+  handleExternalOpen(IPC.systemOpenSettings, (_e, target: unknown) => {
     if (typeof target !== 'string' || !Object.hasOwn(SYSTEM_SETTINGS_TARGETS, target)) {
       throw new Error('Invalid system settings target')
     }
@@ -1883,7 +1890,7 @@ export function registerIpcHandlers(
 
   ipcMain.handle(IPC.friendsGet, () => friendsService.getSnapshot())
   ipcMain.handle(IPC.friendsRefresh, () => friendsService.refresh())
-  ipcMain.handle(IPC.friendsConnect, (_e, provider: unknown) => {
+  handleExternalOpen(IPC.friendsConnect, (_e, provider: unknown) => {
     if (provider !== 'discord') throw new Error('Unsupported friends provider connection')
     return friendsService.connectProvider(provider)
   })
@@ -1891,7 +1898,7 @@ export function registerIpcHandlers(
     if (provider !== 'discord') throw new Error('Unsupported friends provider disconnection')
     return friendsService.disconnectProvider(provider)
   })
-  ipcMain.handle(IPC.friendsOpenProvider, (_e, provider: unknown) => {
+  handleExternalOpen(IPC.friendsOpenProvider, (_e, provider: unknown) => {
     if (!FRIENDS_PROVIDERS.includes(provider as FriendsProvider)) {
       throw new Error('Invalid friends provider')
     }
@@ -1908,7 +1915,7 @@ export function registerIpcHandlers(
     friendsService.setDiscordChatVisible(showing)
   )
   ipcMain.handle(IPC.discordServersList, () => friendsService.getDiscordServers())
-  ipcMain.handle(IPC.discordServerOpen, (_e, serverId: unknown) =>
+  handleExternalOpen(IPC.discordServerOpen, (_e, serverId: unknown) =>
     friendsService.openDiscordServer(serverId)
   )
 
@@ -2177,11 +2184,11 @@ export function registerIpcHandlers(
     guestModeService.assertActionAllowed('manage-retro')
     return libraryService.ensureRetroSystemDirectory(validateRetroSystemId(systemId))
   })
-  ipcMain.handle(IPC.retroSystemDirectoryOpen, (_e, systemId: unknown) => {
+  handleExternalOpen(IPC.retroSystemDirectoryOpen, (_e, systemId: unknown) => {
     guestModeService.assertActionAllowed('manage-retro')
     return libraryService.openRetroSystemDirectory(mainWindow, validateRetroSystemId(systemId))
   })
-  ipcMain.handle(IPC.retroEmulatorDownloadOpen, (_e, value: unknown) => {
+  handleExternalOpen(IPC.retroEmulatorDownloadOpen, (_e, value: unknown) => {
     guestModeService.assertActionAllowed('manage-retro')
     return libraryService.openRetroEmulatorDownload(validateRetroEmulatorDownload(value))
   })
@@ -2202,7 +2209,7 @@ export function registerIpcHandlers(
     )
   })
 
-  ipcMain.handle(IPC.gameInstall, async (_event, gameIdValue: unknown) => {
+  handleExternalOpen(IPC.gameInstall, async (_event, gameIdValue: unknown) => {
     const gameId = validatedShortString(gameIdValue, 'game install ID')
     const game = libraryService.getGame(gameId)
     if (!game) throw new Error('Game is not available')
@@ -2212,7 +2219,7 @@ export function registerIpcHandlers(
     }
   })
 
-  ipcMain.handle(IPC.gameUninstall, async (_event, gameIdValue: unknown) => {
+  handleExternalOpen(IPC.gameUninstall, async (_event, gameIdValue: unknown) => {
     guestModeService.assertActionAllowed('uninstall')
     const gameId = validatedShortString(gameIdValue, 'game uninstall ID')
     const game = libraryService.getGame(gameId)
@@ -2563,7 +2570,7 @@ export function registerIpcHandlers(
     }
   )
 
-  ipcMain.handle(IPC.openExternal, async (_e, value: unknown) => {
+  handleExternalOpen(IPC.openExternal, async (_e, value: unknown) => {
     const url = safeExternalHttpsUrl(value)
     if (!url) throw new Error('Invalid external URL')
     await shell.openExternal(url)

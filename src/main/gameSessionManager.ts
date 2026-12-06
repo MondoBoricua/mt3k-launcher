@@ -1,6 +1,7 @@
 import {
   highestOwnedRoot, launchInputReady, ownsSessionRoot, PROVIDER_WAIT_MS, RETURN_FOCUS_GUARD_MS,
-  RETURN_FOCUS_MAX_RECLAIMS, returnFocusDecision, type ReturnFocusDecision, type ReturnFocusOwner
+  RETURN_FOCUS_MAX_RECLAIMS, returnFocusDecision, type ReturnFocusDecision, type ReturnFocusInput,
+  type ReturnFocusOwner
 } from '../shared/consoleSessionPolicy'
 import { readForegroundProcess, type ForegroundProcess } from './foregroundWindowProbe'
 import { diagnosticLog } from './diagnosticLogStartup'
@@ -69,6 +70,7 @@ interface WindowsProcess extends GamePresenceProcess {}
 /** Watches the foreground for a bounded time after ORBIT restores itself at the end of a session. */
 interface ReturnFocusGuard {
   readonly token: number
+  readonly provider?: GameProvider
   armedAt: number
   polls: number
   reclaims: number
@@ -449,15 +451,25 @@ function launcherFamily(candidate: WindowsProcess): LauncherFamily | undefined {
   return undefined
 }
 
-// When a game exits Windows often hands the foreground to the desktop or taskbar (explorer.exe).
-const RECLAIMABLE_SHELL_PROCESSES = new Set(['explorer.exe'])
+// When a game exits Windows often hands the foreground to the bare desktop. Explorer folders
+// (CabinetWClass) share the process and are user windows, so only these classes count.
+const BARE_DESKTOP_WINDOW_CLASSES = new Set(['Progman', 'WorkerW'])
+const VIRTUAL_KEYBOARD_PROCESSES = new Set(['tabtip.exe', 'textinputhost.exe'])
+// Steam reopens Big Picture after any provider's game when StartupMode is Big Picture.
+const ALWAYS_RECLAIMABLE_LAUNCHERS = new Set<LauncherFamily>(['steam'])
 
-/** Classifies the foreground owner for the post-session guard; only launchers and the bare shell are reclaimed from. */
-function foregroundOwner(owner: ForegroundProcess | null): ReturnFocusOwner {
+/** Classifies the foreground owner for the post-session guard of a session from `provider`. */
+function foregroundOwner(owner: ForegroundProcess | null, provider: GameProvider | undefined): ReturnFocusOwner {
   if (!owner) return 'unknown'
   if (owner.pid === process.pid) return 'orbit'
-  if (RECLAIMABLE_SHELL_PROCESSES.has(owner.name)) return 'launcher'
-  return launcherFamily({ Name: owner.name }) ? 'launcher' : 'other'
+  if (VIRTUAL_KEYBOARD_PROCESSES.has(owner.name)) return 'input'
+  if (owner.name === 'explorer.exe') {
+    return BARE_DESKTOP_WINDOW_CLASSES.has(owner.className) ? 'reclaimable' : 'other'
+  }
+  const family = launcherFamily({ Name: owner.name })
+  if (!family) return 'other'
+  const sessionFamilies = provider ? EXPECTED_LAUNCHER_FAMILIES[provider] : undefined
+  return ALWAYS_RECLAIMABLE_LAUNCHERS.has(family) || sessionFamilies?.has(family) ? 'reclaimable' : 'other'
 }
 
 function isLauncherRootProcess(candidate: WindowsProcess): boolean {
@@ -892,9 +904,15 @@ function nativeWindowHandle(window: BrowserWindow): bigint | null {
   return null
 }
 
-export function activateOrbitWindow(window: BrowserWindow): Promise<void> {
+/**
+ * `expectedForegroundPid`: when set, activate only while that process still owns the
+ * foreground (the owner sampled by the return guard), never over a window the user chose since.
+ */
+export function activateOrbitWindow(window: BrowserWindow, expectedForegroundPid?: number): Promise<void> {
   const handle = nativeWindowHandle(window)
   if (handle === null || handle <= 0n) return Promise.resolve()
+  const expectedOwner = expectedForegroundPid && Number.isSafeInteger(expectedForegroundPid) &&
+    expectedForegroundPid > 0 ? expectedForegroundPid : 0
 
   // BrowserWindow.focus() alone is best-effort on Windows. In particular,
   // Steam can remain the foreground owner after its game child exits. Attach
@@ -914,9 +932,17 @@ public static class OrbitWindowActivation {
   [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr hWnd);
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr hWnd);
+  [DllImport("user32.dll", EntryPoint = "GetWindowThreadProcessId")]
+  static extern uint GetWindowOwnerProcess(IntPtr hWnd, out uint processId);
 
-  public static bool Activate(IntPtr target) {
+  public static bool Activate(IntPtr target, uint expectedOwner) {
     IntPtr foreground = GetForegroundWindow();
+    if (expectedOwner != 0) {
+      if (foreground == target) return true;
+      uint owner;
+      GetWindowOwnerProcess(foreground, out owner);
+      if (owner != expectedOwner) return false;
+    }
     uint currentThread = GetCurrentThreadId();
     uint foregroundThread = GetWindowThreadProcessId(foreground, IntPtr.Zero);
     uint targetThread = GetWindowThreadProcessId(target, IntPtr.Zero);
@@ -940,8 +966,9 @@ public static class OrbitWindowActivation {
 '@
 
 $target = [IntPtr]::new([Int64]${handle.toString()})
+$expectedOwner = ${expectedOwner}
 for ($attempt = 0; $attempt -lt 3; $attempt++) {
-  if ([OrbitWindowActivation]::Activate($target)) { break }
+  if ([OrbitWindowActivation]::Activate($target, [uint32]$expectedOwner)) { break }
   Start-Sleep -Milliseconds 120
 }
 `
@@ -2341,8 +2368,14 @@ try {
     this.trace(focused ? 'launcher-restored' : 'foreground-failed', 'method=native-activation', !focused)
   }
 
-  /** Forces ORBIT to the foreground. Resolves undefined when the session token went stale meanwhile. */
-  private async activateOrbit(token: number): Promise<boolean | undefined> {
+  /**
+   * Forces ORBIT to the foreground. Resolves undefined when the request went stale during the
+   * native activation (token changed or `stillWanted` says no), so callers never act on it.
+   */
+  private async activateOrbit(
+    token: number,
+    options: { expectedForegroundPid?: number; stillWanted?: () => boolean } = {}
+  ): Promise<boolean | undefined> {
     if (this.mainWindow.isMinimized()) this.mainWindow.restore()
     // Keep ORBIT above a launcher until the OS-level activation has completed.
     // Dropping this flag first creates a race in which Steam wins the z-order.
@@ -2351,8 +2384,9 @@ try {
     this.mainWindow.setFullScreen(true)
     this.mainWindow.moveTop()
     this.mainWindow.focus()
-    await activateOrbitWindow(this.mainWindow)
+    await activateOrbitWindow(this.mainWindow, options.expectedForegroundPid)
     if (token !== this.activeToken || this.mainWindow.isDestroyed()) return undefined
+    if (options.stillWanted && !options.stillWanted()) return undefined
     this.mainWindow.show()
     this.mainWindow.moveTop()
     this.mainWindow.focus()
@@ -2380,8 +2414,13 @@ try {
       }
       return
     }
+    const sameSession = current?.token === token
     const guard: ReturnFocusGuard = {
-      token, armedAt: Date.now(), polls: 0, reclaims: current?.token === token ? current.reclaims : 0
+      token,
+      provider: this.activeGame?.provider ?? this.status.provider ?? (sameSession ? current.provider : undefined),
+      armedAt: Date.now(),
+      polls: 0,
+      reclaims: sameSession ? current.reclaims : 0
     }
     this.returnFocusGuard = guard
     this.trace('return-guard-armed', `windowMs=${RETURN_FOCUS_GUARD_MS} maxReclaims=${RETURN_FOCUS_MAX_RECLAIMS}`)
@@ -2415,31 +2454,48 @@ try {
     if (guard.token === this.activeToken) this.releaseLaunchShield(false)
   }
 
-  private async returnFocusStep(guard: ReturnFocusGuard): Promise<ReturnFocusDecision> {
-    const elapsedMs = Math.max(Date.now() - guard.armedAt, guard.polls * FOCUS_GUARD_POLL_MS)
-    const input = () => ({
-      elapsedMs,
+  /** Fresh guard facts: recomputed after every await so no decision outlives the window, a yield or a new session. */
+  private returnFocusFacts(guard: ReturnFocusGuard): Omit<ReturnFocusInput, 'foreground'> {
+    return {
+      elapsedMs: Math.max(Date.now() - guard.armedAt, guard.polls * FOCUS_GUARD_POLL_MS),
       reclaims: guard.reclaims,
-      sessionActive: guard.token !== this.activeToken ||
+      sessionActive: this.returnFocusGuard !== guard || guard.token !== this.activeToken ||
         this.status.phase === 'launching' || this.status.phase === 'running',
       windowAvailable: !this.mainWindow.isDestroyed() && this.mainWindow.isVisible()
-    })
-    const settled = returnFocusDecision({ ...input(), foreground: 'orbit' })
+    }
+  }
+
+  private returnFocusGuardLive(guard: ReturnFocusGuard): boolean {
+    if (guard.outcome) return false
+    const facts = this.returnFocusFacts(guard)
+    return !facts.sessionActive && facts.windowAvailable && facts.elapsedMs < RETURN_FOCUS_GUARD_MS
+  }
+
+  private async returnFocusStep(guard: ReturnFocusGuard): Promise<ReturnFocusDecision> {
+    const settled = returnFocusDecision({ ...this.returnFocusFacts(guard), foreground: 'orbit' })
     if (settled !== 'hold' || (this.mainWindow.isFocused() && !this.mainWindow.isMinimized())) return settled
     const owner = await readForegroundProcess()
-    guard.lastForeground = owner?.name ?? 'unknown'
-    const decision = returnFocusDecision({ ...input(), foreground: foregroundOwner(owner) })
-    if (decision === 'reclaim') await this.reclaimForeground(guard)
+    if (guard.outcome) return guard.outcome
+    guard.lastForeground = owner ? `${owner.name}(${owner.className})` : 'unknown'
+    const decision = returnFocusDecision({
+      ...this.returnFocusFacts(guard), foreground: foregroundOwner(owner, guard.provider)
+    })
+    if (decision === 'reclaim') await this.reclaimForeground(guard, owner)
     return decision
   }
 
-  private async reclaimForeground(guard: ReturnFocusGuard): Promise<void> {
+  private async reclaimForeground(guard: ReturnFocusGuard, owner: ForegroundProcess | null): Promise<void> {
     guard.reclaims++
-    const focused = await this.activateOrbit(guard.token)
-    if (focused === undefined) return
-    this.trace('launcher-reclaimed',
-      `method=native-activation attempt=${guard.reclaims}/${RETURN_FOCUS_MAX_RECLAIMS} foreground=${guard.lastForeground} focused=${focused}`,
-      !focused)
+    const focused = await this.activateOrbit(guard.token, {
+      expectedForegroundPid: owner?.pid,
+      stillWanted: () => this.returnFocusGuardLive(guard)
+    })
+    const detail = `method=native-activation attempt=${guard.reclaims}/${RETURN_FOCUS_MAX_RECLAIMS} foreground=${guard.lastForeground}`
+    if (focused === undefined) {
+      this.trace('launcher-reclaim-aborted', detail)
+      return
+    }
+    this.trace('launcher-reclaimed', `${detail} focused=${focused}`, !focused)
   }
 
   private waitForLaunchWindow(token: number, cancelableUntil: number): Promise<boolean> {

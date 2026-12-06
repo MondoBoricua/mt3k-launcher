@@ -27,7 +27,12 @@ export const RETURN_FOCUS_MAX_RECLAIMS = 3
 /** When the foreground owner cannot be read, reclaim only in this early window (the previous behaviour). */
 export const RETURN_FOCUS_UNKNOWN_OWNER_MS = 1_800
 
-export type ReturnFocusOwner = 'orbit' | 'launcher' | 'other' | 'unknown'
+/**
+ * orbit: ORBIT itself; input: the on-screen keyboard (never covered, keep watching);
+ * reclaimable: the ended session's launcher, Steam Big Picture or the bare desktop;
+ * other: a window the user chose; unknown: the owner could not be read.
+ */
+export type ReturnFocusOwner = 'orbit' | 'input' | 'reclaimable' | 'other' | 'unknown'
 export type ReturnFocusDecision = 'hold' | 'reclaim' | 'yielded' | 'expired' | 'exhausted' | 'cancelled'
 
 export interface ReturnFocusInput {
@@ -40,11 +45,11 @@ export interface ReturnFocusInput {
   foreground: ReturnFocusOwner
 }
 
-/** Decide one guard tick after a session ends. Only a launcher (or an unreadable owner right after the restore) is reclaimed. */
+/** Decide one guard tick after a session ends. Only a reclaimable owner (or an unreadable one right after the restore) is reclaimed. */
 export function returnFocusDecision(input: ReturnFocusInput): ReturnFocusDecision {
   if (input.sessionActive || !input.windowAvailable) return 'cancelled'
   if (input.elapsedMs >= RETURN_FOCUS_GUARD_MS) return 'expired'
-  if (input.foreground === 'orbit') return 'hold'
+  if (input.foreground === 'orbit' || input.foreground === 'input') return 'hold'
   if (input.foreground === 'other') return 'yielded'
   if (input.foreground === 'unknown' && input.elapsedMs >= RETURN_FOCUS_UNKNOWN_OWNER_MS) return 'yielded'
   if (input.reclaims >= RETURN_FOCUS_MAX_RECLAIMS) return 'exhausted'
