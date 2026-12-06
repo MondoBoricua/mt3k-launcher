@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -13,10 +13,12 @@ import {
   reduceSteamLaunchProgress,
   steamLaunchProgressAt,
   steamLaunchStage,
-  steamLaunchStageForTask
+  steamLaunchStageForTask,
+  STEAM_FOREIGN_ACTIVITY_WINDOW_MS
 } from '../src/main/steam/steamLaunchProgressPolicy.ts'
 import {
   IncrementalLogTail,
+  MAX_PARTIAL_LINE_CHARS,
   SteamLaunchProgressMonitor,
   shouldTrackSteamLaunchProgress
 } from '../src/main/steam/steamLaunchProgress.ts'
@@ -106,10 +108,11 @@ const T0 = 1_000_000
   const chatter = feed(INITIAL_STEAM_LAUNCH_PROGRESS, 'console', [FIXTURE.bigPicture], T0 + 10_000)
   assert.equal(steamLaunchProgressAt(chatter, { startedAt: T0, now: T0 + 10_000 }), T0 + 10_000)
   const lateChatter = feed(INITIAL_STEAM_LAUNCH_PROGRESS, 'console', [FIXTURE.bigPicture], T0 + 200_000)
-  assert.equal(steamLaunchProgressAt(lateChatter, { startedAt: T0, now: T0 + 200_000 }), undefined)
+  // Late chatter is capped at the end of the client-startup window.
+  assert.equal(steamLaunchProgressAt(lateChatter, { startedAt: T0, now: T0 + 200_000 }), T0 + 120_000)
   // Another app updating blocks our launch only once our launch action exists.
   const otherOnly = feed(INITIAL_STEAM_LAUNCH_PROGRESS, 'content', [FIXTURE.otherUpdate], T0 + 200_000)
-  assert.equal(steamLaunchProgressAt(otherOnly, { startedAt: T0, now: T0 + 200_000 }), undefined)
+  assert.equal(steamLaunchProgressAt(otherOnly, { startedAt: T0, now: T0 + 200_000 }), T0 + 120_000)
   const blocked = feed(feed(INITIAL_STEAM_LAUNCH_PROGRESS, 'console', [FIXTURE.installScript], T0 + 150_000), 'content', [FIXTURE.otherUpdate], T0 + 200_000)
   assert.equal(steamLaunchProgressAt(blocked, { startedAt: T0, now: T0 + 200_000 }), T0 + 200_000)
   // A user prompt keeps the launch alive without new lines (bounded by the tracker cap).
@@ -119,6 +122,61 @@ const T0 = 1_000_000
   const failed = feed(prompt, 'console', ['[2026-12-06 09:31:22] GameAction [AppID 204450, ActionID 1] : LaunchApp changed task to Failed with "k_EAppLaunchFailed"'], T0 + 6_000)
   assert.equal(steamLaunchStage(failed), 'launching')
   assert.equal(steamLaunchProgressAt(failed, { startedAt: T0, now: T0 + 6_000 }), undefined)
+}
+
+// ---- Round 2: foreign activity is short-lived; actions are correlated ---------
+assert.equal(STEAM_FOREIGN_ACTIVITY_WINDOW_MS, 60_000)
+{
+  // Reviewer case: AppID 123 enters RunningInstallScript once, then only
+  // AppID 456 downloads every second. Before round 2 this waited until 600 s.
+  const OWN = 123
+  const ownTask = '[2026-12-06 10:00:01] GameAction [AppID 123, ActionID 1] : LaunchApp changed task to RunningInstallScript with ""'
+  const foreignDownload = '[2026-12-06 10:00:02] AppID 456 App update changed : Running Update,Downloading,'
+  let state = reduceSteamLaunchProgress(INITIAL_STEAM_LAUNCH_PROGRESS, {
+    source: 'console', lines: [ownTask], appId: OWN, readAt: T0 + 1_000
+  })
+  const tracker = new LaunchStartupTracker(T0, 'steam')
+  let failedAt: number | undefined
+  for (let second = 1; second <= 700 && failedAt === undefined; second += 1) {
+    const now = T0 + second * 1_000
+    if (second > 1) {
+      state = reduceSteamLaunchProgress(state, { source: 'content', lines: [foreignDownload], appId: OWN, readAt: now })
+    }
+    const progressAt = steamLaunchProgressAt(state, { startedAt: T0, now })
+    if (progressAt !== undefined) tracker.noteProviderProgress(progressAt)
+    if (tracker.failureReason(now)) failedAt = second
+  }
+  assert.equal(steamLaunchStage(state), 'installing-components')
+  // Foreign activity never carries the wait past 60 s after our own last
+  // progress, so the deadline is 1 s + 60 s + 60 s.
+  assert.equal(failedAt, 1 + (STEAM_FOREIGN_ACTIVITY_WINDOW_MS + PROVIDER_PROGRESS_FRESH_MS) / 1_000)
+}
+{
+  const action = (id: number, rest: string) =>
+    `[2026-12-06 10:00:00] GameAction [AppID 204450, ActionID ${id}] : LaunchApp ${rest}`
+  // A new ActionID resets the previous action's prompt and outcome.
+  const oldPrompt = feed(INITIAL_STEAM_LAUNCH_PROGRESS, 'console', [action(1, 'changed task to ShowEula with ""'), action(1, 'waiting for user response to ShowEula ""')], T0 + 1_000)
+  assert.equal(steamLaunchStage(oldPrompt), 'waiting-user')
+  assert.equal(oldPrompt.actionId, 1)
+  const nextAction = feed(oldPrompt, 'console', [action(2, 'changed task to SynchronizingCloud with ""')], T0 + 2_000)
+  assert.equal(nextAction.actionId, 2)
+  assert.equal(nextAction.waitingForUser, false)
+  assert.equal(steamLaunchStage(nextAction), 'cloud-sync')
+  // A terminal task of the same action clears a pending prompt.
+  const failedPrompt = feed(oldPrompt, 'console', [action(1, 'changed task to Failed with ""')], T0 + 3_000)
+  assert.equal(failedPrompt.waitingForUser, false)
+  assert.equal(steamLaunchProgressAt(failedPrompt, { startedAt: T0, now: T0 + 500_000 }), undefined)
+  const completedPrompt = feed(oldPrompt, 'console', [action(1, 'changed task to Completed with ""')], T0 + 3_000)
+  assert.equal(completedPrompt.waitingForUser, false)
+  assert.equal(steamLaunchProgressAt(completedPrompt, { startedAt: T0, now: T0 + 500_000 }), T0 + 3_000)
+  // After a terminal action, other apps' activity no longer extends anything.
+  const afterTerminal = feed(completedPrompt, 'content', [FIXTURE.otherUpdate], T0 + 10_000)
+  assert.equal(steamLaunchProgressAt(afterTerminal, { startedAt: T0, now: T0 + 10_000 }), T0 + 3_000)
+  // A fresh launch command for the app starts a new action scope (Steam restarts renumber actions).
+  const relaunched = feed(failedPrompt, 'console', [FIXTURE.exec], T0 + 4_000)
+  assert.equal(relaunched.outcome, undefined)
+  assert.equal(relaunched.actionId, undefined)
+  assert.equal(feed(relaunched, 'console', [action(1, 'changed task to CreatingProcess with ""')], T0 + 5_000).actionId, 1)
 }
 
 // ---- Tracker extension --------------------------------------------------------
@@ -203,6 +261,52 @@ try {
   writeFileSync(logPath, 'back\n')
   assert.deepEqual(await primed.readNewLines(), ['back'])
 
+  // Round 2: a prime that failed (locked/unreadable log) primes on the next
+  // successful access instead of replaying history as fresh lines.
+  const lockedPath = join(root, 'locked.txt')
+  writeFileSync(lockedPath, FIXTURE.waitingUser + '\n')
+  chmodSync(lockedPath, 0o000)
+  const locked = new IncrementalLogTail(lockedPath)
+  await assert.rejects(locked.prime())
+  await assert.rejects(locked.readNewLines())
+  chmodSync(lockedPath, 0o644)
+  assert.deepEqual(await locked.readNewLines(), [], 'history must not be emitted after a failed prime')
+  appendFileSync(lockedPath, 'after-unlock\n')
+  assert.deepEqual(await locked.readNewLines(), ['after-unlock'])
+
+  // The carried partial line is bounded; an oversized fragment is dropped whole.
+  const partialPath = join(root, 'partial.txt')
+  const partialTail = new IncrementalLogTail(partialPath)
+  await partialTail.prime()
+  for (let chunk = 0; chunk < 5; chunk += 1) {
+    appendFileSync(partialPath, 'x'.repeat(40 * 1024))
+    assert.deepEqual(await partialTail.readNewLines(), [])
+  }
+  assert.ok(partialTail.pendingLength() <= MAX_PARTIAL_LINE_CHARS)
+  appendFileSync(partialPath, 'end-of-huge-line\nnext\n')
+  assert.deepEqual(await partialTail.readNewLines(), ['next'])
+
+  // Monitor level: an unreadable log at prime cannot turn an old prompt into a 10 min wait.
+  {
+    const steamPath = join(root, 'locked-steam')
+    mkdirSync(join(steamPath, 'logs'), { recursive: true })
+    const consolePath = join(steamPath, 'logs', 'console_log.txt')
+    writeFileSync(consolePath, FIXTURE.waitingUser + '\r\n')
+    chmodSync(consolePath, 0o000)
+    const logged: string[] = []
+    const monitor = new SteamLaunchProgressMonitor(steamPath, APP_ID, T0, (line) => logged.push(line))
+    await monitor.prime()
+    assert.equal(logged.length, 1, 'the failed prime is reported once')
+    chmodSync(consolePath, 0o644)
+    const first = await monitor.poll(T0 + 1_000)
+    assert.equal(first.stage, undefined)
+    assert.equal(first.progressAt, undefined)
+    appendFileSync(consolePath, FIXTURE.installScript + '\r\n')
+    const second = await monitor.poll(T0 + 2_000)
+    assert.equal(second.stage, 'installing-components')
+    assert.equal(second.progressAt, T0 + 2_000)
+  }
+
   // ---- End-to-end replay of the measured Ally X launch -----------------------
   interface Step { at: number; file: 'console' | 'content'; line: string }
   // Seconds after MT3K's hand-off (09:29:50 Ally local time).
@@ -272,6 +376,13 @@ try {
   const stalled = await replay('stalled', measured.filter(({ at }) => at <= 41), undefined, 400)
   assert.equal(stalled.failure, 'not-started')
   assert.equal(stalled.failedAt, 41 + PROVIDER_PROGRESS_FRESH_MS / 1_000)
+
+  // Reviewer case through real files: our action stalls, another app downloads every second.
+  const foreignOnly: Step[] = [{ at: 1, file: 'console', line: FIXTURE.installScript }]
+  for (let at = 2; at <= 700; at += 1) foreignOnly.push({ at, file: 'content', line: FIXTURE.otherUpdate })
+  const foreignRun = await replay('foreign', foreignOnly, undefined, 700)
+  assert.equal(foreignRun.failure, 'not-started')
+  assert.equal(foreignRun.failedAt, 1 + (STEAM_FOREIGN_ACTIVITY_WINDOW_MS + PROVIDER_PROGRESS_FRESH_MS) / 1_000)
 
   // Endless progress (e.g. a huge update) is bounded by the absolute cap.
   const endless: Step[] = [{ at: 1, file: 'console', line: FIXTURE.exec }]
