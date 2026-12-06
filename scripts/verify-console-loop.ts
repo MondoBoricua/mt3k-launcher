@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict'
-import { launchInputReady, ownsSessionRoot, musicRetryDelay } from '../src/shared/consoleSessionPolicy.ts'
+import {
+  launchInputReady, ownsSessionRoot, musicRetryDelay, returnFocusDecision, RETURN_FOCUS_GUARD_MS,
+  RETURN_FOCUS_MAX_RECLAIMS, RETURN_FOCUS_UNKNOWN_OWNER_MS
+} from '../src/shared/consoleSessionPolicy.ts'
+import { parseForegroundProbeOutput } from '../src/main/foregroundWindowProbe.ts'
 import {
   handleTitleMusicMediaRequest, musicCoolingDown, recordMusicFailure, prepareWithMusicBackoff, registerTitleMusicStream, setTitleMusicSessionActive
 } from '../src/main/titleMusic/titleMusicProtocol.ts'
@@ -52,6 +56,23 @@ assert.equal(highestOwnedRoot([child], rows), child)
 rows.set(33, { ParentProcessId: 32, StartedAt: 140 })
 assert.equal(highestOwnedRoot([child, parent], rows), child)
 console.log('Manager close retry, concurrent exclusion and highest owned root passed.')
+
+const tick = { elapsedMs: 3_000, reclaims: 0, sessionActive: false, windowAvailable: true, foreground: 'launcher' as const }
+assert.equal(returnFocusDecision(tick), 'reclaim')
+assert.equal(returnFocusDecision({ ...tick, foreground: 'orbit' }), 'hold')
+assert.equal(returnFocusDecision({ ...tick, foreground: 'other' }), 'yielded')
+assert.equal(returnFocusDecision({ ...tick, sessionActive: true }), 'cancelled')
+assert.equal(returnFocusDecision({ ...tick, windowAvailable: false }), 'cancelled')
+assert.equal(returnFocusDecision({ ...tick, elapsedMs: RETURN_FOCUS_GUARD_MS }), 'expired')
+assert.equal(returnFocusDecision({ ...tick, reclaims: RETURN_FOCUS_MAX_RECLAIMS }), 'exhausted')
+assert.equal(returnFocusDecision({ ...tick, foreground: 'unknown', elapsedMs: RETURN_FOCUS_UNKNOWN_OWNER_MS - 1 }), 'reclaim')
+assert.equal(returnFocusDecision({ ...tick, foreground: 'unknown', elapsedMs: RETURN_FOCUS_UNKNOWN_OWNER_MS }), 'yielded')
+assert.deepEqual(parseForegroundProbeOutput('3148|SteamWebHelper.exe\r\n'), { pid: 3148, name: 'steamwebhelper.exe' })
+assert.deepEqual(parseForegroundProbeOutput('77|Amazon Games UI.exe'), { pid: 77, name: 'amazon games ui.exe' })
+assert.equal(parseForegroundProbeOutput(''), null)
+assert.equal(parseForegroundProbeOutput('0|steam.exe'), null)
+assert.equal(parseForegroundProbeOutput('garbage'), null)
+console.log('Return focus policy: launcher reclaim, user window, new session, expiry, retry limit and unreadable owner passed.')
 
 let prepares = 0
 const failPreparation = async () => { prepares++; throw new Error('unavailable') }
