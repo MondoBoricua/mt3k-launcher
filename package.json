@@ -50,6 +50,7 @@
     "verify:background-motion-plus": "electron scripts/verify-settings-navigation.cjs --background-motion-plus",
     "verify:premium-appearance": "electron scripts/verify-settings-navigation.cjs --premium-appearance",
     "verify:cuadro-home": "electron scripts/verify-settings-navigation.cjs --cuadro-home",
+    "verify:pulse-home": "electron scripts/verify-settings-navigation.cjs --pulse-home",
     "verify:cloud-plus": "node scripts/verify-cloud-gaming-plus.cjs",
     "verify:cloud-plus:live": "electron scripts/verify-cloud-gaming-plus-live.cjs",
     "verify:spatial-navigation": "node --experimental-strip-types scripts/verify-spatial-navigation.ts",

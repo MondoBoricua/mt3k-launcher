@@ -205,7 +205,8 @@ const HOME_LAYOUT_BODY_KEYS: Record<HomeLayoutId, TranslationKey> = {
   float: 'settings.homeLayout.floatBody',
   cuadro: 'settings.homeLayout.cuadroBody',
   coresense: 'settings.homeLayout.coresenseBody',
-  xmode: 'settings.homeLayout.xmodeBody'
+  xmode: 'settings.homeLayout.xmodeBody',
+  pulse: 'settings.homeLayout.pulseBody'
 }
 
 const DENSITY_OPTIONS: {
@@ -4951,6 +4952,41 @@ function HomeLayoutPreview({ layout }: { layout: HomeLayoutId }): JSX.Element {
               }`}
             />
           ))}
+        </span>
+      </span>
+    )
+  }
+
+  if (layout === 'pulse') {
+    return (
+      <span className="flex w-full flex-1 gap-1.5">
+        <span className="flex w-1/4 flex-col gap-1 rounded-[4px] border border-white/10 bg-white/[0.05] p-1">
+          {[0, 1, 2].map((index) => (
+            <span
+              key={index}
+              className={`block h-2 rounded-[3px] ${
+                index === 0 ? 'bg-accent/75' : 'bg-white/12'
+              }`}
+            />
+          ))}
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="flex flex-1 items-end gap-1 rounded-[4px] border border-white/10 bg-gradient-to-t from-accent/30 to-white/[0.04] p-1">
+            <span className="h-1.5 w-2/3 rounded-full bg-white/40" />
+            <span className="h-3 w-6 rounded-full bg-accent/80" />
+          </span>
+          <span className="flex h-8 gap-1">
+            {[0, 1, 2, 3].map((index) => (
+              <span
+                key={index}
+                className={`aspect-[2/3] rounded-[3px] border ${
+                  index === 0
+                    ? 'border-accent/80 bg-gradient-to-br from-accent/70 to-accent-2/40'
+                    : 'border-white/10 bg-white/10'
+                }`}
+              />
+            ))}
+          </span>
         </span>
       </span>
     )

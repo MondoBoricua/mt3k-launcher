@@ -115,7 +115,8 @@ const HOME_LAYOUT_SHORT_KEYS: Record<HomeLayoutId, TranslationKey> = {
   float: 'settings.homeLayout.floatShort',
   cuadro: 'settings.homeLayout.cuadroShort',
   coresense: 'settings.homeLayout.coresenseShort',
-  xmode: 'settings.homeLayout.xmodeShort'
+  xmode: 'settings.homeLayout.xmodeShort',
+  pulse: 'settings.homeLayout.pulseShort'
 }
 
 const AUDIO_OPTIONS: Array<{ id: AudioPreset; labelKey: TranslationKey }> = [
@@ -1373,6 +1374,66 @@ function HomePreview({
             <div className="grid min-h-0 flex-1 grid-cols-2 gap-2">
               <div className="rounded-[calc(var(--radius-card)*0.55)] border border-white/10 bg-gradient-to-r from-accent/25 to-black/25" />
               <div className="rounded-[calc(var(--radius-card)*0.55)] border border-white/10 bg-gradient-to-r from-black/25 to-accent-2/20" />
+            </div>
+          </div>
+        ) : homeLayout === 'pulse' ? (
+          <div className="mt-[3%] flex h-[74%] gap-[3%]">
+            <div className="flex w-[22%] flex-col gap-[6%] rounded-[calc(var(--radius-card)*0.4)] border border-white/10 bg-black/35 p-[2%]">
+              {[0, 1, 2].map((index) => (
+                <span
+                  key={index}
+                  className={`block h-[8%] rounded-full ${
+                    index === 0 ? 'bg-accent/85' : 'bg-white/14'
+                  }`}
+                />
+              ))}
+              <span className="mt-auto text-[5px] font-bold uppercase tracking-[0.16em] text-white/30">
+                LB · RB
+              </span>
+            </div>
+            <div className="flex min-w-0 flex-1 flex-col">
+              <div className="relative flex flex-1 items-end overflow-hidden rounded-[calc(var(--radius-card)*0.5)] border border-white/10 bg-surface-2">
+                {featured && (
+                  <GameImage
+                    gameId={featured.id}
+                    name={featured.name}
+                    orientation="horizontal"
+                    previewUrl={previewUrl(featured)}
+                    fit="cover"
+                    className="absolute inset-0 h-full w-full object-cover"
+                  />
+                )}
+                <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/25 to-transparent" />
+                <div className="relative flex w-full items-end justify-between gap-2 p-[3%]">
+                  <span className="min-w-0 truncate text-[9px] font-bold">
+                    {featured?.name ?? 'Your latest adventure'}
+                  </span>
+                  <span className="shrink-0 rounded-full bg-accent px-3 py-1 text-[6px] font-black uppercase tracking-wider text-black">
+                    Play
+                  </span>
+                </div>
+              </div>
+              <div className="mt-[3%] flex min-h-0 flex-[0.42] gap-[2%]">
+                {cards.slice(0, 5).map((game, index) => (
+                  <div
+                    key={game?.id ?? index}
+                    className={`aspect-[2/3] min-w-0 shrink overflow-hidden rounded-[calc(var(--radius-card)*0.35)] border ${
+                      index === 0 ? 'border-accent shadow-glow' : 'border-white/10'
+                    } bg-surface-2`}
+                  >
+                    {game && (
+                      <GameImage
+                        gameId={game.id}
+                        name={game.name}
+                        orientation="vertical"
+                        previewUrl={game.metadata.artwork?.vertical?.[0]}
+                        fit="cover"
+                        className="h-full w-full object-cover object-top"
+                      />
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         ) : homeLayout === 'coresense' ? (

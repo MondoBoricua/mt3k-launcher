@@ -53,6 +53,9 @@ export function findNextFocus(
   const coreSenseTarget = findCoreSenseTarget(current, direction)
   if (coreSenseTarget) return coreSenseTarget
 
+  const pulseTarget = findPulseTarget(current, direction)
+  if (pulseTarget !== undefined) return pulseTarget
+
   const shelfRow = Number(current.dataset.storeShelfRow)
   const shelfColumn = Number(current.dataset.storeShelfColumn)
   if (
@@ -380,6 +383,80 @@ function applicationNavigationRows(
   }
   for (const row of rows) row.items.sort((left, right) => left.centerX - right.centerX)
   return rows
+}
+
+/** Index-based neighbour walk for the cover row; `null` marks the row edge. */
+function pulseCoverNeighbour(
+  current: HTMLElement,
+  direction: 'left' | 'right'
+): HTMLElement | null {
+  const row = current.closest<HTMLElement>('[data-pulse-row="true"]')
+  if (!row) return null
+  const covers = Array.from(
+    row.querySelectorAll<HTMLElement>('[data-pulse-cover="true"]')
+  ).sort(
+    (left, right) =>
+      Number(left.dataset.pulseCoverIndex) - Number(right.dataset.pulseCoverIndex)
+  )
+  const index = covers.indexOf(current)
+  if (index < 0) return null
+  return covers[index + (direction === 'right' ? 1 : -1)] ?? null
+}
+
+/**
+ * Pulse keeps three deliberately separated layers (collection rail, hero stage,
+ * cover row). The rail is the leftmost column and the hero is a large artwork
+ * area, so purely geometric jumps would be ambiguous: the D-pad contract is
+ * explicit, including terminal edges and index-based cover navigation.
+ */
+function findPulseTarget(
+  current: HTMLElement,
+  direction: NavDirection
+): HTMLElement | null | undefined {
+  const pulseHome = document.querySelector<HTMLElement>('[data-pulse-home="true"]')
+  if (!pulseHome) return undefined
+
+  const activeRailItem = (): HTMLElement | null =>
+    pulseHome.querySelector<HTMLElement>('[data-pulse-rail-item][data-pulse-rail-active="true"]') ??
+    pulseHome.querySelector<HTMLElement>('[data-pulse-rail-item]')
+
+  if (direction === 'down' && current.closest('[data-top-nav]')) {
+    return activeRailItem()
+  }
+
+  if (current.matches('[data-pulse-rail-item="true"]')) {
+    const index = Number(current.dataset.pulseRailIndex)
+    if (direction === 'up' || direction === 'down') {
+      if (direction === 'up' && index === 0) return getPreferredTopNavEntry()
+      const next = index + (direction === 'down' ? 1 : -1)
+      return pulseHome.querySelector<HTMLElement>(`[data-pulse-rail-index="${next}"]`)
+    }
+    if (direction === 'right') {
+      return pulseHome.querySelector<HTMLElement>('[data-pulse-play="true"]')
+    }
+    return null
+  }
+
+  if (current.matches('[data-pulse-play="true"]')) {
+    if (direction === 'up' || direction === 'left') return activeRailItem()
+    if (direction === 'down') {
+      return pulseHome.querySelector<HTMLElement>('[data-pulse-cover="true"]')
+    }
+    return null
+  }
+
+  if (current.matches('[data-pulse-cover="true"]')) {
+    if (direction === 'up') {
+      return pulseHome.querySelector<HTMLElement>('[data-pulse-play="true"]')
+    }
+    if (direction === 'down') return null
+    if (direction === 'left' || direction === 'right') {
+      return pulseCoverNeighbour(current, direction)
+    }
+    return null
+  }
+
+  return undefined
 }
 
 /**

@@ -18,6 +18,7 @@ const premiumAppearanceMode = process.argv.includes('--premium-appearance')
 const uninstalledColorsMode = process.argv.includes('--uninstalled-colors')
 const cuadroHomeMode = process.argv.includes('--cuadro-home')
 const orbitHomeMode = process.argv.includes('--orbit-home')
+const pulseHomeMode = process.argv.includes('--pulse-home')
 if (!prepareOnly) {
   app.setPath('userData', path.join(output, 'profile'))
   app.commandLine.appendSwitch('disable-renderer-backgrounding')
@@ -55,6 +56,8 @@ window.addEventListener('error', (event) => errors.push(event.message))
 window.addEventListener('unhandledrejection', (event) => errors.push(String(event.reason)))
 const calls = []
 let failTextSave = false
+let pulseArtworkEnabled = false
+const apiListeners = new Map()
 const savedScales = []
 let settings = { ...usePreferencesStore.getState(), language: 'de', storeRegion: 'de', steamGridDbApiKey: '', rawgApiKey: '', backgroundTrailers: false, gameTitleMusic: false }
 const emptyLibrary = { games: [], providerGames: [], excludedGames: [], recentGameIds: [], loadedAt: 0, isLoadingMetadata: false }
@@ -110,9 +113,34 @@ function api(parts = []) {
     get: (_, key) => key === 'then' ? undefined : api([...parts, key]),
     apply: (_, __, args) => {
       const name = parts.join('.')
-      if (parts.at(-1).startsWith('on')) return () => {}
+      if (parts.at(-1).startsWith('on')) {
+        if (!apiListeners.has(name)) apiListeners.set(name, new Set())
+        const listeners = apiListeners.get(name)
+        listeners.add(args[0])
+        return () => listeners.delete(args[0])
+      }
       calls.push(name)
       if (name === 'settings.get') return Promise.resolve(settings)
+      if (name === 'image.resolve' && pulseArtworkEnabled) {
+        if (String(args[0]).startsWith('local:')) return Promise.resolve(null)
+        const orientation = args[1] === 'vertical' ? 'vertical' : args[1] === 'logo' ? 'logo' : 'horizontal'
+        const size = orientation === 'vertical' ? [300, 450] : orientation === 'logo' ? [640, 180] : [1280, 720]
+        const label = orientation === 'vertical' ? 'POSTER' : orientation === 'logo' ? 'LOGO' : 'HERO'
+        const seed = Number(String(args[0]).split('-')[1] ?? 0) + 1
+        const hue = 218 + seed * 24
+        const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + size[0] + '" height="' + size[1] + '">' +
+          '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">' +
+          '<stop offset="0" stop-color="hsl(' + hue + ' 42% 22%)"/>' +
+          '<stop offset="1" stop-color="hsl(' + (hue + 40) + ' 55% 10%)"/>' +
+          '</linearGradient></defs>' +
+          '<rect width="100%" height="100%" fill="url(#g)"/>' +
+          '<circle cx="' + size[0] * 0.78 + '" cy="' + size[1] * 0.24 + '" r="' + Math.min(size[0], size[1]) * 0.24 + '" fill="none" stroke="#ff2d2d" stroke-width="6" opacity="0.8"/>' +
+          '<path d="M0 ' + size[1] + ' L' + size[0] * 0.55 + ' 0 L' + size[0] * 0.75 + ' 0 L' + size[0] * 0.2 + ' ' + size[1] + ' Z" fill="#171930" opacity="0.55"/>' +
+          '<text x="' + size[0] / 2 + '" y="' + size[1] * 0.56 + '" font-family="Arial, sans-serif" font-size="' + Math.min(size[0], size[1]) * 0.22 + '" font-weight="bold" fill="#ffffff" text-anchor="middle" opacity="0.85">' + seed + '</text>' +
+          '<text x="' + size[0] / 2 + '" y="' + size[1] * 0.72 + '" font-family="Arial, sans-serif" font-size="' + Math.min(size[0], size[1]) * 0.09 + '" fill="#ff2d2d" text-anchor="middle" letter-spacing="6">' + label + '</text>' +
+          '</svg>'
+        return Promise.resolve({ url: 'data:image/svg+xml;utf8,' + encodeURIComponent(svg), contain: false, revision: 1 })
+      }
       if (name === 'settings.set') {
         if ('textScale' in args[0]) {
           if (failTextSave) return Promise.reject(new Error('Test save failure'))
@@ -207,6 +235,32 @@ window.settingsQA = {
     useLibraryStore.setState({ snapshot: { ...emptyLibrary, games: Array.from({ length: 8 }, (_, i) => ({ ...sampleGame, id: 'local:sample-' + i })) } })
     useNavigationStore.setState({ mainView: view === 'details' ? 'library' : view })
     renderView(view)
+  },
+  setPulseLibrary: (expanded = false) => {
+    const pulseProviders = ['steam', 'steam', 'steam', 'epic', 'epic', 'gog', 'gog', 'local']
+    if (expanded) pulseProviders.push('steam', 'epic', 'gog', 'steam', 'epic')
+    useLibraryStore.setState({
+      snapshot: {
+        ...emptyLibrary,
+        games: pulseProviders.map((provider, i) => ({
+          ...sampleGame,
+          id: provider + ':pulse-' + i,
+          provider,
+          providerGameId: 'pulse-' + i,
+          name: 'Pulse Adventure ' + (i + 1) + ': ' + provider.toUpperCase() + ' Journey',
+          playtimeMinutes: (i + 1) * 45,
+          installed: true,
+          lastPlayed: Date.now() - i * 3_600_000,
+          lastPlayedTimestamp: Date.now() - i * 3_600_000
+        }))
+      }
+    })
+  },
+  pulseArtworkEvent: (name, payload) => {
+    for (const handler of apiListeners.get('image.' + name) ?? []) handler(payload)
+  },
+  setPulseArtwork: (enabled) => {
+    pulseArtworkEnabled = Boolean(enabled)
   },
   showUninstalledLibrary: () => {
     useLibraryStore.setState({ snapshot: { ...emptyLibrary, games: Array.from({ length: 8 }, (_, i) => ({ ...sampleGame, id: 'local:uninstalled-' + i, installed: false })) } })
@@ -552,6 +606,220 @@ async function main() {
     window.destroy()
     return
   }
+  if (pulseHomeMode) {
+    window.setContentSize(1280, 800)
+    await js('settingsQA.setLayout("pulse"); settingsQA.setPulseArtwork(true); settingsQA.showView("home"); settingsQA.setPulseLibrary()')
+    await waitFor('Boolean(document.querySelector("[data-pulse-home=true]"))')
+    await waitFor('document.querySelectorAll("[data-pulse-rail-item]").length >= 5')
+    assert.equal(
+      (await state()).homeLayout,
+      'pulse',
+      'Pulse Home is applied and rendered'
+    )
+
+    const assertPulseStructure = async (label) => {
+      const structure = await js(`(() => {
+        const covers = [...document.querySelectorAll('[data-pulse-cover]')]
+        const coverRects = covers.map(cover => cover.getBoundingClientRect())
+        const rail = [...document.querySelectorAll('[data-pulse-rail-item]')]
+        const railRects = rail.map(item => item.getBoundingClientRect())
+        const row = document.querySelector('[data-pulse-row]')
+        const playRect = document.querySelector('[data-pulse-play]').getBoundingClientRect()
+        const metaRect = document.querySelector('.pulse-hero-meta').getBoundingClientRect()
+        return {
+          railLabels: rail.map(item => item.getAttribute('aria-label')),
+          railVisible: railRects.every(rect => rect.width > 0 && rect.height > 0),
+          activeRailIndex: rail.findIndex(item => item.getAttribute('data-pulse-rail-active') === 'true'),
+          coverCount: covers.length,
+          firstCoverRatio: covers[0] ? getComputedStyle(covers[0]).aspectRatio : '',
+          coverWidth: Math.round(coverRects[0]?.width ?? 0),
+          coverHeight: Math.round(coverRects[0]?.height ?? 0),
+          coversInsideViewport: coverRects.filter(rect => rect.left < innerWidth - 1).every(rect => rect.top >= 0 && rect.bottom <= innerHeight),
+          rowBottom: Math.round(Math.max(0, ...coverRects.map(rect => rect.bottom))),
+          rowCoverage: (Math.min(row.getBoundingClientRect().right, coverRects.at(-1)?.right ?? 0) - row.getBoundingClientRect().left) / row.getBoundingClientRect().width,
+          visibleCovers: coverRects.filter(rect => rect.left >= row.getBoundingClientRect().left - 1 && rect.right <= row.getBoundingClientRect().right + 1).length,
+          heroPlayOffsetX: Math.round(playRect.left - metaRect.left),
+          heroPlayGapY: Math.round(playRect.top - metaRect.bottom),
+          play: Boolean(document.querySelector('[data-pulse-play]')),
+          heroBackdropGameId: document.querySelector('[data-pulse-home] [data-backdrop-game-id]')?.getAttribute('data-backdrop-game-id') ?? null,
+          selectedCovers: document.querySelectorAll('[data-pulse-selected=true]').length,
+          horizontalOverflow: document.documentElement.scrollWidth > innerWidth
+        }
+      })()`)
+      assert.equal(structure.horizontalOverflow, false, `${label}: no page-level horizontal overflow`)
+      assert.ok(structure.railLabels.length >= 2, `${label}: the rail exposes the library plus provider collections (${JSON.stringify(structure.railLabels)})`)
+      assert.ok(structure.railVisible, `${label}: every rail entry is visible`)
+      assert.equal(structure.activeRailIndex, 0, `${label}: the full library starts active`)
+      assert.equal(structure.firstCoverRatio, '2 / 3', `${label}: covers keep the 2:3 poster proportion (${structure.firstCoverRatio})`)
+      assert.ok(structure.coverCount >= 5, `${label}: at least five covers render (${structure.coverCount})`)
+      assert.equal(structure.coversInsideViewport, true, `${label}: covers stay inside the viewport (row bottom ${structure.rowBottom}/${structure.coverHeight})`)
+      assert.equal(structure.selectedCovers, 1, `${label}: exactly one cover is selected`)
+      assert.ok(structure.play, `${label}: the hero exposes a play action`)
+      assert.ok(structure.heroBackdropGameId, `${label}: the hero shows the selected game's artwork`)
+      return structure
+    }
+
+    const structure = await assertPulseStructure('Pulse 1280x800')
+    console.log(`Pulse Home rail: ${structure.railLabels.join(' | ')}`)
+    console.log(`Pulse Home covers: ${structure.coverCount} posters at ${structure.coverWidth}x${structure.coverHeight}px, ratio ${structure.firstCoverRatio}.`)
+
+    // Regression checks run independently so both former failures are visible.
+    const regressionFailures = []
+    const regression = async (name, test) => {
+      try { await test(); console.log(name + ': passed') }
+      catch (error) { regressionFailures.push(name); console.error(name + ': ' + error.message) }
+    }
+    await regression('Rail vertical navigation', async () => {
+      await js(`settingsQA.focus('[data-pulse-rail-index="0"]')`)
+      await key('ArrowDown')
+      assert.equal(await js('document.activeElement.dataset.pulseRailIndex'), '1')
+      await key('ArrowUp')
+      assert.equal(await js('document.activeElement.dataset.pulseRailIndex'), '0')
+    })
+    await regression('Play focus across collection changes', async () => {
+      await js('settingsQA.focus("[data-pulse-play]")')
+      await key('e')
+      await settle()
+      assert.equal(await js('document.activeElement.dataset.pulsePlay'), 'true')
+      await key('q')
+      await settle()
+      assert.equal(await js('document.activeElement.dataset.pulsePlay'), 'true')
+      assert.equal(await js('document.querySelector("[data-pulse-home]").dataset.pulseCollection'), 'all')
+      await button(5)
+      assert.equal(await js('document.querySelector("[data-pulse-home]").dataset.pulseCollection'), 'steam')
+      assert.equal(await js('document.activeElement.dataset.pulsePlay'), 'true')
+      await button(4)
+      assert.equal(await js('document.querySelector("[data-pulse-home]").dataset.pulseCollection'), 'all')
+      assert.equal(await js('document.activeElement.dataset.pulsePlay'), 'true')
+    })
+    assert.deepEqual(regressionFailures, [])
+
+    // D-pad contract: top navigation → rail → play → cover row and back up.
+    // The offscreen harness window does not deliver native focus events for
+    // programmatic focus(), so this chain asserts the moveFocus/findPulseTarget
+    // contract through document.activeElement (real DOM focus), while the
+    // React-side selection assertions use settingsQA.focus below, which also
+    // exercises the real focusin handlers.
+    await js('settingsQA.focus("[data-top-nav] [data-main-view=home]")')
+    await key('ArrowDown')
+    await waitFor('Boolean(document.activeElement?.matches("[data-pulse-rail-item]"))')
+    await key('ArrowRight')
+    await waitFor('Boolean(document.activeElement?.matches("[data-pulse-play]"))')
+    await key('ArrowDown')
+    await waitFor('Boolean(document.activeElement?.matches("[data-pulse-cover]"))')
+    await key('ArrowRight')
+    await waitFor('document.activeElement?.getAttribute("data-pulse-cover-index") === "1"')
+    await key('ArrowLeft')
+    await waitFor('document.activeElement?.getAttribute("data-pulse-cover-index") === "0"')
+    await key('ArrowLeft')
+    assert.equal(await js('document.activeElement.dataset.pulseCoverIndex'), '0')
+    await key('ArrowUp')
+    await waitFor('Boolean(document.activeElement?.matches("[data-pulse-play]"))')
+    await key('ArrowRight')
+    assert.equal(await js('document.activeElement.dataset.pulsePlay'), 'true')
+    await key('ArrowLeft')
+    await waitFor(`Boolean(document.activeElement?.matches('[data-pulse-rail-item][data-pulse-rail-active=true]'))`)
+    await key('ArrowUp')
+    await waitFor('Boolean(document.activeElement?.closest("[data-top-nav]"))')
+    assert.deepEqual(await js('settingsQA.errors'), [])
+    console.log('Pulse Home navigation: top nav → rail → play → covers → play → rail → top nav passed.')
+
+    // Focusing a cover selects it for the hero stage: backdrop, logo and play
+    // action follow the focused game.
+    await js(`settingsQA.focus('[data-pulse-cover-index="1"]')`)
+    await waitFor('Boolean(document.activeElement?.matches("[data-pulse-cover]"))')
+    await waitFor('document.querySelector(\'[data-pulse-cover-index="1"]\')?.getAttribute("data-pulse-selected") === "true"')
+    const focusFollows = await js(`(() => {
+      const cover = document.querySelector('[data-pulse-cover-index="1"]')
+      return cover?.getAttribute('data-game-id') ?? null
+    })()`)
+    await waitFor(`Boolean(document.querySelector('[data-backdrop-game-id="${focusFollows}"]'))`)
+    assert.deepEqual(await js('settingsQA.errors'), [])
+    console.log('Pulse Home selection: the focused cover drives the hero stage and backdrop.')
+
+    // LB/RB (and Q/E) switch collections while Pulse owns focus; the row hands
+    // focus to the new collection's first cover.
+    await js(`settingsQA.focus('[data-pulse-cover-index="0"]')`)
+    await waitFor('Boolean(document.activeElement?.matches("[data-pulse-cover]"))')
+    await key('e')
+    await waitFor('document.querySelector("[data-pulse-home]").getAttribute("data-pulse-collection") === "steam"')
+    await waitFor(`Boolean(document.activeElement?.matches('[data-pulse-cover][data-pulse-cover-index="0"]'))`)
+    const switched = await js(`(() => {
+      const rail = [...document.querySelectorAll('[data-pulse-rail-item]')]
+      const covers = [...document.querySelectorAll('[data-pulse-cover]')]
+      return {
+        activeRail: rail.findIndex(item => item.getAttribute('data-pulse-rail-active') === 'true'),
+        coverProviders: [...new Set(covers.map(cover => cover.getAttribute('data-game-id').split(':')[0]))],
+        playLabel: document.querySelector('[data-pulse-play]')?.getAttribute('aria-label') ?? ''
+      }
+    })()`)
+    assert.equal(switched.activeRail, 1, 'RB highlights the next rail entry')
+    assert.deepEqual(switched.coverProviders, ['steam'], 'The row shows only the new collection')
+    assert.ok(switched.playLabel.toLowerCase().includes('steam'), 'The hero follows the switched collection')
+    await key('q')
+    await waitFor('document.querySelector("[data-pulse-home]").getAttribute("data-pulse-collection") === "all"')
+    assert.deepEqual(await js('settingsQA.errors'), [])
+    console.log('Pulse Home collections: LB/RB and Q/E switch collections and the hero follows.')
+    await settle()
+    await assertPulseStructure('Pulse after collection round-trip')
+
+    // Both the named fallback and hero metadata use the translated provider.
+    for (const [language, provider] of [['de', 'Eigene'], ['en', 'Custom'], ['es', 'Personalizados'], ['ru', 'Свои']]) {
+      await js(`settingsQA.setLanguage("${language}"); settingsQA.focus('[data-pulse-cover-index="7"]')`)
+      await settle()
+      assert.ok(await js(`document.querySelector('.pulse-hero-meta').textContent.includes(${JSON.stringify(provider)})`))
+      assert.ok(await js(`document.querySelector('[data-pulse-cover-index="7"] .pulse-cover-name').textContent.includes(${JSON.stringify(provider)})`))
+    }
+    await js('settingsQA.setLanguage("de")')
+    await js(`settingsQA.pulseArtworkEvent('onUpdated', { gameId: 'local:pulse-7', orientation: 'vertical', image: { url: 'data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%3E%3C/svg%3E', revision: 2, contain: false } })`)
+    await waitFor(`Boolean(document.querySelector('[data-pulse-cover-index="7"] img'))`)
+    await js("settingsQA.pulseArtworkEvent('onCacheInvalidated')")
+    await waitFor(`Boolean(document.querySelector('[data-pulse-cover-index="7"] .pulse-cover-name'))`)
+    console.log('Pulse Home: translated provider in all four languages and artwork update/invalidation passed.')
+
+    // Window sizes from the ROG Ally to a super-ultrawide desktop.
+    const pulseSizes = [
+      [1280, 800, '1280x800-ally'],
+      [1920, 1080, '1920x1080'],
+      [5120, 1440, 'ultrawide-5120x1440']
+    ]
+    for (const [width, height, name] of pulseSizes) {
+      window.setContentSize(width, height)
+      await settle()
+      await js('settingsQA.focus("[data-top-nav] [data-main-view=home]")')
+      await key('ArrowDown')
+      await key('ArrowRight')
+      await key('ArrowDown')
+      await waitFor('Boolean(document.activeElement?.matches("[data-pulse-cover]"))')
+      // Offscreen Electron does not reliably deliver native focusin for key
+      // navigation. Sync the real React focus handler before visual capture.
+      await js(`settingsQA.focus('[data-pulse-cover-index="0"]')`)
+      await waitFor(`document.querySelector('[data-pulse-cover-index="0"]')?.dataset.pulseSelected === "true"`)
+      const firstGame = await js('document.activeElement.dataset.gameId')
+      await waitFor(`document.querySelector('[data-pulse-play]')?.dataset.gameId === "${firstGame}"`)
+      await settle()
+      const geometry = await assertPulseStructure(`Pulse ${name}`)
+      if (width === 5120) {
+        assert.ok(geometry.rowCoverage >= 0.75, 'Sparse ultrawide row occupies at least 75% of its shelf')
+      }
+      assert.ok(Math.abs(geometry.heroPlayOffsetX) <= 1 && geometry.heroPlayGapY >= 0,
+        `${name}: Play must align left below metadata (offsetX=${geometry.heroPlayOffsetX}px, gapY=${geometry.heroPlayGapY}px)`)
+      console.log(`Pulse ${name} hero play: offsetX=${geometry.heroPlayOffsetX}px, gapY=${geometry.heroPlayGapY}px.`)
+      console.log(`Pulse Home ${name}: ${geometry.coverCount} covers at ${geometry.coverWidth}x${geometry.coverHeight}px, row bottom ${geometry.rowBottom}px, rail ${structure.railLabels.length} collections, shelf occupied ${Math.round(geometry.rowCoverage * 100)}%, ${geometry.visibleCovers} fully visible.`)
+      await window.webContents.capturePage().then((image) =>
+        fs.writeFile(path.join(output, `pulse-home-${name}-de.png`), image.toPNG())
+      )
+    }
+    assert.deepEqual(await js('settingsQA.errors'), [])
+    await js('settingsQA.setPulseLibrary(true)')
+    await settle()
+    const wideLibrary = await assertPulseStructure('Pulse expanded ultrawide library')
+    assert.ok(wideLibrary.visibleCovers >= 10, 'Ultrawide shelf shows at least ten complete covers in a larger library')
+    console.log(`Pulse expanded ultrawide: ${wideLibrary.visibleCovers} fully visible of ${wideLibrary.coverCount} covers.`)
+    console.log('Pulse Home: structure, D-pad contract, LB/RB collections and 1280×800/1920×1080/5120×1440 bounds passed.')
+    window.destroy()
+    return
+  }
   if (cuadroHomeMode) {
     await js('settingsQA.setAppearanceAccess(false); settingsQA.setLayout("cuadro"); settingsQA.showView("home")')
     await waitFor('Boolean(document.querySelector(".home-layout[data-home-layout]"))')
@@ -878,7 +1146,7 @@ async function main() {
       await js('document.querySelector(\'[data-home-style-option="cuadro"]\').getAttribute("aria-disabled")'),
       'true'
     )
-    assert.equal(await js('document.querySelectorAll(\'[data-home-style-option]\').length'), 6)
+    assert.equal(await js('document.querySelectorAll(\'[data-home-style-option]\').length'), 7)
     await click('theme')
     await waitFor('Boolean(document.querySelector(\'[data-theme-option="cobalt"]\'))')
 

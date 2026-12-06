@@ -1544,6 +1544,189 @@ html[data-orbit-theme-switching='true'] *::after {
   }
 }
 
+/* Pulse Home: MT3K-original layout. A narrow collection rail, the selected game
+   on a full-height artwork stage and a poster row that keeps every cover at its
+   own 2:3 proportion. Covers are sized by viewport height so the row always
+   fits below the stage, on the Ally, on 16:9 desktops and on 32:9 panels. */
+.pulse-home {
+  --pulse-rail-width: clamp(11rem, 15vw, 17rem);
+  --pulse-cover-height: clamp(9.5rem, 26vh, 16rem);
+  --pulse-focus-pad: 0.35rem;
+}
+
+.pulse-backdrop-veil {
+  background:
+    linear-gradient(
+      to right,
+      rgb(23 25 48 / 0.92) 0%,
+      rgb(23 25 48 / 0.5) 24%,
+      rgb(23 25 48 / 0) 48%
+    ),
+    linear-gradient(
+      to top,
+      rgb(23 25 48 / 0.88) 0%,
+      rgb(23 25 48 / 0.2) 32%,
+      rgb(23 25 48 / 0) 58%
+    ),
+    linear-gradient(to bottom, rgb(23 25 48 / 0.62) 0%, rgb(23 25 48 / 0) 20%);
+}
+
+.pulse-rail-hint {
+  border-top: 1px solid rgb(255 255 255 / 0.06);
+}
+
+.pulse-rail-item {
+  color: rgb(255 255 255 / 0.55);
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
+}
+
+.pulse-rail-item:hover {
+  color: rgb(255 255 255 / 0.78);
+}
+
+.pulse-rail-bar {
+  background: rgb(255 255 255 / 0.14);
+  transition: background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.pulse-rail-item[data-pulse-rail-active='true'] {
+  color: rgb(255 255 255 / 0.92);
+}
+
+.pulse-rail-item[data-pulse-rail-active='true'] .pulse-rail-bar {
+  background: rgb(var(--color-accent) / 0.95);
+  box-shadow: 0 0 8px rgb(var(--color-accent) / 0.5);
+}
+
+.pulse-rail-item:focus-visible,
+.pulse-rail-item[data-focused='true'] {
+  background: rgb(255 255 255 / 0.07);
+  color: rgb(255 255 255 / 0.95);
+}
+
+.pulse-rail-item:focus-visible .pulse-rail-bar,
+.pulse-rail-item[data-focused='true'] .pulse-rail-bar {
+  background: rgb(var(--color-accent) / 0.95);
+  box-shadow: 0 0 8px rgb(var(--color-accent) / 0.5);
+}
+
+.pulse-play-button {
+  box-shadow: 0 12px 32px rgb(var(--color-accent) / 0.28);
+  transition:
+    filter 160ms ease,
+    box-shadow 160ms ease,
+    transform 160ms ease;
+}
+
+.pulse-play-button:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+.pulse-play-button:focus-visible,
+.pulse-play-button[data-focused='true'] {
+  box-shadow:
+    0 0 0 2px rgb(255 255 255 / 0.85),
+    0 0 0 5px rgb(var(--color-accent) / 0.4),
+    0 12px 32px rgb(var(--color-accent) / 0.32);
+}
+
+.pulse-cover {
+  border-color: rgb(255 255 255 / 0.08);
+  transition:
+    border-color 150ms ease,
+    box-shadow 180ms ease;
+}
+
+.pulse-cover[data-pulse-selected='true'] {
+  border-color: rgb(255 255 255 / 0.34);
+}
+
+.pulse-cover:focus-visible,
+.pulse-cover[data-focused='true'] {
+  border-color: rgb(var(--color-accent) / 0.9);
+  box-shadow:
+    0 0 0 2px rgb(var(--color-accent) / 0.24),
+    0 18px 44px rgb(0 0 0 / 0.45),
+    var(--shadow-glow);
+}
+
+.pulse-cover-name {
+  background: linear-gradient(165deg, rgb(23 25 48 / 0.85), rgb(23 25 48 / 0.98));
+}
+
+.pulse-cover-accent {
+  background: rgb(var(--color-accent) / 0.85);
+  box-shadow: 0 0 10px rgb(var(--color-accent) / 0.5);
+}
+
+/* On wide panels the stage and poster shelf grow with the available
+   height rather than stopping at desktop-sized rem caps. */
+@media (orientation: landscape) and (min-aspect-ratio: 2/1) {
+  .pulse-home {
+    --pulse-cover-height: clamp(11rem, 34vh, 34rem);
+    --pulse-rail-width: clamp(12.5rem, 9vw, 23rem);
+  }
+
+  .pulse-hero-info {
+    max-width: min(64rem, 80%);
+  }
+
+  .pulse-hero-logo {
+    height: clamp(3rem, 10vh, 8rem);
+    width: clamp(18rem, 37vw, 46rem);
+  }
+}
+
+@media (orientation: landscape) and (min-aspect-ratio: 3/1) {
+  .pulse-home {
+    --pulse-cover-height: 46vh;
+    --pulse-rail-width: clamp(13rem, 8vw, 26rem);
+  }
+
+  .pulse-home .pulse-hero-info {
+    max-width: none;
+    width: 76%;
+  }
+
+  .pulse-hero-logo {
+    height: clamp(4rem, 13vh, 12rem);
+    width: min(100%, 52rem);
+  }
+
+  .pulse-hero-meta {
+    font-size: clamp(0.75rem, 1.45vh, 1.4rem);
+  }
+
+  .pulse-hero-action .pulse-play-button {
+    font-size: clamp(1rem, 1.8vh, 1.75rem);
+    padding: 1.5vh 3vw;
+  }
+
+  .pulse-rail-item {
+    padding-block: clamp(0.5rem, 1.2vh, 1.15rem);
+  }
+
+  .pulse-rail-item > span:nth-child(2) {
+    font-size: clamp(0.78rem, 1.4vh, 1.25rem);
+  }
+
+  .pulse-cover-name > span:nth-child(2) {
+    font-size: clamp(0.72rem, 1.5vh, 1.4rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse-rail-item,
+  .pulse-rail-bar,
+  .pulse-play-button,
+  .pulse-cover {
+    transition-duration: 0ms;
+  }
+}
+
 /* When a confirmed game owns the foreground, decorative work must stop even if
    the user briefly reveals ORBIT. State and controls stay live; only perpetual
    CSS animation and custom wallpaper decoding are suspended. */

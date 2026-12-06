@@ -1885,12 +1885,18 @@ export const english = {
       'A console-first stage with game launchers above, the selected game at the lower left and matching Store games along the bottom.',
     'settings.homeLayout.xmodeBody':
       'An Xbox-inspired dashboard with six square launchers, direct Library search, an MT3K Launcher deal and a rotating pick from your own games.',
+    'settings.homeLayout.pulseBody':
+      'A narrow collection rail on the left, the selected game on stage with logo, playtime and Play, and a poster row that keeps every cover at its own proportion. LB/RB switches collections.',
     'settings.homeLayout.orbitShort': 'Compact cards · banners available',
     'settings.homeLayout.rollingShort': 'Wide focus · rolling posters',
     'settings.homeLayout.floatShort': 'Large posters · flat information',
     'settings.homeLayout.cuadroShort': '5-column grid · info drawer · game colours',
     'settings.homeLayout.coresenseShort': 'Top launchers · Store matches',
     'settings.homeLayout.xmodeShort': 'Six launchers · deals · library picks',
+    'settings.homeLayout.pulseShort': 'Collection rail · hero stage · poster row',
+    'home.pulse.railLabel': 'Collections',
+    'home.pulse.rowLabel': 'Games in this collection',
+    'home.pulse.collectionHint': 'LB/RB collection',
     'settings.default': 'Default',
     'settings.defaultOn': 'On by default',
     'settings.defaultOff': 'Off by default',
@@ -1906,7 +1912,7 @@ export const english = {
     'settings.visibility.homeBannersFloat':
       'FLOAT uses the space for large poster cards, so both Home banners are disabled.',
     'settings.visibility.homeBannersAlternative':
-      'MT3K Launcher is the only Home style that uses banners. Rolling, FLOAT, Cuadro, CoreSense and XMODE reserve the space for their own layout.',
+      'MT3K Launcher is the only Home style that uses banners. Rolling, FLOAT, Cuadro, CoreSense, XMODE and Pulse reserve the space for their own layout.',
     'settings.visibility.backlog': 'Backlog and progress status',
     'settings.visibility.backlogBody':
       'Adds a backlog view to the library, progress statuses on each game and manual playtime editing. Everything stays off until you enable it.',

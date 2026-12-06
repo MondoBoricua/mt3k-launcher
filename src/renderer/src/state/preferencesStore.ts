@@ -254,7 +254,8 @@ export const HOME_LAYOUT_OPTIONS: { id: HomeLayoutId; label: string }[] = [
   { id: 'float', label: 'FLOAT' },
   { id: 'cuadro', label: 'Cuadro' },
   { id: 'coresense', label: 'CoreSense' },
-  { id: 'xmode', label: 'XMODE' }
+  { id: 'xmode', label: 'XMODE' },
+  { id: 'pulse', label: 'Pulse' }
 ]
 
 export const GAME_CARD_SIZE_OPTIONS: GameCardSize[] = ['compact', 'standard', 'large']
