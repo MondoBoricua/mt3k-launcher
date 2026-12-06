@@ -12,6 +12,7 @@
     "verify:launch-profiles": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-launch-profiles.ts",
     "verify:perf-profiles": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-perf-profiles.ts",
     "verify:lossless-scaling": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-lossless-scaling.ts",
+    "verify:before-quit-budget": "node --experimental-strip-types scripts/verify-before-quit-budget.ts",
     "verify:console-loop": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-console-loop.ts",
     "verify:fsr4-lite": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-fsr4-lite.ts",
     "verify:ingame-performance": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-ingame-performance.ts",
