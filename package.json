@@ -46,6 +46,7 @@
     "verify:downloads:live": "electron scripts/verify-download-center-live.cjs",
     "verify:launch-arguments": "node --experimental-strip-types scripts/verify-custom-launch-arguments.ts",
     "verify:game-launch": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-game-launch-detection.ts",
+    "verify:steam-launch-progress": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-steam-launch-progress.ts",
     "verify:game-card-action": "node --experimental-strip-types scripts/verify-game-card-action.ts",
     "verify:next-game-picker": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-next-game-picker.ts",
     "verify:next-game-picker:live": "electron scripts/verify-next-game-picker-live.cjs",

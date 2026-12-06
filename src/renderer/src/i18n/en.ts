@@ -1590,6 +1590,13 @@ export const english = {
     'achievements.videoCollapse': 'Close video',
 
     'launch.starting': 'Starting game…',
+    "launch.steam.starting": "Steam is starting…",
+    "launch.steam.updating": "Steam is updating the game…",
+    "launch.steam.installingComponents": "Steam is installing components…",
+    "launch.steam.cloudSync": "Syncing with Steam Cloud…",
+    "launch.steam.waitingUser": "Steam needs your attention",
+    "launch.steam.launching": "Steam is opening the game…",
+    "launch.steam.waitingUserHint": "Switch to Steam and answer its prompt. MT3K Launcher keeps waiting for the game.",
     'launch.countdown': 'Game starts in {seconds} sec.',
     'launch.cancel': 'Cancel launch',
     'launch.cancelHint': 'You can still cancel the launch.',

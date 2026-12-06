@@ -38,6 +38,11 @@ import { isRetroArchPauseSession } from '@shared/retroArchCommands'
 import { shouldRestoreLaunchProfile } from '@shared/launchProfilePolicy'
 import type { GameTrackingMethod } from '@shared/gameTracking'
 import { SteamGameActivityReader } from './steam/steamGameActivity'
+import { getSteamInstallPath } from './steam/steamInstall'
+import {
+  SteamLaunchProgressMonitor,
+  shouldTrackSteamLaunchProgress
+} from './steam/steamLaunchProgress'
 import {
   detectLibraryGamePresences,
   type DetectedGamePresence,
@@ -987,6 +992,8 @@ export class GameSessionManager extends EventEmitter {
   private pendingLaunchDelay: PendingLaunchDelay | null = null
   private activeGame: LibraryGame | null = null
   private readonly steamActivityReader = new SteamGameActivityReader()
+  /** undefined until first needed; null when Steam is not installed. */
+  private steamInstallPath: string | null | undefined
   private readonly geForceNowActivityReader = new GeForceNowGameActivityReader()
   private geForceNowLaunchIntent: {
     game: LibraryGame
@@ -1361,6 +1368,7 @@ try {
       requestedAt,
       startedAt
     })
+    const steamProgress = await this.primeSteamLaunchProgress(game, startedAt)
 
     const directlySpawnedGamePids = new Set<number>()
     let ensureFullscreenWithHotkey = false
@@ -1423,8 +1431,46 @@ try {
       sampler,
       baseline,
       directlySpawnedGamePids,
-      ensureFullscreenWithHotkey
+      ensureFullscreenWithHotkey,
+      steamProgress
     )
+  }
+
+  /** Starts following Steam's own logs before the hand-off so no line is missed. */
+  private async primeSteamLaunchProgress(
+    game: LibraryGame,
+    startedAt: number
+  ): Promise<SteamLaunchProgressMonitor | undefined> {
+    if (!shouldTrackSteamLaunchProgress(process.platform, game.provider, game.appId)) return undefined
+    if (this.steamInstallPath === undefined) this.steamInstallPath = getSteamInstallPath()
+    if (!this.steamInstallPath || !game.appId) return undefined
+    const monitor = new SteamLaunchProgressMonitor(
+      this.steamInstallPath,
+      game.appId,
+      startedAt,
+      (detail) => this.trace('steam-progress-unavailable', detail, true)
+    )
+    await monitor.prime()
+    return monitor
+  }
+
+  /** Fresh Steam progress extends the not-started window and names the stage. */
+  private async followSteamLaunchProgress(
+    token: number,
+    progress: SteamLaunchProgressMonitor,
+    startupTracker: LaunchStartupTracker,
+    now: number
+  ): Promise<void> {
+    const reading = await progress.poll(now)
+    if (reading.progressAt !== undefined) startupTracker.noteProviderProgress(reading.progressAt)
+    if (
+      token !== this.activeToken ||
+      this.status.phase !== 'launching' ||
+      !reading.stage ||
+      this.status.steamStage === reading.stage
+    ) return
+    this.trace('steam-progress', `stage=${reading.stage} task=${reading.state.task ?? 'none'}`)
+    this.update({ ...this.status, steamStage: reading.stage })
   }
 
   private async monitor(
@@ -1434,7 +1480,8 @@ try {
     sampler: WindowsProcessSampler,
     baseline: ProcessSnapshot,
     directlySpawnedGamePids: Set<number>,
-    ensureFullscreenWithHotkey: boolean
+    ensureFullscreenWithHotkey: boolean,
+    steamProgress?: SteamLaunchProgressMonitor
   ): Promise<void> {
     const baselineByPid = new Map(
       baseline.processes.map((candidate) => [processId(candidate), candidate] as const)
@@ -1533,6 +1580,10 @@ try {
           .sort((left, right) => right.score - left.score)
 
         if (!detectedAt) {
+          if (steamProgress) {
+            await this.followSteamLaunchProgress(token, steamProgress, startupTracker, now)
+            if (token !== this.activeToken) return
+          }
           const currentCandidateKeys = new Set(candidates.map((candidate) => candidate.key))
           for (const key of candidateSeenAt.keys()) {
             if (!currentCandidateKeys.has(key)) candidateSeenAt.delete(key)

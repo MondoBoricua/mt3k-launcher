@@ -1851,6 +1851,15 @@ export type GameLaunchPhase = 'idle' | 'launching' | 'running' | 'returning' | '
 export const GAME_LAUNCH_CANCEL_WINDOW_MS = 3_000
 export const GAME_TRACKING_STOP_HOLD_MS = 3_000
 
+/** What Steam reports it is doing before the game process exists. */
+export type SteamLaunchStage =
+  | 'starting'
+  | 'updating'
+  | 'installing-components'
+  | 'cloud-sync'
+  | 'waiting-user'
+  | 'launching'
+
 export type GameLaunchFailureReason =
   | 'restore-in-progress'
   | 'launch-rejected'
@@ -1881,6 +1890,8 @@ export interface GameLaunchStatus {
   recoveryId?: number
   canCloseGame?: boolean
   providerWait?: boolean
+  /** Steam launch progress while MT3K still waits for the game process (Windows only). */
+  steamStage?: SteamLaunchStage
   waitingForWindow?: boolean
   retroArchSession?: boolean
 }
