@@ -17,6 +17,8 @@ export interface ForegroundProcess {
   name: string
   /** Win32 class of the foreground window, e.g. `Progman` for the bare desktop. */
   className: string
+  /** Decimal HWND of the foreground window, so a later activation can check it is still the same window. */
+  windowHandle: string
 }
 
 const FOREGROUND_PROBE_SCRIPT = `
@@ -38,15 +40,18 @@ public static class OrbitForegroundProbe {
     GetWindowThreadProcessId(window, out processId);
     StringBuilder name = new StringBuilder(256);
     GetClassName(window, name, name.Capacity);
-    return processId + "|" + name.ToString();
+    return processId + "|" + name.ToString() + "|" + window.ToInt64();
   }
 }
 '@
 $owner = [OrbitForegroundProbe]::Describe()
 if (-not $owner) { exit 2 }
-$processId, $className = $owner -split '\\|', 2
+$processId, $rest = $owner -split '\\|', 2
+$separator = $rest.LastIndexOf('|')
+$className = $rest.Substring(0, $separator)
+$windowHandle = $rest.Substring($separator + 1)
 $process = Get-Process -Id ([int]$processId)
-[Console]::Out.Write("$processId|$($process.ProcessName).exe|$className")
+[Console]::Out.Write("$processId|$($process.ProcessName).exe|$className|$windowHandle")
 `
 
 function encodedPowerShell(script: string): string {
@@ -54,11 +59,11 @@ function encodedPowerShell(script: string): string {
 }
 
 export function parseForegroundProbeOutput(output: string): ForegroundProcess | null {
-  const match = /^(\d+)\|([^|]+\.exe)\|([^|]*)$/i.exec(output.trim())
+  const match = /^(\d+)\|([^|]+\.exe)\|([^|]*)\|(\d+)$/i.exec(output.trim())
   if (!match) return null
   const pid = Number(match[1])
-  if (!Number.isSafeInteger(pid) || pid <= 0) return null
-  return { pid, name: match[2].trim().toLowerCase(), className: match[3].trim() }
+  if (!Number.isSafeInteger(pid) || pid <= 0 || /^0+$/.test(match[4])) return null
+  return { pid, name: match[2].trim().toLowerCase(), className: match[3].trim(), windowHandle: match[4] }
 }
 
 /**

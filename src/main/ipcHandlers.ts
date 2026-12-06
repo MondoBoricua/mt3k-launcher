@@ -848,12 +848,11 @@ export function registerIpcHandlers(
     try { return await action() }
     catch (error) { console.warn('[captures] Request failed', error); throw error }
   }
-  // An explicit hand-off to another app, page or folder: the post-session focus guard must not cover it.
+  // An explicit hand-off to another app, page or folder: the post-session focus guard pauses while it
+  // runs and yields only if the handler (validation included) succeeded.
   function handleExternalOpen(channel: string, handler: Parameters<typeof ipcMain.handle>[1]): void {
-    ipcMain.handle(channel, (event, ...args) => {
-      gameSessionManager.yieldReturnFocus(channel)
-      return handler(event, ...args)
-    })
+    ipcMain.handle(channel, (event, ...args) =>
+      gameSessionManager.runExternalOpen(channel, () => handler(event, ...args)))
   }
   ipcMain.handle(IPC.attractArtwork, (): Record<string, string> => {
     if (settingsStore.get('attractModeEnabled') !== true) return {}
