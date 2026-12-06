@@ -264,7 +264,7 @@ function validHttps(value: string): boolean {
   return !value.trim() || Boolean(safeExternalHttpsUrl(value.trim()))
 }
 
-function findDraftIssue(draft: Draft, update: GameMetadataUpdateInput): DraftIssue | undefined {
+function findDraftIssue(draft: Draft, update: GameMetadataUpdateInput, backlogEnabled: boolean): DraftIssue | undefined {
   const changed = (key: EditableGameMetadataKey): boolean =>
     patchesGameMetadataField(update, key)
   if (!draft.name.trim()) {
@@ -305,10 +305,10 @@ function findDraftIssue(draft: Draft, update: GameMetadataUpdateInput): DraftIss
       return { section: 'facts', field, message: 'metadata.validation.list' }
     }
   }
-  if (!validManualPlaytimeHours(draft.manualPlaytimeHours)) {
+  if (backlogEnabled && (!validManualPlaytimeHours(draft.manualPlaytimeHours) || (Number(draft.manualPlaytimeHours) === 100_000 && Number(draft.manualPlaytimeMinutes) > 0))) {
     return { section: 'overview', field: 'manualPlaytimeHours', message: 'metadata.validation.playtime' }
   }
-  if (!validManualPlaytimeMinutes(draft.manualPlaytimeMinutes)) {
+  if (backlogEnabled && !validManualPlaytimeMinutes(draft.manualPlaytimeMinutes)) {
     return { section: 'overview', field: 'manualPlaytimeMinutes', message: 'metadata.validation.playtime' }
   }
   if (changed('platforms') && !validList(draft.platforms)) {
@@ -339,7 +339,7 @@ function same(left: unknown, right: unknown): boolean {
   return JSON.stringify(left) === JSON.stringify(right)
 }
 
-function buildUpdate(game: LibraryGame, draft: Draft): GameMetadataUpdateInput {
+function buildUpdate(game: LibraryGame, draft: Draft, backlogEnabled: boolean): GameMetadataUpdateInput {
   const metadata: GameMetadataOverrides = {}
   const current = game.metadata
   const setText = (key: EditableGameMetadataKey, value: string, initial: string | undefined): void => {
@@ -432,7 +432,7 @@ function buildUpdate(game: LibraryGame, draft: Draft): GameMetadataUpdateInput {
     gameId: game.id,
     name: draft.name.trim() === game.name ? undefined : draft.name.trim(),
     metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
-    manualPlaytimeSeconds: manualPlaytimeChanged ? manualPlaytimeSeconds : undefined
+    ...(backlogEnabled && manualPlaytimeChanged ? { manualPlaytimeSeconds } : {})
   }
 }
 
@@ -443,6 +443,7 @@ function syncSummary(result: GameMetadataSyncResult | null): 'complete' | 'parti
 
 export function GameMetadataEditor({ game, onClose }: Props): JSX.Element {
   const t = useT()
+  const backlogEnabled = usePreferencesStore((s) => s.backlogEnabled)
   const launchProfilesEnabled = usePreferencesStore((s) => s.launchProfilesEnabled)
   const reduceMotion = Boolean(useReducedMotion())
   const rootRef = useRef<HTMLDivElement>(null)
@@ -470,8 +471,8 @@ export function GameMetadataEditor({ game, onClose }: Props): JSX.Element {
     icon: false
   })
 
-  const update = useMemo(() => buildUpdate(game, draft), [draft, game])
-  const draftIssue = useMemo(() => findDraftIssue(draft, update), [draft, update])
+  const update = useMemo(() => buildUpdate(game, draft, backlogEnabled), [draft, game, backlogEnabled])
+  const draftIssue = useMemo(() => findDraftIssue(draft, update, backlogEnabled), [draft, update, backlogEnabled])
   const dirty = Boolean(
     update.name !== undefined ||
       update.metadata ||
@@ -643,7 +644,7 @@ export function GameMetadataEditor({ game, onClose }: Props): JSX.Element {
     if (field === 'manualPlaytimeHours') {
       set(field, String(Math.min(100_000, Math.max(0, safe + delta))))
     } else {
-      set(field, String((((safe + delta) % 60) + 60) % 60))
+      set(field, String(Math.min(59, Math.max(0, safe + delta))))
     }
   }
 
@@ -835,7 +836,7 @@ export function GameMetadataEditor({ game, onClose }: Props): JSX.Element {
                 {launchProfilesEnabled && <LaunchProfileEditor gameId={game.id} />}
                 <LosslessScalingGameControl game={game} />
                 <Fsr4LiteGameControl game={game} />
-                <div className="rounded-2xl border border-white/10 bg-white/[0.035] p-4">
+                {backlogEnabled && <div className="rounded-2xl border border-white/10 bg-white/[0.035] p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="flex items-center gap-2 text-sm font-bold text-white">
                       <Timer size={16} className="text-accent" />
@@ -855,7 +856,7 @@ export function GameMetadataEditor({ game, onClose }: Props): JSX.Element {
                     {(
                       [
                         { field: 'manualPlaytimeHours', max: 100_000, suffix: 'h', step: 1 },
-                        { field: 'manualPlaytimeMinutes', max: 59, suffix: 'min', step: 5 }
+                        { field: 'manualPlaytimeMinutes', max: 59, suffix: 'min', step: 1 }
                       ] as const
                     ).map(({ field, suffix, step }) => (
                       <div key={field}>
@@ -930,7 +931,7 @@ export function GameMetadataEditor({ game, onClose }: Props): JSX.Element {
                       {t('metadata.playtime.restoreAutomatic')}
                     </button>
                   )}
-                </div>
+                </div>}
                 <Field label={t('metadata.name')} manual={Boolean(game.nameOverride)}>
                   <input data-focusable data-metadata-field="name" aria-invalid={invalid('name')} autoComplete="off" maxLength={160} value={draft.name} onChange={(event) => set('name', event.target.value)} className={inputClass('name')} />
                 </Field>

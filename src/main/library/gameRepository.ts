@@ -1022,7 +1022,7 @@ export class GameRepository {
       if (input.backlogStatus === null) {
         delete game.backlogStatus
         delete game.backlogStatusAt
-      } else if (input.backlogStatus) {
+      } else if (input.backlogStatus && input.backlogStatus !== game.backlogStatus) {
         game.backlogStatus = input.backlogStatus
         game.backlogStatusAt = Date.now()
       }

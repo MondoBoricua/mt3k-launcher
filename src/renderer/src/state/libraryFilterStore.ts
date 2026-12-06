@@ -80,7 +80,7 @@ export const useLibraryFilterStore = create<LibraryFilterState>((set, get) => ({
       set({ source, sortOrder: 'backlog-added' })
       return
     }
-    if (source !== 'backlog' && isBacklogSortOrder(sortOrder)) {
+    if (source !== 'backlog' && (sortOrder === 'backlog-added' || sortOrder === 'estimated-time')) {
       set({ source, sortOrder: 'installed-first' })
       return
     }

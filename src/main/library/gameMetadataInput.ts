@@ -150,7 +150,7 @@ export function validateGameMetadataUpdate(value: unknown): GameMetadataUpdateIn
   }
 
   let manualPlaytimeSeconds: number | null | undefined
-  if (Object.hasOwn(input, 'manualPlaytimeSeconds')) {
+  if (Object.hasOwn(input, 'manualPlaytimeSeconds') && input.manualPlaytimeSeconds !== undefined) {
     if (input.manualPlaytimeSeconds === null) manualPlaytimeSeconds = null
     else if (
       typeof input.manualPlaytimeSeconds !== 'number' ||

@@ -43,6 +43,9 @@ assert.equal(normalizeManualPlaytimeSeconds(1.5), undefined)
 assert.equal(normalizeManualPlaytimeSeconds('60'), undefined)
 assert.equal(normalizeManualPlaytimeSeconds(Number.NaN), undefined)
 
+assert.deepEqual(projectManualPlaytime({ playtimeMinutes: 120 }), { playtimeSeconds: 7200, playtimeMinutes: 120 })
+assert.equal(validateGameMetadataUpdate({ gameId: 'steam:1', manualPlaytimeSeconds: undefined }).manualPlaytimeSeconds, undefined)
+
 // La proyección: el manual sustituye lo mostrado y conserva el automático.
 assert.deepEqual(
   projectManualPlaytime({ playtimeSeconds: 7200, playtimeMinutes: 120 }),

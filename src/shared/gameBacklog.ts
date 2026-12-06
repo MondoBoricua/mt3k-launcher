@@ -55,7 +55,7 @@ export function projectManualPlaytime(record: BacklogPlaytimeRecord): {
   automaticPlaytimeSeconds?: number
 } {
   const automaticSeconds =
-    record.playtimeSeconds ?? (record.playtimeMinutes !== undefined ? record.playtimeMinutes / 60 : undefined)
+    record.playtimeSeconds ?? (record.playtimeMinutes !== undefined ? record.playtimeMinutes * 60 : undefined)
   if (record.manualPlaytimeSeconds === undefined) {
     return {
       playtimeSeconds: automaticSeconds,

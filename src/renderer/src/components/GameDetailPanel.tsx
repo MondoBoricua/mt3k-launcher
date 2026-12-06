@@ -210,6 +210,7 @@ export function GameDetailPanel({ game }: Props): JSX.Element {
   const isFavorite = favoriteGameIds.includes(game.id)
   const backlogEnabled = usePreferencesStore((state) => state.backlogEnabled)
   const [statusBusy, setStatusBusy] = useState<GameBacklogStatus | 'clear' | null>(null)
+  const [statusError, setStatusError] = useState(false)
   const canEditProgress = isActionAllowed('edit-metadata', guestModeActive)
   const currentBacklogStatus = backlogEnabled ? game.backlogStatus : undefined
   const geForceNowMatch = useGeForceNowStore((state) => state.matchesByGameId[game.id])
@@ -701,6 +702,7 @@ export function GameDetailPanel({ game }: Props): JSX.Element {
     if (status === 'clear' && !currentBacklogStatus) return
     if (status !== 'clear' && status === currentBacklogStatus) return
     setStatusBusy(status)
+    setStatusError(false)
     try {
       const snapshot = await window.api.library.metadata.update({
         gameId: game.id,
@@ -708,7 +710,7 @@ export function GameDetailPanel({ game }: Props): JSX.Element {
       })
       useLibraryStore.getState().applySnapshot(snapshot)
     } catch {
-      // The previous snapshot stays visible; the row keeps its old status.
+      setStatusError(true)
     } finally {
       setStatusBusy(null)
     }
@@ -1080,6 +1082,9 @@ export function GameDetailPanel({ game }: Props): JSX.Element {
                       )}
                     </div>
 
+                    {backlogEnabled && statusError && (
+                      <p role="alert" className="mt-2 text-xs text-red-300">{t('metadata.saveError')}</p>
+                    )}
                     {backlogEnabled && (
                       <div
                         role="group"
