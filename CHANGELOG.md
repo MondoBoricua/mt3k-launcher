@@ -15,6 +15,7 @@ Base: ORBIT 0.1.4 con los cambios de 0.1.4-mt3k.18.
 
 ### Arreglos
 
+- **El mando ya no se queda muerto al encender.** Si otro programa deja una ventana invisible con el foco mientras estás en MT3K, MT3K recupera el foco solo; nunca le quita el foco a una ventana visible ni al teclado táctil. Pasaba al arrancar en una ROG Ally X donde un componente de Armoury Crate falla y deja un diálogo de error oculto.
 - Ya no aparece el aviso `MaxListenersExceededWarning` en el log al arrancar. Una comprobación nueva vigila que el límite tenga margen.
 
 ## 0.1.4-mt3k.18
