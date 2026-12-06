@@ -52,6 +52,7 @@ import { SettingsToggle } from './SettingsToggle'
 import { LosslessScalingSection } from './LosslessScalingSection'
 import { Fsr4LiteSection } from './Fsr4LiteSection'
 import { OledCareSection } from './OledCareSection'
+import { RommSection } from './RommSection'
 import { TextSizeControl } from './TextSizeControl'
 import { GuestModePanel } from '@renderer/components/GuestModePanel'
 import { useAutoFocus } from '@renderer/hooks/useAutoFocus'
@@ -607,6 +608,7 @@ const LIBRARY_METHOD_KEYS: Record<LibraryDetectionMethod, TranslationKey> = {
   'rom-folders': 'settings.libraryStatus.method.romFolders',
   'emulator-installations': 'settings.libraryStatus.method.emulatorInstallations',
   'retroachievements-hash': 'settings.libraryStatus.method.retroAchievementsHash',
+  'romm-server': 'settings.libraryStatus.method.rommServer',
   'cached-data': 'settings.libraryStatus.method.cachedData'
 }
 
@@ -3348,6 +3350,8 @@ export function SettingsView(): JSX.Element {
                     </div>
                   )}
                 </SettingsSection>
+
+                <RommSection settings={settings} onSettings={(next) => setSettings(next)} />
 
                 <SettingsSection
                   id="store-region"

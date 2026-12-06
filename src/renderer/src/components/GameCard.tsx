@@ -20,6 +20,7 @@ import { useRunningGameId, useRunningGameSource } from '@renderer/state/runningG
 import { isCloudHomeGame, isHomeGameRunning } from '@renderer/lib/homeGameEntries'
 import { GeForceNowHistoryBadge } from './GeForceNowHistoryBadge'
 import { isNewXboxGamePassMembership } from '@shared/xboxGamePassHistory'
+import { isRommRemoteGame } from '@shared/rommPolicy'
 
 const PROVIDER_LABEL_KEYS = {
   steam: 'library.source.steam',
@@ -73,6 +74,7 @@ function GameCardComponent({
     !game.installed &&
     game.provider !== 'playstation' &&
     activationTarget !== 'geforce-now'
+  const isRommRemote = isRommRemoteGame(game)
   const entitlement = game.metadata.entitlement
   const isNewGamePass = isNewXboxGamePassMembership(entitlement?.membershipDetectedAt)
   const entitlementLabel =
@@ -109,7 +111,7 @@ function GameCardComponent({
         isNewGamePass ? t('library.gamePass.newBadge') : undefined,
         geForceNowMatch ? t('library.geforceNow.available') : undefined,
         isRunning ? t('launch.running') : undefined,
-        showUninstalledState ? t('library.notInstalled') : undefined,
+        isRommRemote ? t('library.romm.onRomm') : showUninstalledState ? t('library.notInstalled') : undefined,
         game.updateAvailable ? t('library.updateAvailable') : undefined
       ]
         .filter(Boolean)
@@ -173,14 +175,21 @@ function GameCardComponent({
           />
           <span
             data-uninstalled-game-badge
+            data-romm-badge={isRommRemote ? 'true' : undefined}
             className="pointer-events-none absolute bottom-2 left-2 z-30 flex max-w-[calc(100%-1rem)] items-center gap-1.5 rounded-full border border-white/15 bg-black/75 px-2 py-1 text-[8px] font-bold uppercase tracking-[0.1em] text-white/82 shadow-card backdrop-blur-md"
           >
-            <span
-              aria-hidden="true"
-              className="h-1.5 w-1.5 shrink-0 rounded-full"
-              style={{ backgroundColor: 'rgb(var(--color-uninstalled-game))' }}
-            />
-            <span className="truncate">{t('library.notInstalled')}</span>
+            {isRommRemote ? (
+              <Download size={10} className="shrink-0 text-accent" aria-hidden="true" />
+            ) : (
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 shrink-0 rounded-full"
+                style={{ backgroundColor: 'rgb(var(--color-uninstalled-game))' }}
+              />
+            )}
+            <span className="truncate">
+              {isRommRemote ? t('library.romm.onRomm') : t('library.notInstalled')}
+            </span>
           </span>
         </>
       )}

@@ -67,6 +67,16 @@ const responses = {
   'downloads.get': { revision: 0, checkedAt: 0, updatedAt: 0, activities: [] },
   'system.status.get': { platform: 'windows', state: 'ready', checkedAt: 0, battery: { present: false, charging: false, powerSource: 'ac' }, network: { connected: false, type: 'unknown' }, bluetooth: { available: false, enabled: false } },
   'retroAchievements.credentials.get': { configured: false },
+  'romm.getStatus': {
+    enabled: false,
+    state: 'disabled',
+    credentialStatus: { configured: false, secureStorageAvailable: true },
+    platformCount: 0,
+    mappedPlatformCount: 0,
+    romCount: 0,
+    remoteOnlyCount: 0,
+    deduplicatedCount: 0
+  },
   'launchProfiles.pending': null,
   'losslessScaling.status': { supported: true, state: 'missing', source: 'none' },
   'fsr4Lite.status': { supported: true, device: { support: 'supported', gpuNames: ['AMD Radeon 890M'], egpuNote: false, primaryGpu: 'AMD Radeon 890M' }, fsrSource: 'missing', optiBuild: null },
@@ -1152,7 +1162,7 @@ async function main() {
       await js(`settingsQA.setPage('${page}')`)
       await settle()
       await waitFor('settingsQA.state().headers.length > 0')
-      assert.equal((await state()).headers.length, { appearance: 8, experience: 12, plus: 1, libraries: 6, hardware: 3, updates: 3, system: 4 }[page], `${page} headers: ${(await state()).headers.join(", ")}`)
+      assert.equal((await state()).headers.length, { appearance: 8, experience: 12, plus: 1, libraries: 7, hardware: 3, updates: 3, system: 4 }[page], `${page} headers: ${(await state()).headers.join(", ")}`)
       assert.equal((await state()).overflow, false, `${page} has no horizontal overflow`)
       for (const id of (await state()).headers) {
         await open(id)

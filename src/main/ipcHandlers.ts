@@ -154,6 +154,8 @@ import { isGeForceNowLaunchMode } from '@shared/geforceNow'
 import { applicationService } from './applicationService'
 import { netflixMediaService } from './netflixMediaService'
 import { retroAchievementsCredentials } from './retro/retroAchievementsCredentials'
+import { rommService } from './retro/rommService'
+import { validateRommServerUrl } from '@shared/rommPolicy'
 import { applyOrbitWallpaper } from './orbitWallpaperService'
 import { xboxAuthManager } from './xbox/xboxAuth'
 import { achievementService } from './achievements/achievementService'
@@ -397,6 +399,21 @@ function validateSettingsPartial(value: unknown): asserts value is Partial<Orbit
   }
   if ('retroAchievementsWebApiKey' in partial) {
     throw new Error('RetroAchievements credentials require the dedicated credential API')
+  }
+  if ('rommToken' in partial || 'rommPassword' in partial || 'rommApiToken' in partial) {
+    throw new Error('RomM credentials require the dedicated credential API')
+  }
+  if ('rommEnabled' in partial && typeof partial.rommEnabled !== 'boolean') {
+    throw new Error('Invalid rommEnabled')
+  }
+  if ('rommServerUrl' in partial && partial.rommServerUrl !== undefined && partial.rommServerUrl !== '') {
+    const validatedUrl = validateRommServerUrl(partial.rommServerUrl)
+    if (!validatedUrl.ok) {
+      throw new Error(`Invalid RomM server URL (${validatedUrl.reason})`)
+    }
+    partial.rommServerUrl = validatedUrl.url
+  } else if (partial.rommServerUrl === '') {
+    partial.rommServerUrl = undefined
   }
   if ('saveBackupDirectory' in partial && partial.saveBackupDirectory !== undefined) {
     throw new Error('Use the save backup directory picker')
@@ -1283,12 +1300,22 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     const languageChanged = partial.language !== undefined && partial.language !== settingsStore.get('language')
     const retroPauseTurningOff =
       partial.retroPauseMenuEnabled === false && settingsStore.get('retroPauseMenuEnabled') === true
+    const rommTurningOff =
+      partial.rommEnabled === false && settingsStore.get('rommEnabled') === true
+    const rommTurningOn =
+      partial.rommEnabled === true && settingsStore.get('rommEnabled') !== true
     const next = { ...publicSettingsSnapshot(), ...partial }
     settingsStore.set(next)
     if ('launchProfilesEnabled' in partial) launchProfileService.preferencesChanged()
     if (Object.keys(partial).some((key) => key.startsWith('losslessScaling'))) losslessScalingService.invalidateDiscovery()
     if (partial.fsr4LiteEnabled === true) fsr4LiteService.onFeatureEnabled()
     if (retroPauseTurningOff) void restoreRetroArchNetworkCommandsOnDisable()
+    if (rommTurningOff) {
+      rommService.resetDisabledState()
+      void libraryService.refreshRetroLibrary().catch(() => undefined)
+    } else if (rommTurningOn) {
+      void libraryService.refreshRetroLibrary().catch(() => undefined)
+    }
     if (languageChanged) {
       geForceNowCatalogService.refreshIfStale()
       void libraryService.refresh().catch(() => undefined)
@@ -1354,6 +1381,39 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   ipcMain.handle(IPC.retroAchievementsCredentialClear, () =>
     retroAchievementsCredentials.clear()
   )
+
+  ipcMain.handle(IPC.rommStatusGet, () => rommService.getStatus())
+  ipcMain.handle(IPC.rommCredentialsGet, () => rommService.getCredentialStatus())
+  ipcMain.handle(IPC.rommCredentialsSet, (_e, input: unknown) => {
+    guestModeService.assertActionAllowed('change-settings')
+    return rommService.setCredentials(input)
+  })
+  ipcMain.handle(IPC.rommCredentialsClear, () => {
+    guestModeService.assertActionAllowed('change-settings')
+    const status = rommService.clearCredentials()
+    void libraryService.refreshRetroLibrary().catch(() => undefined)
+    return status
+  })
+  ipcMain.handle(IPC.rommTestConnection, (_e, input: unknown) => {
+    guestModeService.assertActionAllowed('change-settings')
+    if (input !== undefined && (typeof input !== 'object' || input === null || Array.isArray(input))) {
+      throw new Error('Invalid RomM connection test payload')
+    }
+    return rommService.testConnection(input as Record<string, unknown> | undefined)
+  })
+  ipcMain.handle(IPC.rommDownloadRom, (_e, gameId: unknown) => {
+    guestModeService.assertActionAllowed('manage-retro')
+    const validatedGameId = validatedShortString(gameId, 'RomM game ID', 256)
+    return libraryService.downloadRommRom(validatedGameId, (progress) => {
+      if (!mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+        mainWindow.webContents.send(IPC.rommDownloadProgress, progress)
+      }
+    })
+  })
+  ipcMain.handle(IPC.rommDownloadCancel, (_e, gameId: unknown) => {
+    guestModeService.assertActionAllowed('manage-retro')
+    return rommService.cancelDownload(validatedShortString(gameId, 'RomM game ID', 256))
+  })
 
   ipcMain.handle(IPC.steamWebApiCredentialGet, () => steamWebApiCredentials.getStatus())
   ipcMain.handle(IPC.steamWebApiCredentialSet, (_e, apiKey: unknown) => {
