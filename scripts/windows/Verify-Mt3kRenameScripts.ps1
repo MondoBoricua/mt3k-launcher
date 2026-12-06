@@ -104,6 +104,7 @@ try {
   $global:mt3kNoPackage = $false
   function Remove-AppxPackage { throw 'Refresh must not remove the package' }
   function Get-CimInstance { throw 'Refresh must not stop/copy the staged app' }
+  function Get-WmiObject { throw 'Refresh must not stop/copy the staged app via WMI' }
   $global:mt3kTestFailDeployment = $false
   & (Join-Path $shippedAssets 'Register-Mt3kLauncherXboxMode.ps1') -Stage $stageFixture -OnlyIfRegistered -RefreshManifestOnly -Relaunch
   if ($LASTEXITCODE -ne 0) { throw 'Refresh failed' }
@@ -169,7 +170,7 @@ try {
 } finally {
   Remove-Item $stageFixture -Recurse -Force
   Remove-Variable mt3kTestFailDeployment, mt3kTestRegisteredManifest -Scope Global -ErrorAction SilentlyContinue
-  Remove-Item Function:Get-AppxPackage, Function:Add-AppxPackage, Function:Remove-AppxPackage, Function:Get-CimInstance, Function:Start-Process
+  Remove-Item Function:Get-AppxPackage, Function:Add-AppxPackage, Function:Remove-AppxPackage, Function:Get-CimInstance, Function:Get-WmiObject, Function:Start-Process
 }
 Write-Host 'PASS: actual manifest refresh preserves identity, avoids restaging and restores the manifest on simulated deployment failure'
 # Exercise the actual updater rollback functions with filesystem sharing failures.

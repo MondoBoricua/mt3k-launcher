@@ -1,3 +1,4 @@
+import { WIN32_QUERY_FALLBACK, WIN32_DATE_CONVERSION } from '../shared/windowsWmi'
 import { spawn } from 'node:child_process'
 import type {
   GraphicsAdapterVendor,
@@ -10,6 +11,8 @@ const SCAN_TIMEOUT_MS = 120_000
 const MAX_OUTPUT_LENGTH = 2 * 1024 * 1024
 
 const SYSTEM_UPDATE_SCRIPT = String.raw`
+${WIN32_QUERY_FALLBACK}
+${WIN32_DATE_CONVERSION}
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
@@ -33,7 +36,7 @@ function Get-OrbitStrings($Collection) {
 
 function Get-OrbitIsoDate($Value) {
   if ($null -eq $Value) { return $null }
-  try { return ([DateTime]$Value).ToUniversalTime().ToString('o') } catch { return $null }
+  try { return (Convert-Mt3kWin32Date $Value).ToUniversalTime().ToString('o') } catch { return $null }
 }
 
 $snapshot = [ordered]@{
@@ -51,7 +54,7 @@ $snapshot = [ordered]@{
 
 $graphicsAdaptersInternal = @()
 try {
-  $graphicsAdaptersInternal = @(Get-CimInstance -ClassName Win32_VideoController | ForEach-Object {
+  $graphicsAdaptersInternal = @(Get-Mt3kWin32Rows -ClassName Win32_VideoController | ForEach-Object {
     $name = [string]$_.Name
     $manufacturer = [string]$_.AdapterCompatibility
     $hardwareId = [string]$_.PNPDeviceID

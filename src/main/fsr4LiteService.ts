@@ -1,3 +1,4 @@
+import { WIN32_QUERY_FALLBACK } from '../shared/windowsWmi'
 /**
  * FSR 4.1 Lite en el proceso principal. En Windows baja OptiScaler tal cual,
  * copia los DLL Lite y guarda un manifiesto para devolver la carpeta igual.
@@ -978,10 +979,11 @@ async function deviceStatus(): Promise<Fsr4LiteStatus> {
   try {
     // Comillas simples: el shell de JS no puede comerse las variables de PowerShell.
     const output = await powershell([
-      "$names = @(Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name })",
+      WIN32_QUERY_FALLBACK,
+      "$names = @(Get-Mt3kWin32Rows Win32_VideoController | ForEach-Object { $_.Name })",
       "$cpu = ''; $model = ''; $maker = ''",
-      "try { $cpu = (Get-CimInstance Win32_Processor | Select-Object -First 1).Name } catch {}",
-      "try { $cs = Get-CimInstance Win32_ComputerSystem | Select-Object -First 1; $model = [string]$cs.Model; $maker = [string]$cs.Manufacturer } catch {}",
+      "try { $cpu = (Get-Mt3kWin32Rows Win32_Processor | Select-Object -First 1).Name } catch {}",
+      "try { $cs = Get-Mt3kWin32Rows Win32_ComputerSystem | Select-Object -First 1; $model = [string]$cs.Model; $maker = [string]$cs.Manufacturer } catch {}",
       "[pscustomobject]@{ adapters = @($names); cpu = $cpu; model = $model; manufacturer = $maker } | ConvertTo-Json -Compress"
     ].join('; '))
     const parsed = JSON.parse(output) as { adapters?: unknown, cpu?: unknown, model?: unknown, manufacturer?: unknown }
