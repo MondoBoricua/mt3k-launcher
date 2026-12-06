@@ -208,7 +208,7 @@ async function resolve(
   game: LibraryGame,
   language: Language,
   key: string
-): Promise<GameTitleMusic | null> {
+): Promise<GameTitleMusic | null | undefined> {
   const signal = titleMusicPlaybackSignal()
   signal.throwIfAborted()
   const selectedVideoId = youtubeVideoIdFromUrl(game.metadata.titleMusicUrl)
@@ -226,10 +226,8 @@ async function resolve(
   if (!candidates) {
     candidates = await searchCandidates(game, language)
     storeCandidates(key, game.name, candidates)
-  } else {
-    storeCandidates(key, game.name, candidates)
   }
-  if (!candidates.length) return null
+  if (!candidates.length) return undefined
 
   for (const candidate of candidates) {
     signal.throwIfAborted()
@@ -241,6 +239,7 @@ async function resolve(
     signal.throwIfAborted()
     const refreshed = await searchCandidates(game, language)
     storeCandidates(key, game.name, refreshed)
+    if (!refreshed.length) return undefined
     for (const candidate of refreshed) {
       signal.throwIfAborted()
       const music = await resolveStream(candidate)
@@ -264,8 +263,8 @@ export function resolveGameTitleMusic(
     .catch(() => null)
     .then(music => {
       if (music) clearMusicFailure(failureKey)
-      else if (!signal.aborted) recordMusicFailure(failureKey, 'resolve')
-      return music
+      else if (music === null && !signal.aborted) recordMusicFailure(failureKey, 'resolve')
+      return music ?? null
     })
     .finally(() => resolutionTasks.delete(key))
   resolutionTasks.set(key, task)

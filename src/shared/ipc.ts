@@ -1672,7 +1672,6 @@ export interface GameLaunchStatus {
   /** True only while a confirmed RetroArch session is running. Standalone emulators stay false. */
   recoveryId?: number
   canCloseGame?: boolean
-  waitDismissed?: boolean
   providerWait?: boolean
   waitingForWindow?: boolean
   retroArchSession?: boolean

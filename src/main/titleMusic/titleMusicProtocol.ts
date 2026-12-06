@@ -87,7 +87,7 @@ export function musicCoolingDown(key: string): boolean {
 }
 
 export function recordMusicFailure(key: string, phase: 'prepare' | 'stream' | 'resolve'): void {
-  const count = (failures.get(key)?.count ?? 0) + 1
+  const count = phase === 'resolve' ? 1 : (failures.get(key)?.count ?? 0) + 1
   const delay = musicRetryDelay(count)
   failures.delete(key)
   failures.set(key, { count, until: Date.now() + delay })

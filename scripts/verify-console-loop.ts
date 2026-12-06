@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { launchInputReady, ownsSessionRoot, musicRetryDelay } from '../src/shared/consoleSessionPolicy.ts'
 import {
-  handleTitleMusicMediaRequest, prepareWithMusicBackoff, registerTitleMusicStream, setTitleMusicSessionActive
+  handleTitleMusicMediaRequest, musicCoolingDown, recordMusicFailure, prepareWithMusicBackoff, registerTitleMusicStream, setTitleMusicSessionActive
 } from '../src/main/titleMusic/titleMusicProtocol.ts'
 
 assert.equal(launchInputReady(100, 1599), false)
@@ -63,3 +63,18 @@ assert.equal(await prepareWithMusicBackoff('audio-2', failPreparation), null)
 assert.equal(prepares, 1)
 setTitleMusicSessionActive(false)
 console.log('Title music: preparation failure cooldown and session suspension passed.')
+
+const realNow = Date.now
+let clock = realNow()
+try {
+  Date.now = () => clock
+  for (let attempt = 0; attempt < 3; attempt++) {
+    recordMusicFailure('game:offline', 'resolve')
+    assert.equal(musicCoolingDown('game:offline'), true)
+    clock += 30_000
+    assert.equal(musicCoolingDown('game:offline'), false)
+  }
+} finally {
+  Date.now = realNow
+}
+console.log('Game music resolution retries after 30 seconds even after repeated network failures.')

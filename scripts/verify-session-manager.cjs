@@ -34,6 +34,10 @@ module.exports = async function verifySessionManager(policy) {
     })
     return exports
   }
+  mocks['./gamePresence'] = await import('../src/main/gamePresence.ts')
+  mocks['./gameLaunchDetectionPolicy'] = await import('../src/main/gameLaunchDetectionPolicy.ts')
+  mocks['./processLiveness'] = { livingProcessRecords: rows => rows.slice() }
+  mocks['./geforceNow/geforceNowGameActivity'].isGeForceNowGameWindow = () => false
   const { GameSessionManager } = load('../src/main/gameSessionManager.ts')
   const win = { isDestroyed: () => false, isFocused: () => true,
     isMinimized: () => false, setAlwaysOnTop() {} }
@@ -56,16 +60,50 @@ module.exports = async function verifySessionManager(policy) {
   finishCommand(null)
   assert.equal(await recovered, true, 'retry with a different owned root')
 
-  const sampler = { stop: () => assert.fail('dispatched game lost its sampler') }
-  Object.assign(manager, { sampler, status: { phase: 'launching', providerWait: true } })
-  assert.equal(manager.cancelPendingLaunch(), true)
-  assert.equal(manager.getStatus().phase, 'launching')
-  assert.equal(manager.getStatus().waitDismissed, true)
-  assert.equal(manager.sampler, sampler)
-  await assert.rejects(manager.start({ id: 'second' }), /already active/)
   assert.equal(manager.openRecovery(false), true)
-  assert.equal(manager.getStatus().recoveryId, 7)
   assert.ok(logs.some(line => line.includes('recovery-pending-focus')))
+  let stopped = false
+  const late = { id: 'steam:700', appId: 700, name: 'Late', provider: 'steam', installed: true, metadata: {} }
+  const second = { id: 'second', name: 'Second', provider: 'local' }
+  Object.assign(manager, { sampler: { stop() { stopped = true } }, activeGame: late,
+    status: { phase: 'launching', providerWait: true, startedAt: now } })
+  assert.equal(manager.cancelPendingLaunch(), true)
+  assert.equal(manager.getStatus().phase, 'idle', 'dismissed provider must release the session immediately')
+  assert.equal(stopped, true)
+  assert.notEqual(manager.activeToken, 7)
+  // Exercise the real start gate and stop the second dispatch at the cancel window.
+  mocks['./saveRestoreService'].isRestoreInProgress = () => false
+  manager.maintainLaunchShield = () => {}
+  manager.takeProviderPresenceSampler = () => ({ start() {}, stop() {},
+    waitForNext: async () => ({ sequence: 1, processes: [] }) })
+  manager.waitForLaunchWindow = async () => false
+  await manager.start(second)
+  assert.equal(manager.getStatus().gameId, second.id)
+  assert.equal(manager.getStatus().phase, 'launching')
+  let steamActivity = [{ appId: late.appId, processIds: [55], startedAt: now }]
+  const history = []
+  manager.callbacks = {
+    getLibraryGames: () => [late, second],
+    onGameConfirmed: game => history.push(['start', game.id]),
+    onSessionCompleted: game => history.push(['end', game.id])
+  }
+  manager.sampler.getLatest = () => ({ sequence: 2, capturedAt: now, processes: [] })
+  manager.steamActivityReader.getActiveGames = async () => steamActivity
+  await manager.pollProviderPresence()
+  await manager.pollProviderPresence()
+  assert.deepEqual(history, [['start', late.id]], 'late external game detected once while second is launching')
+  assert.equal(manager.getStatus().gameId, second.id)
+  // Even if ORBIT reaches idle while the external game is alive it must not reacquire the slot.
+  manager.update({ phase: 'idle' })
+  await manager.pollProviderPresence()
+  assert.equal(manager.getStatus().phase, 'idle')
+  steamActivity = []
+  await manager.pollProviderPresence()
+  now += 2000
+  await manager.pollProviderPresence()
+  assert.deepEqual(history, [['start', late.id], ['end', late.id]])
+  console.log('Provider dismissal: immediate second launch, late external start and end, foreground slot stays free.')
+  mocks['./saveRestoreService'].isRestoreInProgress = () => true
   const phases = []
   const rejected = new GameSessionManager(win)
   rejected.on('updated', state => phases.push([state.phase, state.failureReason]))

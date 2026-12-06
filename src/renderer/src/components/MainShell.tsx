@@ -142,7 +142,7 @@ export function MainShell(): JSX.Element {
   const launchOverlayVisible =
     launchStatus.phase === 'returning' || launchStatus.phase === 'error' ||
     launchStatus.recoveryId !== undefined ||
-    (!launchStatus.waitDismissed && (launchStatus.phase === 'launching' || launchStatus.waitingForWindow === true))
+    launchStatus.phase === 'launching' || launchStatus.waitingForWindow === true
   const detailGame = useLibraryStore((state) => {
     if (!detailGameId) return undefined
     return (

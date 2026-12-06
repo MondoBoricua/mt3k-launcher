@@ -35,6 +35,7 @@ import type { GameTrackingMethod } from '@shared/gameTracking'
 import { SteamGameActivityReader } from './steam/steamGameActivity'
 import {
   detectLibraryGamePresences,
+  type DetectedGamePresence,
   type GamePresenceProcess,
   type ProviderReportedGameActivity
 } from './gamePresence'
@@ -755,19 +756,24 @@ function closeLauncherProcesses(
   const script = `
 $ErrorActionPreference = 'Stop'
 $pinned = @()
+$failed = $false
 try {
   foreach ($target in @(${identities})) {
-    $client = Get-Process -Id $target.Id -ErrorAction SilentlyContinue
-    if ($null -eq $client) { continue }
+    $client = $null
     try {
+      $client = Get-Process -Id $target.Id -ErrorAction SilentlyContinue
+      if ($null -eq $client) { continue }
       $null = $client.Handle
       if ([DateTimeOffset]::new($client.StartTime).ToUnixTimeMilliseconds() -ne $target.Created) { continue }
       $pinned += $client
       if ($client.MainWindowHandle -ne 0) { $null = $client.CloseMainWindow() }
-    } finally { if ($client -notin $pinned) { $client.Dispose() } }
+    } catch { $failed = $true } finally { if ($null -ne $client -and $client -notin $pinned) { $client.Dispose() } }
   }
   Start-Sleep -Milliseconds 1200
-  foreach ($client in $pinned) { if (-not $client.HasExited) { $client.Kill() } }
+  foreach ($client in $pinned) {
+    try { if (-not $client.HasExited) { $client.Kill() } } catch { $failed = $true }
+  }
+  if ($failed) { exit 1 }
 } finally { foreach ($client in $pinned) { $client.Dispose() } }`
 
   return new Promise((resolve) => {
@@ -922,7 +928,14 @@ export class GameSessionManager extends EventEmitter {
   private status: GameLaunchStatus = { phase: 'idle' }
   private closeRoot?: { pid: number; created: number }
   private recoveryOpen = false
-  private waitDismissed = false
+  // A delayed provider handoff can generate play history without taking the foreground session.
+  private readonly dismissedHandoffs = new Map<string, {
+    dispatchedAt: number
+    detectedAt?: number
+    missingSince?: number
+    candidateSince?: number
+    pids: number[]
+  }>()
   private closeInFlight = false
   private closeRequested = false
 
@@ -982,7 +995,6 @@ export class GameSessionManager extends EventEmitter {
     const game = this.activeGame
     return {
       ...this.status,
-      waitDismissed: this.waitDismissed,
       waitingForWindow: this.status.phase === 'running' && Boolean(this.sampler) && !this.runningGamePid,
       recoveryId: this.recoveryOpen ? this.activeToken : undefined,
       canCloseGame: this.recoveryOpen && Boolean(this.closeRoot),
@@ -1146,12 +1158,15 @@ try {
 
   cancelPendingLaunch(): boolean {
     if (this.status.phase === 'launching' && this.status.providerWait && !this.runningGamePid) {
-      // The provider already accepted the game. Hide the curtain without losing its monitor.
-      this.waitDismissed = true
-      this.recoveryOpen = false
-      this.releaseLaunchShield(false)
+      if (this.activeGame) this.dismissedHandoffs.set(this.activeGame.id, {
+        dispatchedAt: this.status.startedAt ?? Date.now(), pids: []
+      })
       this.trace('launch-wait-dismissed')
-      this.update(this.status)
+      ++this.activeToken
+      this.sampler?.stop()
+      this.sampler = null
+      this.releaseLaunchShield(false)
+      this.update({ phase: 'idle' })
       return true
     }
     const pending = this.pendingLaunchDelay
@@ -1241,12 +1256,14 @@ try {
   async start(game: LibraryGame): Promise<void> {
     if (this.status.phase !== 'idle') throw new Error('A game session is already active')
 
+    if (this.dismissedHandoffs.get(game.id)?.detectedAt) throw new Error('A game session is already active')
     const token = ++this.activeToken
     this.activeGame = game
     if (isRestoreInProgress(game.id)) {
       await this.fail(token, t('saveRestoreLaunchBlocked'), 'restore-in-progress', game)
       return
     }
+    this.dismissedHandoffs.delete(game.id)
     const requestedAt = Date.now()
     const cancelableUntil = requestedAt + GAME_LAUNCH_CANCEL_WINDOW_MS
     this.launchTargetRevealed = false
@@ -1969,6 +1986,50 @@ try {
     }
   }
 
+  private reconcileDismissedHandoffs(
+    presences: readonly DetectedGamePresence[], games: readonly LibraryGame[], snapshot?: ProcessSnapshot
+  ): void {
+    const now = Date.now()
+    for (const [id, handoff] of this.dismissedHandoffs) {
+      const found = presences.find(({ game, startedAt }) =>
+        game.id === id && (startedAt === undefined || startedAt >= handoff.dispatchedAt))
+      if (found) {
+        if (found.trackingMethod !== 'provider-process' &&
+            !found.processIds.some(pid => handoff.pids.includes(pid))) handoff.candidateSince = now
+        handoff.pids = found.processIds
+        handoff.missingSince = undefined
+        if (handoff.detectedAt || (handoff.candidateSince !== undefined &&
+            now - handoff.candidateSince < GAME_PROCESS_CANDIDATE_STABILITY_MS)) continue
+        handoff.detectedAt = now
+        void diagnosticLog.write('info', `[session] external-game-detected provider=${found.game.provider} method=${found.trackingMethod}`)
+        void Promise.resolve().then(() => this.callbacks.onGameConfirmed?.(found.game, now, 'local'))
+          .catch(() => console.warn('[session] external-game-history-failed'))
+        continue
+      }
+      if (!handoff.detectedAt) {
+        handoff.pids = []
+        handoff.candidateSince = undefined
+        if (!games.some(game => game.id === id)) this.dismissedHandoffs.delete(id)
+        continue
+      }
+      if (!snapshot || snapshot.processes.some(row => handoff.pids.includes(processId(row)))) {
+        handoff.missingSince = undefined
+        continue
+      }
+      handoff.missingSince ??= now
+      if (now - handoff.missingSince < PROVIDER_PRESENCE_EXIT_GRACE_MS) continue
+      this.dismissedHandoffs.delete(id)
+      const game = games.find(entry => entry.id === id)
+      if (!game) continue
+      const endedAt = handoff.missingSince
+      void diagnosticLog.write('info', `[session] external-game-ended provider=${game.provider}`)
+      const detectedAt = handoff.detectedAt
+      void Promise.resolve().then(() => this.callbacks.onSessionCompleted?.(game, {
+        detectedAt, endedAt, durationSeconds: Math.max(1, Math.round((endedAt - detectedAt) / 1000))
+      })).catch(() => console.warn('[session] external-game-history-failed'))
+    }
+  }
+
   /**
    * Provider-native activity is preferred, then the live process table is
    * reconciled with every installed library identity. This lets externally
@@ -1977,18 +2038,22 @@ try {
   private async pollProviderPresence(): Promise<void> {
     if (
       this.providerPresenceDisposed ||
-      (!this.providerAttachedGameId && this.status.phase !== 'idle')
+      (!this.providerAttachedGameId && !this.dismissedHandoffs.size && this.status.phase !== 'idle')
     ) {
       return
     }
 
     const pollToken = this.activeToken
-    const libraryGames = this.callbacks.getLibraryGames?.() ?? []
-    const [activeSteamGames, processSnapshot] = await Promise.all([
-      this.steamActivityReader.getActiveGames(),
-      this.getProviderPresenceSnapshot()
+    const library = this.callbacks.getLibraryGames?.() ?? []
+    const passiveOnly = !this.providerAttachedGameId && this.status.phase !== 'idle'
+    const libraryGames = passiveOnly ? library.filter(game => this.dismissedHandoffs.has(game.id)) : library
+    const [activeSteamGames, sample] = await Promise.all([
+      passiveOnly && !libraryGames.some(game => game.provider === 'steam') ? [] : this.steamActivityReader.getActiveGames(),
+      this.sampler ? this.sampler.getLatest() : this.getProviderPresenceSnapshot()
     ])
     if (this.providerPresenceDisposed || pollToken !== this.activeToken) return
+    const processSnapshot = sample && Date.now() - sample.capturedAt <= PROVIDER_PRESENCE_STALL_TIMEOUT_MS
+      ? sample : undefined
     const providerActivities = new Map<string, ProviderReportedGameActivity>()
     const processes = livingProcessRecords(processSnapshot?.processes ?? [])
     const knownProcessIds = new Set(processes.map((candidate) => processId(candidate)))
@@ -2022,6 +2087,9 @@ try {
       libraryGames,
       providerActivities
     )
+
+    this.reconcileDismissedHandoffs(activeLibraryGames, libraryGames, processSnapshot)
+    if (!this.providerAttachedGameId && this.status.phase !== 'idle') return
 
     const cloudSession = this.status.trackingMethod === 'geforce-now-window'
     const cloudIdentities = new Map<string, { game: LibraryGame; match: GeForceNowLibraryMatch }>()
@@ -2105,7 +2173,7 @@ try {
       return
     }
     const latest = activeLibraryGames
-      .filter(({ game }) => !this.suppressedProviderGameIds.has(game.id))
+      .filter(({ game }) => !this.suppressedProviderGameIds.has(game.id) && !this.dismissedHandoffs.has(game.id))
       .sort(
         (left, right) =>
           (right.startedAt ?? 0) - (left.startedAt ?? 0)
@@ -2233,7 +2301,7 @@ try {
   }
 
   private maintainLaunchShield(token: number): void {
-    if (token !== this.activeToken || this.waitDismissed || this.launchTargetRevealed || this.mainWindow.isDestroyed()) {
+    if (token !== this.activeToken || this.launchTargetRevealed || this.mainWindow.isDestroyed()) {
       return
     }
     if (this.mainWindow.isMinimized()) this.mainWindow.restore()
@@ -2295,7 +2363,6 @@ try {
     if (status.phase === 'idle') {
       this.closeRequested = false
       this.closeInFlight = false
-      this.waitDismissed = false
     }
     if (status.phase === 'idle' || status.phase === 'error' || status.phase === 'returning') {
       this.runningGamePid = undefined
