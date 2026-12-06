@@ -539,6 +539,78 @@ withIsolatedTmpdir(() => {
   }
 })
 
+// ───────────── 5f. Checkpoint + escritura con tamaño y mtime idénticos ─────────────
+//
+// Revisión R4 (sonda /tmp/orbit-r4-extra-other.mts): tras un checkpoint
+// TRUNCATE y una escritura en otra tabla, tamaño y mtime de principal, -wal y
+// -shm pueden coincidir con la primera captura (aquí se fijan a propósito con
+// utimesSync). La huella compara además el contenido del principal y del -wal,
+// así que el primer intento debe descartarse y el segundo devolver ambas filas.
+withIsolatedTmpdir(() => {
+  const root = mkdtempSync(join(tmpdir(), 'mt3k-amazon-wal-same-meta-'))
+  const databasePath = join(root, 'GameInstallInfo.sqlite')
+  const client = new DatabaseSync(databasePath)
+  const originalCopyFileSync = fs.copyFileSync
+  const fixedSeconds = 1_700_000_000
+  const pinTimes = (): void => {
+    for (const path of [databasePath, `${databasePath}-wal`, `${databasePath}-shm`]) {
+      fs.utimesSync(path, fixedSeconds, fixedSeconds)
+    }
+  }
+  // Lo que veía la huella anterior: tamaño y mtime de los tres archivos y los
+  // marcadores 24-27 y 92-99 del encabezado del principal.
+  const metadataOnly = (): string =>
+    JSON.stringify(
+      [databasePath, `${databasePath}-wal`, `${databasePath}-shm`].map((path) => {
+        const stats = statSync(path)
+        const header = fs.readFileSync(path).subarray(0, 100)
+        return path === databasePath
+          ? [stats.size, stats.mtimeMs, header.subarray(24, 28).toString('hex'), header.subarray(92, 100).toString('hex')]
+          : [stats.size, stats.mtimeMs]
+      })
+    )
+  let metadataBefore = ''
+  let metadataUnchanged = false
+  let mainCopies = 0
+  try {
+    client.exec(
+      'PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE "DbSet" ("Id" TEXT, "ProductTitle" TEXT, "InstallDirectory" TEXT, "Installed" INT); CREATE TABLE "Other" ("v" TEXT)'
+    )
+    const insert = client.prepare(
+      'INSERT INTO "DbSet" ("Id", "ProductTitle", "InstallDirectory", "Installed") VALUES (?, ?, ?, ?)'
+    )
+    insert.run('amzn1.adg.product.5f000001', 'Same Meta Old', root, 1)
+    client.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+    insert.run('amzn1.adg.product.5f000002', 'Same Meta New', root, 1) // solo en el -wal
+    pinTimes()
+    metadataBefore = metadataOnly()
+    fs.copyFileSync = (...args: Parameters<typeof fs.copyFileSync>) => {
+      originalCopyFileSync(...args)
+      if (args[0] === databasePath && ++mainCopies === 1) {
+        client.exec('PRAGMA wal_checkpoint(TRUNCATE); INSERT INTO "Other" VALUES (\'third\')')
+        pinTimes()
+        metadataUnchanged = metadataOnly() === metadataBefore
+      }
+    }
+    syncBuiltinESMExports()
+    const result = readAmazonInstallInfoRows(databasePath)
+    assert.ok(metadataUnchanged, 'fixture premise: the checkpoint + write must leave size, mtime and header markers identical')
+    assert.deepEqual(
+      result.rows.map((row) => row.Id).sort(),
+      ['amzn1.adg.product.5f000001', 'amzn1.adg.product.5f000002'],
+      'same size and mtime must not hide a checkpoint: never return the stale-only snapshot'
+    )
+    assert.equal(mainCopies, 2, 'the first attempt must be discarded by the content digest and retried once')
+    console.log('checkpoint race with identical size/mtime (R4): content digest discarded the stale copy; retry returned both rows')
+  } finally {
+    fs.copyFileSync = originalCopyFileSync
+    syncBuiltinESMExports()
+    client.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+
 // ───────────────────────── 6. Estado "no instalado" en vivo ─────────────────────────
 
 // Sin base, el lector falla con error descriptivo; el servicio convierte ese

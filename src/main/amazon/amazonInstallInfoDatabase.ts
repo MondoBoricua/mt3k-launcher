@@ -1,4 +1,5 @@
-import { closeSync, copyFileSync, existsSync, mkdtempSync, openSync, readSync, rmSync, statSync } from 'node:fs'
+import { closeSync, copyFileSync, existsSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -84,15 +85,30 @@ function sqliteHeaderMarkers(databasePath: string): string {
   }
 }
 
+/** SHA-256 del contenido completo, leído en solo lectura. Hace que la huella
+ * no dependa de mtime: un checkpoint seguido de una escritura cambia el
+ * contenido del principal o del WAL aunque tamaño y mtime coincidan. */
+function contentDigest(path: string): string {
+  return createHash('sha256').update(readFileSync(path)).digest('hex')
+}
+
+/** El -shm es un índice que cambia con cada lector y SQLite lo reconstruye
+ * desde el WAL al abrir la copia, así que no se compara su contenido. */
+const CONTENT_HASHED_SUFFIXES: ReadonlySet<string> = new Set(['-wal', '-journal'])
+
 /** Huella serializada del conjunto origen; dos capturas iguales = el
  * conjunto completo (principal y sidecars) quedó estable entre ambas. */
 function captureSourceFingerprint(databasePath: string, instabilityToken: string): string {
-  const files: ReadonlyArray<readonly [string, boolean]> = [
-    [databasePath, true],
-    ...SIDECAR_SUFFIXES.map((suffix): readonly [string, boolean] => [`${databasePath}${suffix}`, false])
+  const files: ReadonlyArray<readonly [string, boolean, boolean]> = [
+    [databasePath, true, true],
+    ...SIDECAR_SUFFIXES.map((suffix): readonly [string, boolean, boolean] => [
+      `${databasePath}${suffix}`,
+      false,
+      CONTENT_HASHED_SUFFIXES.has(suffix)
+    ])
   ]
   const entries: string[] = []
-  for (const [path, includeHeader] of files) {
+  for (const [path, includeHeader, hashContent] of files) {
     if (!existsSync(path)) {
       entries.push('absent')
       continue
@@ -115,7 +131,17 @@ function captureSourceFingerprint(databasePath: string, instabilityToken: string
         continue
       }
     }
-    entries.push(`${stats.size}:${stats.mtimeMs}${markers}`)
+    let digest = ''
+    if (hashContent) {
+      try {
+        digest = `:${contentDigest(path)}`
+      } catch {
+        // Ante la duda, conservador: contenido ilegible = inestable.
+        entries.push(`unstable:${instabilityToken}`)
+        continue
+      }
+    }
+    entries.push(`${stats.size}:${stats.mtimeMs}${markers}${digest}`)
   }
   return entries.join('|')
 }
