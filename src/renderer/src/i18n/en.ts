@@ -1530,6 +1530,7 @@ export const english = {
     'launch.waitingForGame': 'MT3K Launcher is waiting for a verifiable game process.',
     'launch.automaticReturn': 'MT3K Launcher will return automatically when the game closes.',
     'launch.sessionActive': 'Your game session is being monitored in the background.',
+    "launch.keepPlaying": "Keep playing",
     "launch.stopWaiting": "Stop waiting",
     "launch.slow": "Still waiting for the game window. The launcher may need your input.",
     "launch.openProvider": "Open {provider}",

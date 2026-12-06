@@ -1540,6 +1540,7 @@ export const translations = {
     'launch.waitingForGame': 'MT3K Launcher wartet auf einen eindeutig erkennbaren Spielprozess.',
     'launch.automaticReturn': 'MT3K Launcher kehrt automatisch zurück, sobald das Spiel geschlossen wird.',
     'launch.sessionActive': 'Deine Spielsitzung wird im Hintergrund überwacht.',
+    "launch.keepPlaying": "Weiterspielen",
     "launch.stopWaiting": "Warten beenden",
     "launch.slow": "Das Spielfenster steht noch aus. Möglicherweise wartet der Launcher auf eine Eingabe.",
     "launch.openProvider": "{provider} öffnen",

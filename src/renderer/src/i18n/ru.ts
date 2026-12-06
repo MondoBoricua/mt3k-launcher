@@ -1433,6 +1433,7 @@ export const russian = {
   "launch.waitingForGame": "MT3K Launcher ожидает проверяемый процесс игры.",
   "launch.automaticReturn": "MT3K Launcher автоматически вернётся после закрытия игры.",
   "launch.sessionActive": "Игровой сеанс отслеживается в фоне.",
+    "launch.keepPlaying": "Продолжить игру",
     "launch.stopWaiting": "Прекратить ожидание",
     "launch.slow": "Окно игры ещё не появилось. Возможно, лаунчер ожидает ввода.",
     "launch.openProvider": "Открыть {provider}",
