@@ -6,6 +6,7 @@ import { OLED_CARE_IDLE_MINUTES, OLED_CARE_MODES } from '@shared/oledCarePolicy'
 import { launchProfileService } from './launchProfileService'
 import { losslessScalingService } from './losslessScalingService'
 import { fsr4LiteService } from './fsr4LiteService'
+import { amazonLibraryService } from './amazon/amazonLibrary'
 import { isLosslessScalingEligibleGame } from '@shared/losslessScalingPolicy'
 import { Fsr4LiteFailure, isFsr4RenderScale } from '@shared/fsr4LitePolicy'
 import { restoreRetroArchNetworkCommandsOnDisable } from './retro/retroArchNetworkConfig'
@@ -483,6 +484,12 @@ function validateSettingsPartial(value: unknown): asserts value is Partial<Orbit
         throw new Error('Invalid Moonlight host address')
       }
     }
+  }
+  if ('amazonLibraryEnabled' in partial && typeof partial.amazonLibraryEnabled !== 'boolean') {
+    throw new Error('Invalid amazonLibraryEnabled')
+  }
+  if (partial.amazonLibraryEnabled === true && process.platform !== 'win32') {
+    throw new Error('The Amazon Games library is only available on Windows')
   }
   if ('retroRomDirectories' in partial) {
     if (
@@ -1458,6 +1465,15 @@ export function registerIpcHandlers(
       else moonlightService.clearLibrary()
     } else if ('moonlightHosts' in partial && settingsStore.get('moonlightEnabled') === true) {
       void moonlightService.refresh(true)
+    }
+    if ('amazonLibraryEnabled' in partial) {
+      if (partial.amazonLibraryEnabled === true) {
+        void libraryService
+          .refreshInstalledProviders([{ provider: 'amazon' }])
+          .catch(() => undefined)
+      } else {
+        amazonLibraryService.reportDisabled()
+      }
     }
     if (retroPauseTurningOff) void restoreRetroArchNetworkCommandsOnDisable()
     if (rommConnectionChanged) {

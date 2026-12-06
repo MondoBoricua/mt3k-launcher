@@ -39,6 +39,7 @@ export const LIBRARY_SOURCE_ORDER: LibrarySource[] = [
   'playstation',
   'ea',
   'ubisoft',
+  'amazon',
   'retro',
   'local'
 ]

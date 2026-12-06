@@ -56,6 +56,7 @@ import { gogLibraryService } from '../gog/gogLibrary'
 import { eaLibraryService } from '../ea/eaLibrary'
 import { ubisoftLibraryService } from '../ubisoft/ubisoftLibrary'
 import { moonlightService } from '../moonlight/moonlightService'
+import { amazonLibraryService } from '../amazon/amazonLibrary'
 import type {
   InstalledLibraryProvider,
   InstalledLibraryRefreshTarget
@@ -72,7 +73,8 @@ const STARTUP_INSTALLED_LIBRARY_TARGETS: readonly InstalledLibraryRefreshTarget[
   { provider: 'xbox' },
   { provider: 'gog' },
   { provider: 'ea' },
-  { provider: 'ubisoft' }
+  { provider: 'ubisoft' },
+  { provider: 'amazon' }
 ]
 
 const librarySyncState = new Store<{ lastFullSyncAt?: number }>({
@@ -116,6 +118,7 @@ export class UnifiedLibraryService extends EventEmitter {
     eaLibraryService.on('updated', () => this.emitSnapshot())
     ubisoftLibraryService.on('updated', () => this.emitSnapshot())
     moonlightService.on('updated', () => this.emitSnapshot())
+    amazonLibraryService.on('updated', () => this.emitSnapshot())
   }
 
   hydrateFromDisk(legacySteamId?: string): void {
@@ -174,7 +177,8 @@ export class UnifiedLibraryService extends EventEmitter {
         playStationLibraryService.getProviderStatus(),
         retroLibraryService.getProviderStatus(),
         eaLibraryService.getProviderStatus(),
-        ubisoftLibraryService.getProviderStatus()
+        ubisoftLibraryService.getProviderStatus(),
+        amazonLibraryService.getProviderStatus()
       ]
     }
   }
@@ -296,6 +300,8 @@ export class UnifiedLibraryService extends EventEmitter {
       else if (provider === 'ea') refreshes.push(eaLibraryService.refreshInstalledGames())
       else if (provider === 'ubisoft') {
         refreshes.push(ubisoftLibraryService.refreshInstalledGames())
+      } else if (provider === 'amazon') {
+        refreshes.push(amazonLibraryService.refreshInstalledGames())
       }
     }
     await Promise.allSettled(refreshes)
@@ -708,10 +714,12 @@ export class UnifiedLibraryService extends EventEmitter {
       ],
       // These adapters intentionally overlap: all three share one in-flight
       // Windows registry discovery instead of spawning three PowerShell scans.
+      // Amazon reads its own SQLite database and joins the same batch.
       [
         () => gogLibraryService.refresh(),
         () => eaLibraryService.refresh(),
-        () => ubisoftLibraryService.refresh()
+        () => ubisoftLibraryService.refresh(),
+        () => amazonLibraryService.refresh()
       ],
       [() => retroLibraryService.refresh()]
     ]
@@ -742,6 +750,7 @@ export class UnifiedLibraryService extends EventEmitter {
       'playstation',
       'ea',
       'ubisoft',
+      'amazon',
       'local',
       'retro'
     ] as const) {

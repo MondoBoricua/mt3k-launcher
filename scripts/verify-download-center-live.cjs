@@ -175,7 +175,8 @@ async function main() {
       ['xbox', 'automatic'],
       ['steam', 'assisted'],
       ['epic', 'assisted'],
-      ['ubisoft', 'manual']
+      ['ubisoft', 'manual'],
+      ['amazon', 'manual']
     ]
   )
   assert.equal(

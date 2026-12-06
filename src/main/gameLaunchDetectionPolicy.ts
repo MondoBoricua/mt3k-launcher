@@ -15,7 +15,8 @@ const NO_EVIDENCE_TIMEOUT_MS: Record<GameProvider, number> = {
   ea: 90_000,
   ubisoft: 90_000,
   gog: 60_000,
-  moonlight: 35_000
+  moonlight: 35_000,
+  amazon: 90_000
 }
 
 const PROVISIONAL_HANDOFF_GRACE_MS: Record<GameProvider, number> = {
@@ -28,7 +29,8 @@ const PROVISIONAL_HANDOFF_GRACE_MS: Record<GameProvider, number> = {
   ea: 15_000,
   ubisoft: 15_000,
   gog: 12_000,
-  moonlight: 8_000
+  moonlight: 8_000,
+  amazon: 15_000
 }
 
 export const GAME_PROCESS_CANDIDATE_STABILITY_MS = 650

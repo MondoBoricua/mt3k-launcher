@@ -84,7 +84,7 @@ const RENDER_RATIO: Record<Fsr4RenderScale, string> = {
 }
 
 /** Proveedores cuyo ejecutable vive en esta PC. Retro y Remote Play no. */
-const LOCAL_PROVIDERS = new Set(['steam', 'epic', 'gog', 'xbox', 'ea', 'ubisoft', 'local'])
+const LOCAL_PROVIDERS = new Set(['steam', 'epic', 'gog', 'xbox', 'ea', 'ubisoft', 'amazon', 'local'])
 
 /** Juego instalado en esta PC. Retro, nube y tienda remota se quedan fuera. */
 export function isFsr4LiteEligibleGame(game: { provider: string, installed?: boolean }): boolean {

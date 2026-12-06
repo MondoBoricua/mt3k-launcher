@@ -34,6 +34,7 @@ const PROVIDER_LABEL_KEYS = {
   ea: 'library.source.ea',
   ubisoft: 'library.source.ubisoft',
   moonlight: 'library.source.moonlight',
+  amazon: 'library.source.amazon',
   local: 'library.source.local'
 } satisfies Record<GameProvider, TranslationKey>
 

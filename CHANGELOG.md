@@ -36,6 +36,7 @@ Base: ORBIT 0.1.4 con los cambios de 0.1.4-mt3k.17.
 
 - **Xbox Cloud Gaming.** Viene **apagado**. Muestra el catálogo de xCloud, marca los juegos de tu biblioteca que están en la nube y los abre en una ventana de navegador a pantalla completa controlable con mando. No guarda credenciales de Microsoft.
 - **Moonlight.** Viene **apagado** y solo en Windows. Importa las apps de tus equipos emparejados con Sunshine o GameStream a una biblioteca *Streaming* y las lanza con seguimiento de sesión. Si Moonlight no está instalado, indica dónde conseguirlo.
+- **Amazon Games.** Viene **apagado** y solo en Windows. Lee los juegos instalados desde la base de datos del cliente de Amazon sin tocarla (trabaja sobre una copia y la descarta si el cliente la estaba escribiendo), los lanza con seguimiento de sesión y, para instalar o desinstalar, abre el cliente de Amazon Games.
 - **RomM.** Viene **apagado**. Conecta tu servidor RomM con token o usuario y contraseña (guardados con el cifrado del sistema), muestra sus ROMs junto a las locales sin duplicarlas, carga sus portadas y descarga cada ROM a la carpeta de su consola comprobando el tamaño.
 
 ### Arreglos

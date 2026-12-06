@@ -106,7 +106,9 @@ interface PreferencesState {
   /** Windows-only. Apagado: la ficha del juego no muestra FSR 4.1 Lite. */
   fsr4LiteEnabled: boolean
   /** Vista Backlog, estados de progreso y edición manual de tiempo jugado. */
-  backlogEnabled: boolean
+  backlogEnabled: boolean,
+  /** Windows-only; off until the user enables the Amazon Games library. */
+  amazonLibraryEnabled: boolean
   fsr4LiteAutoUpdate: boolean
   fsr4LiteOverlayDefault: boolean
   fsr4LiteRenderScaleDefault: 'game' | 'native' | 'quality' | 'balanced' | 'performance'
@@ -593,6 +595,7 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
   losslessScalingDefaultForGames: false,
   fsr4LiteEnabled: false,
   backlogEnabled: false,
+  amazonLibraryEnabled: false,
   fsr4LiteAutoUpdate: true,
   fsr4LiteOverlayDefault: false,
   fsr4LiteRenderScaleDefault: 'game',
@@ -759,6 +762,7 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
       losslessScalingDefaultForGames: settings.losslessScalingDefaultForGames === true,
       fsr4LiteEnabled: settings.fsr4LiteEnabled === true,
       backlogEnabled: settings.backlogEnabled === true,
+      amazonLibraryEnabled: settings.amazonLibraryEnabled === true,
       fsr4LiteAutoUpdate: settings.fsr4LiteAutoUpdate !== false,
       fsr4LiteOverlayDefault: settings.fsr4LiteOverlayDefault === true,
       fsr4LiteRenderScaleDefault: settings.fsr4LiteRenderScaleDefault === 'native'

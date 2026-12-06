@@ -18,7 +18,8 @@ const AUTOMATIC_LIBRARY_PROVIDERS = new Set<GameProvider>([
   'xbox',
   'playstation',
   'ea',
-  'ubisoft'
+  'ubisoft',
+  'amazon'
 ])
 
 const AUXILIARY_TITLE_PATTERNS: ReadonlyArray<{

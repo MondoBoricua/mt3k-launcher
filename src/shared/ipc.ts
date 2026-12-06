@@ -497,6 +497,11 @@ export interface OrbitSettings {
   losslessScalingPath?: string
   /** Install FSR 4.1 Lite through OptiScaler (Windows only). Off by default. */
   fsr4LiteEnabled?: boolean
+  /**
+   * Read installed games from the local Amazon Games app database
+   * (read-only, no sign-in). Windows only and off by default.
+   */
+  amazonLibraryEnabled?: boolean
   /** Refresh installed games when a newer OptiScaler nightly exists. On by default. */
   fsr4LiteAutoUpdate?: boolean
   /** Default FPS overlay for a newly configured game. Off by default. */
@@ -1117,6 +1122,7 @@ export type GameProvider =
   | 'ea'
   | 'ubisoft'
   | 'moonlight'
+  | 'amazon'
   | 'local'
 
 /** How the current account can access a provider library title. */
@@ -1734,6 +1740,7 @@ export type LibraryStatusProvider =
   | 'retro'
   | 'ea'
   | 'ubisoft'
+  | 'amazon'
 export type LibraryProviderState =
   | 'idle'
   | 'scanning'

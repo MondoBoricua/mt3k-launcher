@@ -3,6 +3,7 @@ import type { GameProvider } from '@shared/ipc'
 import customIcon from '@renderer/assets/library-icons/custom.png'
 import eaIcon from '@renderer/assets/library-icons/ea.png'
 import epicIcon from '@renderer/assets/library-icons/epic.png'
+import amazonIcon from '@renderer/assets/library-icons/amazon.png'
 import gogIcon from '@renderer/assets/library-icons/gog.png'
 import playStationIcon from '@renderer/assets/library-icons/playstation.png'
 import retroIcon from '@renderer/assets/library-icons/retro.png'
@@ -19,6 +20,7 @@ const PROVIDER_ICONS = {
   retro: retroIcon,
   ea: eaIcon,
   ubisoft: ubisoftIcon,
+  amazon: amazonIcon,
   local: customIcon
 } satisfies Record<Exclude<GameProvider, 'moonlight'>, string>
 

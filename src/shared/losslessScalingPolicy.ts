@@ -54,6 +54,7 @@ const LOCAL_LAUNCH_PROVIDERS = new Set([
   'retro',
   'ea',
   'ubisoft',
+  'amazon',
   'local'
 ])
 

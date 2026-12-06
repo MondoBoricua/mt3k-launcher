@@ -63,6 +63,7 @@ const KNOWN_PROVIDERS = new Set<GameProvider>([
   'ea',
   'ubisoft',
   'moonlight',
+  'amazon',
   'local'
 ])
 

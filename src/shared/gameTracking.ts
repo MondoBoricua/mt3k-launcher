@@ -16,6 +16,8 @@ export type GameTrackingMethod = (typeof GAME_TRACKING_METHODS)[number]
  * Provider-specific tracking order. Every entry after the first method is an
  * always-on fallback, not a user-disabled alternative. The order mirrors the
  * strongest stable identity each launcher exposes during its hand-off.
+ * Amazon launches through `amazon-games://play/<id>`, so the install directory
+ * of the database row is the strongest stable identity.
  */
 export const GAME_TRACKING_METHODS_BY_PROVIDER = {
   local: ['process-tree', 'executable', 'install-directory'],
@@ -27,7 +29,8 @@ export const GAME_TRACKING_METHODS_BY_PROVIDER = {
   retro: ['process-tree', 'executable', 'install-directory'],
   ea: ['install-directory', 'executable', 'provider-handoff'],
   ubisoft: ['install-directory', 'executable', 'provider-handoff'],
-  moonlight: ['process-tree', 'executable']
+  moonlight: ['process-tree', 'executable'],
+  amazon: ['install-directory', 'executable', 'provider-handoff']
 } as const satisfies Record<GameProvider, readonly GameTrackingMethod[]>
 
 export function gameTrackingMethodsForProvider(
