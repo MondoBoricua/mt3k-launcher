@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { register } from 'node:module'
+import { register, syncBuiltinESMExports } from 'node:module'
 import { DatabaseSync } from 'node:sqlite'
 import {
   amazonGamesInstallUri,
@@ -371,6 +372,171 @@ withIsolatedTmpdir(() => {
   )
   rmSync(garbageRoot, { recursive: true, force: true })
   console.log('wal (c): inconsistent copies retry once and then fail visibly as source-unavailable')
+})
+
+// ───────────── 5d. Carrera de checkpoint del cliente dentro de la ventana de copia ─────────────
+//
+// Revisión R3 (hallazgo ALTO, sonda independiente /tmp/orbit-r3-race.mts):
+// un checkpoint TRUNCATE del cliente ENTRE la copia del .sqlite y la del
+// -wal dejaba una copia de SQLite VÁLIDA pero VIEJA (la fila comprometida
+// solo en el -wal desaparecía del resultado) que se devolvía como éxito.
+// Regresión: la huella del conjunto origen antes/después de copiar debe
+// detectar la inestabilidad, descartar la copia y reintentar una vez. El
+// resultado aceptable es AMBAS filas (si el segundo intento es estable) o
+// el error visible source-unavailable; NUNCA éxito parcial con solo la
+// fila vieja. Como la sonda del revisor, el checkpoint del cliente se
+// dispara SOLO en la primera copia del principal: el segundo intento es
+// estable y debe devolver ambas filas (la variante que nunca se estabiliza
+// es el bloque siguiente). El hook de copyFileSync es solo de este proceso
+// (patrón de la sonda del revisor) y se restaura en finally.
+withIsolatedTmpdir(() => {
+  const raceRoot = mkdtempSync(join(tmpdir(), 'mt3k-amazon-wal-race-'))
+  const raceDatabasePath = join(raceRoot, 'GameInstallInfo.sqlite')
+  const raceClient = new DatabaseSync(raceDatabasePath)
+  const originalCopyFileSync = fs.copyFileSync
+  let mainCopies = 0
+  const temporaryDirectoriesBefore = new Set(
+    readdirSync(tmpdir()).filter((name) => name.startsWith('mt3k-amazon-'))
+  )
+  try {
+    raceClient.exec(
+      'PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE "DbSet" ("Id" TEXT NOT NULL PRIMARY KEY, "ProductTitle" TEXT, "InstallDirectory" TEXT, "Installed" INTEGER NOT NULL DEFAULT 0)'
+    )
+    const raceInsert = raceClient.prepare(
+      'INSERT INTO "DbSet" ("Id", "ProductTitle", "InstallDirectory", "Installed") VALUES (?, ?, ?, ?)'
+    )
+    raceInsert.run('amzn1.adg.product.ra3e0001', 'Race Old', raceRoot, 1)
+    raceClient.exec('PRAGMA wal_checkpoint(TRUNCATE)') // la fila vieja queda comprometida en el principal
+    raceInsert.run('amzn1.adg.product.ra3e0002', 'Race New', raceRoot, 1) // vive SOLO en el -wal
+    assert.ok(
+      existsSync(`${raceDatabasePath}-wal`) && statSync(`${raceDatabasePath}-wal`).size > 0,
+      'fixture must keep the new row un-checkpointed in the -wal'
+    )
+    fs.copyFileSync = (...args: Parameters<typeof fs.copyFileSync>) => {
+      originalCopyFileSync(...args)
+      if (args[0] === raceDatabasePath) {
+        mainCopies += 1
+        if (mainCopies === 1) {
+          // Checkpoint REAL del cliente dentro de la ventana de copia (solo
+          // en la primera copia del principal, como la sonda del revisor):
+          // el -wal se vacía DESPUÉS de que el lector ya copió el principal,
+          // de modo que el primer intento es inestable y el segundo estable.
+          raceClient.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+        }
+      }
+    }
+    syncBuiltinESMExports()
+    try {
+      const raced = readAmazonInstallInfoRows(raceDatabasePath)
+      assert.equal(raced.source, 'temporary-copy')
+      assert.deepEqual(
+        raced.rows.map((row) => row.Id).sort(),
+        ['amzn1.adg.product.ra3e0001', 'amzn1.adg.product.ra3e0002'],
+        'the only acceptable success is BOTH rows (committed + WAL-only), never the stale-only snapshot'
+      )
+      assert.equal(
+        mainCopies,
+        2,
+        'the unstable first attempt must be discarded and retried exactly once'
+      )
+      console.log(
+        'checkpoint race (R3 ALTO): inconsistent copy discarded and retried; retry returned both rows (old + WAL-only new)'
+      )
+    } catch (raceError) {
+      const message = raceError instanceof Error ? raceError.message : String(raceError)
+      assert.match(
+        message,
+        /unavailable/u,
+        'if the retry is also unstable the failure must be the visible source-unavailable error'
+      )
+      assert.equal(mainCopies, 2, 'both copy attempts must have run before failing')
+      console.log(
+        'checkpoint race (R3 ALTO): source unstable across both attempts → visible source-unavailable (never stale-only success)'
+      )
+    }
+    const leaked = readdirSync(tmpdir()).filter(
+      (name) => name.startsWith('mt3k-amazon-') && !temporaryDirectoriesBefore.has(name)
+    )
+    assert.equal(
+      leaked.length,
+      0,
+      `race attempts must clean their temporary copies (leaked: ${JSON.stringify(leaked)})`
+    )
+  } finally {
+    fs.copyFileSync = originalCopyFileSync
+    syncBuiltinESMExports()
+    raceClient.close()
+    rmSync(raceRoot, { recursive: true, force: true })
+  }
+})
+
+// Variante determinista de la misma carrera: el cliente escribe Y hace
+// checkpoint en TODOS los intentos (la fuente nunca se estabiliza dentro de
+// la ventana de copia) → error visible source-unavailable tras exactamente
+// los dos intentos, nunca éxito parcial.
+withIsolatedTmpdir(() => {
+  const churnRoot = mkdtempSync(join(tmpdir(), 'mt3k-amazon-wal-churn-'))
+  const churnDatabasePath = join(churnRoot, 'GameInstallInfo.sqlite')
+  const churnClient = new DatabaseSync(churnDatabasePath)
+  const originalCopyFileSync = fs.copyFileSync
+  let churnedMainCopies = 0
+  const temporaryDirectoriesBefore = new Set(
+    readdirSync(tmpdir()).filter((name) => name.startsWith('mt3k-amazon-'))
+  )
+  try {
+    churnClient.exec(
+      'PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE "DbSet" ("Id" TEXT NOT NULL PRIMARY KEY, "ProductTitle" TEXT, "InstallDirectory" TEXT, "Installed" INTEGER NOT NULL DEFAULT 0)'
+    )
+    churnClient
+      .prepare('INSERT INTO "DbSet" ("Id", "ProductTitle", "InstallDirectory", "Installed") VALUES (?, ?, ?, ?)')
+      .run('amzn1.adg.product.ra3e0003', 'Churn Seed', churnRoot, 1)
+    churnClient.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+    const churnInsert = churnClient.prepare(
+      'INSERT INTO "DbSet" ("Id", "ProductTitle", "InstallDirectory", "Installed") VALUES (?, ?, ?, ?)'
+    )
+    fs.copyFileSync = (...args: Parameters<typeof fs.copyFileSync>) => {
+      originalCopyFileSync(...args)
+      if (args[0] === churnDatabasePath) {
+        churnedMainCopies += 1
+        // Escritura + checkpoint en CADA intento: el principal y el -wal
+        // cambian dentro de la ventana de copia siempre.
+        churnInsert.run(
+          `amzn1.adg.product.ra3e000${3 + churnedMainCopies}`,
+          `Churn ${churnedMainCopies}`,
+          churnRoot,
+          1
+        )
+        churnClient.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+      }
+    }
+    syncBuiltinESMExports()
+    assert.throws(
+      () => readAmazonInstallInfoRows(churnDatabasePath),
+      /unavailable/u,
+      'a source that changes during BOTH copy attempts must fail visibly as source-unavailable, never succeed with a partial snapshot'
+    )
+    assert.equal(
+      churnedMainCopies,
+      2,
+      'the reader must make exactly the two attempts before failing'
+    )
+    const leaked = readdirSync(tmpdir()).filter(
+      (name) => name.startsWith('mt3k-amazon-') && !temporaryDirectoriesBefore.has(name)
+    )
+    assert.equal(
+      leaked.length,
+      0,
+      `failed churn attempts must clean their temporary copies (leaked: ${JSON.stringify(leaked)})`
+    )
+    console.log(
+      'checkpoint churn: source unstable in both attempts fails visibly as source-unavailable after exactly two attempts'
+    )
+  } finally {
+    fs.copyFileSync = originalCopyFileSync
+    syncBuiltinESMExports()
+    churnClient.close()
+    rmSync(churnRoot, { recursive: true, force: true })
+  }
 })
 
 // ───────────────────────── 6. Estado "no instalado" en vivo ─────────────────────────

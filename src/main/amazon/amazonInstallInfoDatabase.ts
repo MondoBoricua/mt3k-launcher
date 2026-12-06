@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { closeSync, copyFileSync, existsSync, mkdtempSync, openSync, readSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -21,7 +21,11 @@ import {
  * `-shm` junto a la base si el directorio es escribible (medido en la revisión
  * R2 con el Electron del proyecto). El directorio de la app no debe cambiar ni
  * un archivo ni un mtime ni un hash, así que toda lectura pasa por una copia
- * temporal desechable de la base y de los sidecars que existan.
+ * temporal desechable de la base y de los sidecars que existan, validada con
+ * una huella del conjunto origen antes y después de copiar (revisión R3): si
+ * el conjunto cambió dentro de la ventana de copia, la copia se descarta y se
+ * reintenta una vez; si vuelve a moverse, error visible de fuente no
+ * disponible.
  */
 
 /** La app guarda la base junto a `-wal`/`-shm` cuando usa journal WAL. */
@@ -32,11 +36,89 @@ const SIDECAR_SUFFIXES = ['-wal', '-shm', '-journal'] as const
 
 /**
  * Si la copia sale inconsistente (el cliente de Amazon estaba escribiendo a
- * medias) se reintenta una vez con copia nueva; si tampoco cuadra, error
- * visible de fuente no disponible (el servicio lo convierte en estado error
- * con issue 'source-unavailable').
+ * medias, o el conjunto principal+sidecars cambió DENTRO de la ventana de
+ * copia: p. ej. un checkpoint TRUNCATE entre la copia del .sqlite y la del
+ * -wal deja una copia válida pero VIEJA) se descarta y se reintenta una vez
+ * con copia nueva; si tampoco cuadra, error visible de fuente no disponible
+ * (el servicio lo convierte en estado error con issue 'source-unavailable').
+ * Nunca se devuelve como éxito una copia que no retrate un mismo instante.
  */
 const COPY_ATTEMPTS = 2
+
+/**
+ * Huella del conjunto origen en un instante (principal + sidecars que
+ * existan): existencia, tamaño y mtimeMs de cada archivo, y para el
+ * principal además los bytes del encabezado SQLite que cambian con cada
+ * escritura comprometida: file change counter (24-27) y
+ * version-valid-for + versión (92-99). La copia solo es válida si la huella
+ * ANTES de copiar coincide EXACTAMENTE con la DESPUÉS: un tamaño o un mtime
+ * puede quedar igual por coincidencia de granularidad, pero si algún campo
+ * difiere la fuente se movió a mitad de la copia y el retrato es de dos
+ * instantes distintos. Ante la duda (archivo que desaparece u encabezado
+ * ilegible durante la propia observación) la entrada se marca inestable con
+ * un token único por captura, que nunca coincide consigo misma → reintento.
+ */
+
+/** Bytes del encabezado SQLite que se leen para los marcadores (0-99). */
+const SQLITE_HEADER_BYTES = 100
+
+/** Rangos del encabezado: change counter (24-27) y version-valid-for (92-99). */
+const SQLITE_HEADER_MARKER_RANGES: ReadonlyArray<readonly [number, number]> = [
+  [24, 28],
+  [92, 100]
+]
+
+/** Lee del principal (solo lectura, el original no se modifica nunca) los
+ * bytes 24-27 y 92-99 del encabezado, como hex estable para la huella. */
+function sqliteHeaderMarkers(databasePath: string): string {
+  const fd = openSync(databasePath, 'r')
+  try {
+    const header = Buffer.alloc(SQLITE_HEADER_BYTES)
+    const bytesRead = readSync(fd, header, 0, SQLITE_HEADER_BYTES, 0)
+    const markers = SQLITE_HEADER_MARKER_RANGES.map(([start, end]) =>
+      header.subarray(start, end).toString('hex')
+    ).join('-')
+    return `${bytesRead}:${markers}`
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/** Huella serializada del conjunto origen; dos capturas iguales = el
+ * conjunto completo (principal y sidecars) quedó estable entre ambas. */
+function captureSourceFingerprint(databasePath: string, instabilityToken: string): string {
+  const files: ReadonlyArray<readonly [string, boolean]> = [
+    [databasePath, true],
+    ...SIDECAR_SUFFIXES.map((suffix): readonly [string, boolean] => [`${databasePath}${suffix}`, false])
+  ]
+  const entries: string[] = []
+  for (const [path, includeHeader] of files) {
+    if (!existsSync(path)) {
+      entries.push('absent')
+      continue
+    }
+    let stats: { size: number; mtimeMs: number }
+    try {
+      stats = statSync(path)
+    } catch {
+      // Desapareció entre existsSync y statSync: inestable por definición.
+      entries.push(`unstable:${instabilityToken}`)
+      continue
+    }
+    let markers = ''
+    if (includeHeader) {
+      try {
+        markers = `:${sqliteHeaderMarkers(path)}`
+      } catch {
+        // Ante la duda, conservador: encabezado ilegible = inestable.
+        entries.push(`unstable:${instabilityToken}`)
+        continue
+      }
+    }
+    entries.push(`${stats.size}:${stats.mtimeMs}${markers}`)
+  }
+  return entries.join('|')
+}
 
 /** Ruta relativa de la base dentro de LOCALAPPDATA (citada: Playnite AmazonGamesLibrary.cs). */
 export function amazonInstallInfoDatabasePath(localAppData: string): string {
@@ -76,9 +158,12 @@ export function isAmazonSqliteReaderAvailable(): boolean {
 
 /**
  * Lee las filas instaladas sin tocar el directorio de la app. Copia la base y
- * sus sidecars (-wal, -shm, -journal) a un temporal propio, abre y lee SOLO la
- * copia y borra el temporal en finally (también si la copia o la lectura
- * fallan). El original nunca se abre ni se escribe.
+ * sus sidecars (-wal, -shm, -journal) a un temporal propio SOLO si el
+ * conjunto origen completa la copia sin cambiar (huella antes/después:
+ * existencia, tamaño, mtime y, para el principal, los bytes 24-27 y 92-99
+ * del encabezado), abre y lee SOLO la copia y borra el temporal en finally
+ * (también si la copia o la lectura fallan). El original nunca se abre ni se
+ * escribe.
  */
 export function readAmazonInstallInfoRows(databasePath: string): AmazonInstallInfoReadResult {
   if (!existsSync(databasePath)) {
@@ -89,11 +174,23 @@ export function readAmazonInstallInfoRows(databasePath: string): AmazonInstallIn
   for (let attempt = 0; attempt < COPY_ATTEMPTS; attempt += 1) {
     const temporaryDirectory = mkdtempSync(join(tmpdir(), 'mt3k-amazon-'))
     try {
+      // Huella ANTES de copiar: el principal y los sidecars deben pertenecer
+      // al MISMO instante lógico. Si la huella DESPUÉS de copiar difiere
+      // (checkpoint TRUNCATE del cliente dentro de la ventana, escritura a
+      // medias…), la copia puede ser una base SQLite válida pero VIEJA: se
+      // descarta y se reintenta; nunca se devuelve como éxito parcial.
+      const fingerprintBefore = captureSourceFingerprint(databasePath, `attempt-${attempt}-before`)
       const copyPath = join(temporaryDirectory, 'GameInstallInfo.sqlite')
       copyFileSync(databasePath, copyPath)
       for (const suffix of SIDECAR_SUFFIXES) {
         const sidecar = `${databasePath}${suffix}`
         if (existsSync(sidecar)) copyFileSync(sidecar, `${copyPath}${suffix}`)
+      }
+      const fingerprintAfter = captureSourceFingerprint(databasePath, `attempt-${attempt}-after`)
+      if (fingerprintBefore !== fingerprintAfter) {
+        throw new Error(
+          `Amazon install database changed while it was copied (main and sidecars are not from a single instant): before [${fingerprintBefore}] != after [${fingerprintAfter}]`
+        )
       }
       const handle = openTemporaryCopyHandle(copyPath)
       try {
