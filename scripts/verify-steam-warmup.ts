@@ -1,16 +1,21 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
+  RECENT_GAME_LAUNCH_WINDOW_MS,
   STEAM_DESKTOP_MODE_ARGUMENT,
   STEAM_WARMUP_DELAY_MS,
   decideSteamWarmup,
-  isSteamClientProcessName,
+  isGameLaunchActive,
   isSteamDesktopModeEnabled,
   isSteamWarmupEnabled,
   steamClientLaunchArguments,
-  steamConsoleShowsBigPictureSince,
+  steamClientRunningState,
   steamWarmupStaticSkipReason
 } from '../src/main/steam/steamClientLaunchPolicy.ts'
+import {
+  runSteamWarmupWith,
+  type SteamWarmupDependencies
+} from '../src/main/steam/steamWarmupRunner.ts'
 
 // Argumentos: -silent [-nobigpicture] [-applaunch N]
 assert.equal(STEAM_DESKTOP_MODE_ARGUMENT, '-nobigpicture')
@@ -50,57 +55,156 @@ assert.equal(isSteamDesktopModeEnabled('win32', undefined), true)
 assert.equal(isSteamDesktopModeEnabled('win32', false), false)
 assert.equal(isSteamDesktopModeEnabled('linux', true), false)
 
+// Estado de Steam según tasklist: una lista vacía es "desconocido" (tasklist
+// siempre lista al menos System Idle Process cuando funciona).
+assert.equal(steamClientRunningState(['explorer.exe', 'Steam.exe']), 'running')
+assert.equal(steamClientRunningState(['steamwebhelper.exe', 'explorer.exe']), 'not-running')
+assert.equal(steamClientRunningState([]), 'unknown')
+
+// Lanzamiento de juego en curso o reciente.
+assert.equal(isGameLaunchActive({ inFlight: 1, lastStartedAt: undefined }, 0), true)
+assert.equal(isGameLaunchActive({ inFlight: 0, lastStartedAt: undefined }, 50_000), false)
+assert.equal(isGameLaunchActive({ inFlight: 0, lastStartedAt: 1_000 }, 1_000 + RECENT_GAME_LAUNCH_WINDOW_MS - 1), true)
+assert.equal(isGameLaunchActive({ inFlight: 0, lastStartedAt: 1_000 }, 1_000 + RECENT_GAME_LAUNCH_WINDOW_MS), false)
+
 // Decisión de precalentar.
 const ready = {
   platform: 'win32' as NodeJS.Platform,
   enabled: true,
   startedInBackground: false,
   hasInstalledSteamGames: true,
-  steamExecutableFound: true
+  steamExecutableFound: true,
+  cancelled: false,
+  gameLaunchActive: false
 }
 assert.equal(steamWarmupStaticSkipReason(ready), undefined)
-assert.deepEqual(decideSteamWarmup({ ...ready, steamRunning: false }), { warmUp: true })
-assert.deepEqual(decideSteamWarmup({ ...ready, steamRunning: true }), { warmUp: false, reason: 'steam-running' })
-assert.deepEqual(decideSteamWarmup({ ...ready, enabled: false, steamRunning: false }), { warmUp: false, reason: 'disabled' })
+assert.deepEqual(decideSteamWarmup({ ...ready, steamState: 'not-running' }), { warmUp: true })
+assert.deepEqual(decideSteamWarmup({ ...ready, steamState: 'running' }), { warmUp: false, reason: 'steam-running' })
+assert.deepEqual(decideSteamWarmup({ ...ready, steamState: 'unknown' }), { warmUp: false, reason: 'steam-state-unknown' })
+assert.deepEqual(decideSteamWarmup({ ...ready, enabled: false, steamState: 'not-running' }), { warmUp: false, reason: 'disabled' })
+assert.deepEqual(decideSteamWarmup({ ...ready, cancelled: true, steamState: 'not-running' }), { warmUp: false, reason: 'cancelled' })
 assert.deepEqual(
-  decideSteamWarmup({ ...ready, startedInBackground: true, steamRunning: false }),
+  decideSteamWarmup({ ...ready, gameLaunchActive: true, steamState: 'not-running' }),
+  { warmUp: false, reason: 'game-launch-active' }
+)
+assert.deepEqual(
+  decideSteamWarmup({ ...ready, startedInBackground: true, steamState: 'not-running' }),
   { warmUp: false, reason: 'started-in-background' }
 )
 assert.deepEqual(
-  decideSteamWarmup({ ...ready, hasInstalledSteamGames: false, steamRunning: false }),
+  decideSteamWarmup({ ...ready, hasInstalledSteamGames: false, steamState: 'not-running' }),
   { warmUp: false, reason: 'no-installed-steam-games' }
 )
 assert.deepEqual(
-  decideSteamWarmup({ ...ready, steamExecutableFound: false, steamRunning: false }),
+  decideSteamWarmup({ ...ready, steamExecutableFound: false, steamState: 'not-running' }),
   { warmUp: false, reason: 'steam-not-found' }
 )
 assert.deepEqual(
-  decideSteamWarmup({ ...ready, platform: 'darwin', steamRunning: false }),
+  decideSteamWarmup({ ...ready, platform: 'darwin', steamState: 'not-running' }),
   { warmUp: false, reason: 'unsupported-platform' }
 )
-// Las condiciones baratas se deciden antes de preguntar si Steam corre (tasklist).
 assert.equal(steamWarmupStaticSkipReason({ ...ready, enabled: false }), 'disabled')
 assert.ok(STEAM_WARMUP_DELAY_MS >= 10_000, 'el precalentado no compite con el arranque')
 
-// Proceso de Steam en la lista de tasklist.
-assert.equal(isSteamClientProcessName(['explorer.exe', 'Steam.exe']), true)
-assert.equal(isSteamClientProcessName(['steamwebhelper.exe', 'explorer.exe']), false)
-assert.equal(isSteamClientProcessName([]), false)
+// Ejecución con promesas diferidas: lo que cambie mientras tasklist está
+// pendiente se revalida justo antes del spawn.
+interface Deferred<T> { promise: Promise<T>; resolve: (value: T) => void }
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => { resolve = done })
+  return { promise, resolve }
+}
 
-// Big Picture en console_log.txt (formato real medido en la Ally, hora local).
-const consoleLog = [
-  '[2026-12-06 09:29:58] Loaded Config for Last Resort Path for App ID 769, Controller 0: ...',
-  '[2026-12-06 09:30:31] ExecCommandLine: ""C:\\Program Files (x86)\\Steam\\steam.exe" -silent -applaunch 204450"',
-  '[2026-12-06 09:31:42] Loaded Config for Last Resort Path for App ID 769, Controller 0: ...'
-].join('\r\n')
-assert.equal(steamConsoleShowsBigPictureSince(consoleLog, new Date(2026, 11, 6, 9, 31, 0)), true)
-assert.equal(steamConsoleShowsBigPictureSince(consoleLog, new Date(2026, 11, 6, 9, 31, 43)), false)
-assert.equal(steamConsoleShowsBigPictureSince('', new Date(0)), false)
-assert.equal(steamConsoleShowsBigPictureSince('garbage line', new Date(0)), false)
+interface Harness {
+  deps: SteamWarmupDependencies
+  state: { warmupEnabled: boolean; desktopModeEnabled: boolean; gameLaunchActive: boolean }
+  controller: AbortController
+  tasklist: Deferred<readonly string[]>
+  spawns: { executable: string; args: readonly string[] }[]
+  logs: string[]
+}
 
-// El lanzamiento real de Steam pasa por el helper, no por un arreglo fijo.
+function harness(): Harness {
+  const state = { warmupEnabled: true, desktopModeEnabled: true, gameLaunchActive: false }
+  const tasklist = deferred<readonly string[]>()
+  const spawns: Harness['spawns'] = []
+  const logs: string[] = []
+  const deps: SteamWarmupDependencies = {
+    platform: 'win32',
+    findExecutable: () => 'C:\\Steam\\steam.exe',
+    readSettings: () => ({ warmupEnabled: state.warmupEnabled, desktopModeEnabled: state.desktopModeEnabled }),
+    hasInstalledSteamGames: () => true,
+    isGameLaunchActive: () => state.gameLaunchActive,
+    listProcessNames: () => tasklist.promise,
+    spawn: async (executable, args) => { spawns.push({ executable, args }); return 4242 },
+    log: (message) => { logs.push(message) }
+  }
+  return { deps, state, controller: new AbortController(), tasklist, spawns, logs }
+}
+
+async function runWith(
+  change: (h: Harness) => void,
+  processNames: readonly string[] = ['System Idle Process', 'explorer.exe']
+): Promise<Harness> {
+  const h = harness()
+  const run = runSteamWarmupWith(h.deps, { startedInBackground: false, signal: h.controller.signal })
+  await Promise.resolve()
+  change(h)
+  h.tasklist.resolve(processNames)
+  await run
+  return h
+}
+
+{
+  const h = await runWith(() => undefined)
+  assert.deepEqual(h.spawns, [{ executable: 'C:\\Steam\\steam.exe', args: ['-silent', '-nobigpicture'] }])
+}
+{
+  const h = await runWith((x) => { x.state.warmupEnabled = false })
+  assert.deepEqual(h.spawns, [], 'turning warm-up off while tasklist is pending prevents the spawn')
+  assert.ok(h.logs.some((line) => line.includes('reason=disabled')))
+}
+{
+  const h = await runWith((x) => { x.controller.abort() })
+  assert.deepEqual(h.spawns, [], 'app shutdown while tasklist is pending prevents the spawn')
+  assert.ok(h.logs.some((line) => line.includes('reason=cancelled')))
+}
+{
+  const h = await runWith((x) => { x.state.gameLaunchActive = true })
+  assert.deepEqual(h.spawns, [], 'a game launch that starts while tasklist is pending prevents the spawn')
+  assert.ok(h.logs.some((line) => line.includes('reason=game-launch-active')))
+}
+{
+  const h = await runWith(() => undefined, [])
+  assert.deepEqual(h.spawns, [], 'tasklist failure means unknown and skips the warm-up')
+  assert.ok(h.logs.some((line) => line.includes('reason=steam-state-unknown')))
+}
+{
+  const h = await runWith(() => undefined, ['System Idle Process', 'steam.exe'])
+  assert.deepEqual(h.spawns, [])
+  assert.ok(h.logs.some((line) => line.includes('reason=steam-running')))
+}
+{
+  const h = await runWith((x) => { x.state.desktopModeEnabled = false })
+  assert.deepEqual(h.spawns.map((spawn) => spawn.args), [['-silent']], 'desktop mode is read at spawn time')
+}
+{
+  // Cancelado antes de empezar: ni siquiera consulta tasklist.
+  const h = harness()
+  let tasklistCalls = 0
+  h.deps.listProcessNames = async () => { tasklistCalls += 1; return ['System Idle Process'] }
+  h.controller.abort()
+  await runSteamWarmupWith(h.deps, { startedInBackground: false, signal: h.controller.signal })
+  assert.equal(tasklistCalls, 0)
+  assert.deepEqual(h.spawns, [])
+}
+
+// El lanzamiento real de Steam pasa por el helper y marca el lanzamiento en curso.
 const launcherSource = readFileSync('src/main/gameLauncher.ts', 'utf8')
 assert.ok(!launcherSource.includes("['-silent', '-applaunch'"), 'gameLauncher still hardcodes -silent -applaunch')
 assert.match(launcherSource, /steamLaunchArguments\(/)
+assert.match(launcherSource, /export function gameLaunchActivity\(/)
+const warmupSource = readFileSync('src/main/steam/steamWarmup.ts', 'utf8')
+assert.match(warmupSource, /AbortController/, 'the scheduled warm-up can be cancelled while it runs')
 
 console.log('steam warmup and desktop mode checks passed')

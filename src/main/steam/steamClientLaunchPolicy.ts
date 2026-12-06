@@ -1,6 +1,6 @@
 /**
  * Pure rules for starting the Steam client from MT3K Launcher: command-line
- * arguments, the background warm-up decision and the Big Picture console marker.
+ * arguments and the background warm-up decision.
  * Kept free of Electron imports so scripts/verify-steam-warmup.ts can run it in Node.
  */
 
@@ -19,8 +19,8 @@ export const STEAM_APP_LAUNCH_ARGUMENT = '-applaunch'
 export const STEAM_CLIENT_PROCESS_NAME = 'steam.exe'
 /** Wait after the window is ready so the warm-up never competes with MT3K's own startup. */
 export const STEAM_WARMUP_DELAY_MS = 20_000
-/** console_log.txt line written when Big Picture takes over (App ID 769 is Big Picture). */
-export const STEAM_BIG_PICTURE_CONSOLE_MARKER = 'Loaded Config for Last Resort Path for App ID 769'
+/** A game launched this recently still owns the machine: the warm-up stays out of its way. */
+export const RECENT_GAME_LAUNCH_WINDOW_MS = 120_000
 
 export interface SteamClientLaunchOptions {
   /** The "open Steam in desktop mode" setting. */
@@ -59,24 +59,55 @@ export function isSteamDesktopModeEnabled(platform: NodeJS.Platform, value: unkn
   return platform === 'win32' && value !== false
 }
 
+export type SteamRunningState = 'running' | 'not-running' | 'unknown'
+
+/**
+ * A working tasklist always lists at least "System Idle Process", so an empty
+ * list means the query failed (or is not available) and the state is unknown.
+ */
+export function steamClientRunningState(processNames: readonly string[]): SteamRunningState {
+  if (processNames.length === 0) return 'unknown'
+  const running = processNames.some(
+    (name) => name.trim().toLocaleLowerCase('en-US') === STEAM_CLIENT_PROCESS_NAME
+  )
+  return running ? 'running' : 'not-running'
+}
+
+export interface GameLaunchActivity {
+  /** launchGame calls that have not returned yet. */
+  inFlight: number
+  lastStartedAt: number | undefined
+}
+
+export function isGameLaunchActive(activity: GameLaunchActivity, now: number): boolean {
+  if (activity.inFlight > 0) return true
+  return activity.lastStartedAt !== undefined && now - activity.lastStartedAt < RECENT_GAME_LAUNCH_WINDOW_MS
+}
+
 export type SteamWarmupSkipReason =
   | 'unsupported-platform'
+  | 'cancelled'
   | 'disabled'
   | 'started-in-background'
+  | 'game-launch-active'
   | 'no-installed-steam-games'
   | 'steam-not-found'
   | 'steam-running'
+  | 'steam-state-unknown'
 
 export interface SteamWarmupStaticInput {
   platform: NodeJS.Platform
+  /** App shutdown or an explicit cancel. */
+  cancelled: boolean
   enabled: boolean
   startedInBackground: boolean
+  gameLaunchActive: boolean
   hasInstalledSteamGames: boolean
   steamExecutableFound: boolean
 }
 
 export interface SteamWarmupInput extends SteamWarmupStaticInput {
-  steamRunning: boolean
+  steamState: SteamRunningState
 }
 
 export type SteamWarmupDecision =
@@ -88,8 +119,10 @@ export function steamWarmupStaticSkipReason(
   input: SteamWarmupStaticInput
 ): SteamWarmupSkipReason | undefined {
   if (input.platform !== 'win32') return 'unsupported-platform'
+  if (input.cancelled) return 'cancelled'
   if (!input.enabled) return 'disabled'
   if (input.startedInBackground) return 'started-in-background'
+  if (input.gameLaunchActive) return 'game-launch-active'
   if (!input.hasInstalledSteamGames) return 'no-installed-steam-games'
   if (!input.steamExecutableFound) return 'steam-not-found'
   return undefined
@@ -98,31 +131,8 @@ export function steamWarmupStaticSkipReason(
 export function decideSteamWarmup(input: SteamWarmupInput): SteamWarmupDecision {
   const staticReason = steamWarmupStaticSkipReason(input)
   if (staticReason) return { warmUp: false, reason: staticReason }
-  if (input.steamRunning) return { warmUp: false, reason: 'steam-running' }
+  if (input.steamState === 'running') return { warmUp: false, reason: 'steam-running' }
+  // Only a confirmed "not running" warms up; a failed tasklist never starts Steam.
+  if (input.steamState === 'unknown') return { warmUp: false, reason: 'steam-state-unknown' }
   return { warmUp: true }
-}
-
-export function isSteamClientProcessName(processNames: readonly string[]): boolean {
-  return processNames.some(
-    (name) => name.trim().toLocaleLowerCase('en-US') === STEAM_CLIENT_PROCESS_NAME
-  )
-}
-
-const CONSOLE_LINE_TIMESTAMP = /^\[(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})\]/
-
-/** Steam writes console_log.txt timestamps in the machine's local time. */
-function consoleLineTime(line: string): Date | undefined {
-  const match = CONSOLE_LINE_TIMESTAMP.exec(line)
-  if (!match) return undefined
-  const [year, month, day, hour, minute, second] = match.slice(1).map(Number)
-  return new Date(year, month - 1, day, hour, minute, second)
-}
-
-/** True when the console log shows Big Picture taking over at or after `since`. */
-export function steamConsoleShowsBigPictureSince(logText: string, since: Date): boolean {
-  return logText.split(/\r?\n/).some((line) => {
-    if (!line.includes(STEAM_BIG_PICTURE_CONSOLE_MARKER)) return false
-    const time = consoleLineTime(line)
-    return time !== undefined && time.getTime() >= since.getTime()
-  })
 }

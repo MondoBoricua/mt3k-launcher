@@ -1,17 +1,15 @@
-import { launchDetached } from '../gameLauncher'
+import { gameLaunchActivity, launchDetached } from '../gameLauncher'
 import { libraryService } from '../library/libraryService'
+import { listRunningProcessNames } from '../powerOverlayService'
 import { settingsStore } from '../settingsStore'
-import {
-  findSteamClientExecutable,
-  isSteamClientRunning,
-  steamLaunchArguments
-} from './steamClient'
+import { findSteamClientExecutable } from './steamClient'
 import {
   STEAM_WARMUP_DELAY_MS,
-  decideSteamWarmup,
-  isSteamWarmupEnabled,
-  steamWarmupStaticSkipReason
+  isGameLaunchActive,
+  isSteamDesktopModeEnabled,
+  isSteamWarmupEnabled
 } from './steamClientLaunchPolicy'
+import { runSteamWarmupWith, type SteamWarmupDependencies } from './steamWarmupRunner'
 
 export interface SteamWarmupOptions {
   /** MT3K was started hidden (login item, --orbit-background or the background agent). */
@@ -19,45 +17,41 @@ export interface SteamWarmupOptions {
   delayMs?: number
 }
 
-function hasInstalledSteamGames(): boolean {
-  return libraryService
-    .getSnapshot()
-    .games.some((game) => game.provider === 'steam' && game.installed && Boolean(game.appId))
+const steamWarmupDependencies: SteamWarmupDependencies = {
+  platform: process.platform,
+  findExecutable: () => findSteamClientExecutable(),
+  readSettings: () => ({
+    warmupEnabled: isSteamWarmupEnabled(process.platform, settingsStore.get('steamWarmupEnabled')),
+    desktopModeEnabled: isSteamDesktopModeEnabled(process.platform, settingsStore.get('steamDesktopModeEnabled'))
+  }),
+  hasInstalledSteamGames: () =>
+    libraryService
+      .getSnapshot()
+      .games.some((game) => game.provider === 'steam' && game.installed && Boolean(game.appId)),
+  isGameLaunchActive: () => isGameLaunchActive(gameLaunchActivity(), Date.now()),
+  listProcessNames: () => listRunningProcessNames(),
+  spawn: (executable, args) => launchDetached(executable, args, undefined, true),
+  log: (message) => console.info(message)
 }
 
-/** Starts the Steam client minimized so the first Steam game skips its cold start. */
-export async function runSteamWarmup(startedInBackground: boolean): Promise<void> {
-  const executable = findSteamClientExecutable()
-  const staticInput = {
-    platform: process.platform,
-    enabled: isSteamWarmupEnabled(process.platform, settingsStore.get('steamWarmupEnabled')),
-    startedInBackground,
-    hasInstalledSteamGames: hasInstalledSteamGames(),
-    steamExecutableFound: executable !== undefined
-  }
-  const staticReason = steamWarmupStaticSkipReason(staticInput)
-  if (staticReason || !executable) {
-    console.info(`[steam-warmup] skipped reason=${staticReason ?? 'steam-not-found'}`)
-    return
-  }
-  const decision = decideSteamWarmup({ ...staticInput, steamRunning: await isSteamClientRunning() })
-  if (!decision.warmUp) {
-    console.info(`[steam-warmup] skipped reason=${decision.reason}`)
-    return
-  }
-  const args = await steamLaunchArguments()
-  const pid = await launchDetached(executable, args, undefined, true)
-  console.info(`[steam-warmup] started pid=${pid} args=${args.join(' ')}`)
-}
-
-/** Schedules the deferred warm-up; returns a cancel function for app shutdown. */
+/**
+ * Schedules the deferred warm-up. The returned cancel function clears the
+ * timer and aborts a run that is already waiting on tasklist.
+ */
 export function scheduleSteamWarmup(options: SteamWarmupOptions): () => void {
   if (process.platform !== 'win32') return () => undefined
+  const controller = new AbortController()
   const timer = setTimeout(() => {
-    void runSteamWarmup(options.startedInBackground).catch((error: unknown) => {
+    void runSteamWarmupWith(steamWarmupDependencies, {
+      startedInBackground: options.startedInBackground,
+      signal: controller.signal
+    }).catch((error: unknown) => {
       console.warn('[steam-warmup] Could not start the Steam client:', error)
     })
   }, options.delayMs ?? STEAM_WARMUP_DELAY_MS)
   timer.unref?.()
-  return () => clearTimeout(timer)
+  return () => {
+    clearTimeout(timer)
+    controller.abort()
+  }
 }
