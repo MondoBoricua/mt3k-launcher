@@ -46,6 +46,7 @@ export class LibraryRefreshScheduler {
   private inactiveSince: number | undefined
   private awaitingLauncherProviders = new Set<InstalledLibraryProvider>()
   private pendingTargets = new Map<InstalledLibraryProvider, Set<string> | null>()
+  private paused = false
   private disposed = false
   private readonly refreshInstalledProviders: (
     targets: readonly InstalledLibraryRefreshTarget[]
@@ -69,14 +70,36 @@ export class LibraryRefreshScheduler {
     if (this.disposed) return
     const targets = Array.isArray(target) ? target : [target]
     for (const candidate of targets) this.mergeTarget(candidate)
-    if (this.pendingTargets.size === 0) return
+    if (this.pendingTargets.size === 0 || this.paused) return
     if (this.timer) clearTimeout(this.timer)
     this.timer = setTimeout(() => {
       this.timer = undefined
+      if (this.paused || this.disposed) return
       const pending = this.consumePendingTargets()
+      if (pending.length === 0) return
       void this.refreshInstalledProviders(pending).catch(() => undefined)
     }, Math.max(0, delayMs))
     this.timer.unref()
+  }
+
+  setPaused(paused: boolean): void {
+    if (this.disposed || this.paused === paused) return
+    this.paused = paused
+    if (paused) {
+      if (this.timer) clearTimeout(this.timer)
+      this.timer = undefined
+      return
+    }
+    if (this.pendingTargets.size > 0 && !this.timer) {
+      this.timer = setTimeout(() => {
+        this.timer = undefined
+        if (this.paused || this.disposed) return
+        const pending = this.consumePendingTargets()
+        if (pending.length === 0) return
+        void this.refreshInstalledProviders(pending).catch(() => undefined)
+      }, Math.max(0, this.settleMs))
+      this.timer.unref()
+    }
   }
 
   expectLauncherReturn(applicationId: string): void {

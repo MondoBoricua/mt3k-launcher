@@ -305,6 +305,16 @@ export class LauncherDownloadMonitor extends EventEmitter {
     return activity ? { ...activity } : undefined
   }
 
+  hasActiveDownloads(): boolean {
+    return this.snapshot.activities.some(
+      (activity) =>
+        activity.phase === 'downloading' ||
+        activity.phase === 'updating' ||
+        activity.phase === 'installing' ||
+        activity.phase === 'verifying'
+    )
+  }
+
   setPollingPaused(paused: boolean): void {
     if (this.pollingPaused === paused) return
     this.pollingPaused = paused

@@ -1,6 +1,10 @@
 import { normalizeAttractIdleMinutes } from '@shared/attractModePolicy'
 import { isFsr4RenderScale } from '@shared/fsr4LitePolicy'
 import { normalizeOledCareIdleMinutes, normalizeOledCareMode } from '@shared/oledCarePolicy'
+import {
+  IN_GAME_LIGHTWEIGHT_MODE_DEFAULT,
+  normalizeInGameLightweightMode
+} from '@shared/inGamePerformancePolicy'
 import { DEFAULT_LANGUAGE, normalizeLanguage } from '@shared/language'
 import Store from 'electron-store'
 import { normalizeGeForceNowLaunchMode } from '@shared/geforceNow'
@@ -87,6 +91,7 @@ const defaults: OrbitSettings = {
   gameCardPrimaryAction: 'launch',
   geForceNowLaunchMode: 'web',
   closeLaunchersAfterGame: false,
+  inGameLightweightMode: IN_GAME_LIGHTWEIGHT_MODE_DEFAULT,
   notificationsEnabled: true,
   notificationPosition: 'top-right',
   notificationMotion: 'slide',
@@ -135,6 +140,7 @@ export function publicSettingsSnapshot(): OrbitSettings {
   snapshot.oledCareIdleMinutes = normalizeOledCareIdleMinutes(snapshot.oledCareIdleMinutes)
   snapshot.oledCareMode = normalizeOledCareMode(snapshot.oledCareMode)
   snapshot.captureShelfEnabled = snapshot.captureShelfEnabled === true
+  snapshot.inGameLightweightMode = normalizeInGameLightweightMode(snapshot.inGameLightweightMode)
   // Lossless Scaling is Windows-only: elsewhere the feature reads as off everywhere.
   snapshot.losslessScalingEnabled =
     process.platform === 'win32' && snapshot.losslessScalingEnabled === true

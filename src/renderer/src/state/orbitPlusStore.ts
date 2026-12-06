@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { isOrbitPerformanceModeActive } from '@renderer/lib/performanceMode'
 import {
   ORBIT_PLUS_FEATURES,
   ORBIT_PLUS_PATREON_REFRESH_INTERVAL_MS,
@@ -211,6 +212,7 @@ export const useOrbitPlusStore = create<OrbitPlusState>((set, get) => {
   }
 
   const refreshWhenIdle = (): void => {
+    if (isOrbitPerformanceModeActive()) return
     const snapshot = get().snapshot
     if (
       snapshot.accessUntil !== undefined &&

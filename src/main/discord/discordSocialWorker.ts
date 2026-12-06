@@ -637,6 +637,7 @@ class DiscordSocialEngine extends EventEmitter {
   private client: unknown | null = null
   private applicationId = ''
   private callbackTimer?: ReturnType<typeof setInterval>
+  private callbackIntervalMs = 50
   private changedTimer?: ReturnType<typeof setTimeout>
   private callbacks = new Set<bigint>()
   private readyWaiters = new Set<{
@@ -763,13 +764,25 @@ class DiscordSocialEngine extends EventEmitter {
     this.native.clientSetMessageCreatedCallback(this.client, messageCreatedCallback, null, null)
     this.native.clientSetMessageUpdatedCallback(this.client, messageUpdatedCallback, null, null)
     this.native.clientSetMessageDeletedCallback(this.client, messageDeletedCallback, null, null)
+    this.startCallbackTimer()
+  }
+
+  setCallbackIntervalMs(intervalMs: number): void {
+    const clamped = Math.round(Math.max(50, Math.min(5_000, Number.isFinite(intervalMs) ? intervalMs : 50)))
+    if (this.callbackIntervalMs === clamped) return
+    this.callbackIntervalMs = clamped
+    if (this.client && !this.disposed) this.startCallbackTimer()
+  }
+
+  private startCallbackTimer(): void {
+    if (this.callbackTimer) clearInterval(this.callbackTimer)
     this.callbackTimer = setInterval(() => {
       try {
         this.native.runCallbacks()
       } catch {
         this.failReadyWaiters(new Error('Discord Social SDK callback processing failed'))
       }
-    }, 50)
+    }, this.callbackIntervalMs)
   }
 
   private handleStatus(status: number, error: number): void {
@@ -1708,6 +1721,11 @@ parentPort?.on('message', (event) => {
         return
       }
       send({ type: 'response', id: request.id, ok: true, version: engine.version() })
+      return
+    }
+    if (request.command === 'set-callback-interval') {
+      engine.setCallbackIntervalMs(request.intervalMs ?? 50)
+      send({ type: 'response', id: request.id, ok: true })
       return
     }
     if (request.command === 'dispose') {

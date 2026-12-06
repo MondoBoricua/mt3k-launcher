@@ -21,7 +21,10 @@ import {
 import { useControllerStore } from '@renderer/state/controllerStore'
 import { useGameDetailStore } from '@renderer/state/gameDetailStore'
 import { isGuestModeActive, useGuestModeStore } from '@renderer/state/guestModeStore'
-import { ORBIT_PERFORMANCE_MODE_EVENT } from '@renderer/lib/performanceMode'
+import {
+  isOrbitPerformanceModeActive,
+  ORBIT_PERFORMANCE_MODE_EVENT
+} from '@renderer/lib/performanceMode'
 import { cycleActiveArtworkPicker } from '@renderer/lib/artworkPickerNavigation'
 import { resolveGameCardSecondaryActivation } from '@renderer/lib/gameCardActivation'
 import { canRequestGameInstall } from '@shared/gameInstallation'
@@ -247,7 +250,12 @@ export function useGamepadNavigation(): void {
 
     function scheduleNextPoll(hasGamepads: boolean): void {
       cancelScheduledPoll()
-      if (document.hidden || !document.hasFocus()) {
+      if (document.hidden || isOrbitPerformanceModeActive()) {
+        // Stay completely idle while hidden or in in-game lightweight mode;
+        // focus/visibilitychange/performance-mode listeners wake polling on return.
+        return
+      }
+      if (!document.hasFocus()) {
         pollTimer = window.setTimeout(
           () => pollGamepads(performance.now()),
           BACKGROUND_GAMEPAD_POLL_MS
@@ -266,6 +274,7 @@ export function useGamepadNavigation(): void {
 
     function wakePolling(): void {
       cancelScheduledPoll()
+      if (document.hidden || isOrbitPerformanceModeActive()) return
       rafId = requestAnimationFrame(pollGamepads)
     }
 

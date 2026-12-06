@@ -51,6 +51,7 @@ export class SteamControllerInputService {
   private rawInfo?: NativeFunction
   private registerRaw?: NativeFunction
   private registered = false
+  private paused = false
   private disposed = false
   private deviceNames = new Map<string, string>()
   private deviceStates = new Map<string, NativeControllerInputSnapshot>()
@@ -83,7 +84,9 @@ export class SteamControllerInputService {
         () => this.expireStaleControllers(),
         STALE_CONTROLLER_REPORT_MS
       )
+      this.staleReportTimer.unref()
       this.window.hookWindowMessage(WM_INPUT, (_wParam, lParam) => {
+        if (this.paused) return
         try {
           this.readRawInput(readPointer(lParam))
         } catch (error) {
@@ -106,6 +109,28 @@ export class SteamControllerInputService {
         '[steam-controller-input] native fallback unavailable:',
         error instanceof Error ? error.message : error
       )
+    }
+  }
+
+  setPaused(paused: boolean): void {
+    if (this.disposed || this.paused === paused) return
+    this.paused = paused
+    if (paused) {
+      if (this.staleReportTimer) clearInterval(this.staleReportTimer)
+      this.staleReportTimer = undefined
+      if (this.deviceStates.size > 0 || this.publishedSnapshot.connected) {
+        this.deviceStates.clear()
+        this.deviceUpdatedAt.clear()
+        this.publishCombinedState()
+      }
+      return
+    }
+    if (this.registered && !this.staleReportTimer) {
+      this.staleReportTimer = setInterval(
+        () => this.expireStaleControllers(),
+        STALE_CONTROLLER_REPORT_MS
+      )
+      this.staleReportTimer.unref()
     }
   }
 

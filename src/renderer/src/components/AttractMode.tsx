@@ -112,6 +112,7 @@ export function AttractMode({ launchPhase }: { launchPhase: string }): JSX.Eleme
       }
     }
     check()
+    if (launchPhase !== 'idle') return undefined
     const timer = window.setInterval(check, 500)
     return () => window.clearInterval(timer)
   }, [view, launchPhase, games, minutes, reducedMotion, touch])

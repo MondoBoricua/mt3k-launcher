@@ -103,6 +103,10 @@ export class SteamLibraryService extends EventEmitter implements LibraryProvider
   private syncHealthInput?: SteamSyncHealthInput
   private localInstallState = ''
   private watchedSteamId?: string
+  private watchedLibraryPaths?: string[]
+  private localVolumeState = ''
+  private localMonitorPaused = false
+  private pendingLocalManifestRefresh = false
   private providerStatus: LibraryProviderStatus = {
     provider: 'steam',
     state: 'idle',
@@ -662,6 +666,9 @@ export class SteamLibraryService extends EventEmitter implements LibraryProvider
   dispose(): void {
     this.localMonitorGeneration++
     this.restartLocalWatchers = false
+    this.localMonitorPaused = false
+    this.pendingLocalManifestRefresh = false
+    this.watchedLibraryPaths = undefined
     if (this.localManifestTimer) clearTimeout(this.localManifestTimer)
     this.localManifestTimer = undefined
     if (this.localVolumeTimer) clearInterval(this.localVolumeTimer)
@@ -670,25 +677,55 @@ export class SteamLibraryService extends EventEmitter implements LibraryProvider
     this.localManifestWatchers = []
   }
 
+  setLocalMonitorPaused(paused: boolean): void {
+    if (this.localMonitorPaused === paused) return
+    this.localMonitorPaused = paused
+    if (paused) {
+      if (this.localVolumeTimer) clearInterval(this.localVolumeTimer)
+      this.localVolumeTimer = undefined
+      if (this.localManifestTimer) {
+        clearTimeout(this.localManifestTimer)
+        this.localManifestTimer = undefined
+        this.pendingLocalManifestRefresh = true
+      }
+      return
+    }
+    if (this.watchedLibraryPaths) this.startLocalVolumeTimer(this.watchedLibraryPaths)
+    if (this.pendingLocalManifestRefresh) {
+      this.pendingLocalManifestRefresh = false
+      this.scheduleLocalInstallRefresh(this.restartLocalWatchers)
+    }
+  }
+
+  private startLocalVolumeTimer(libraryPaths: string[]): void {
+    if (this.localVolumeTimer) clearInterval(this.localVolumeTimer)
+    this.localVolumeTimer = undefined
+    if (this.localMonitorPaused) return
+    this.localVolumeState = steamLibraryAvailabilityFingerprint(libraryPaths)
+    this.localVolumeTimer = setInterval(() => {
+      const next = steamLibraryAvailabilityFingerprint(libraryPaths)
+      if (next === this.localVolumeState) return
+      this.localVolumeState = next
+      this.scheduleLocalInstallRefresh(true)
+    }, LOCAL_VOLUME_CHECK_MS)
+    this.localVolumeTimer.unref()
+  }
+
   private resolvePendingMetadata(appId: number): void {
     this.pendingMetadataIds.delete(appId)
   }
 
   private startLocalInstallMonitor(steamId?: string): void {
+    const wasPaused = this.localMonitorPaused
     this.dispose()
+    this.localMonitorPaused = wasPaused
     this.watchedSteamId = steamId
     // An absent volume has no fs.watch handle, and unplugging can close an
     // existing handle permanently. Probe cached locations; only transitions
     // trigger a debounced local scan and watcher rebuild, never account sync.
     const libraryPaths = getSteamLibraryPaths()
-    let volumeState = steamLibraryAvailabilityFingerprint(libraryPaths)
-    this.localVolumeTimer = setInterval(() => {
-      const next = steamLibraryAvailabilityFingerprint(libraryPaths)
-      if (next === volumeState) return
-      volumeState = next
-      this.scheduleLocalInstallRefresh(true)
-    }, LOCAL_VOLUME_CHECK_MS)
-    this.localVolumeTimer.unref()
+    this.watchedLibraryPaths = libraryPaths
+    this.startLocalVolumeTimer(libraryPaths)
     for (const steamappsDir of getSteamAppsDirectories()) {
       try {
         const watcher = watch(steamappsDir, { persistent: false }, (_event, filename) => {
@@ -716,6 +753,12 @@ export class SteamLibraryService extends EventEmitter implements LibraryProvider
 
   private scheduleLocalInstallRefresh(restartWatchers: boolean): void {
     this.restartLocalWatchers ||= restartWatchers
+    if (this.localMonitorPaused) {
+      this.pendingLocalManifestRefresh = true
+      if (this.localManifestTimer) clearTimeout(this.localManifestTimer)
+      this.localManifestTimer = undefined
+      return
+    }
     if (this.localManifestTimer) clearTimeout(this.localManifestTimer)
     this.localManifestTimer = setTimeout(() => {
       this.localManifestTimer = undefined

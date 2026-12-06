@@ -1926,6 +1926,8 @@ export const english = {
       'Both actions swap together. This button and right-click always perform the opposite card action.',
     'settings.launchBehavior.closeLaunchers': 'Close launchers after playing',
     'settings.launchBehavior.closeLaunchersBody': 'Close only store clients that MT3K Launcher opened for this game session. Launchers that were already running stay open.',
+    'settings.launchBehavior.inGameLightweight': 'Lightweight mode while playing',
+    'settings.launchBehavior.inGameLightweightBody': 'Pauses non-essential background tasks, animations, and in-memory image cache while a game is running to reduce CPU and memory usage. Active downloads, session tracking, and controller shortcuts stay active.',
     'settings.backgroundService.title': 'MT3K Launcher Background Mode',
     'settings.backgroundService.name': 'Background Service',
     'settings.backgroundService.body':

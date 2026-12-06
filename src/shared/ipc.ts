@@ -554,6 +554,8 @@ export interface OrbitSettings {
   /** Cloud launch destination. Legacy settings retain web launches. */
   geForceNowLaunchMode?: GeForceNowLaunchMode
   closeLaunchersAfterGame: boolean
+  /** Reduce non-essential background work, animations and decoded image RAM while a game runs. */
+  inGameLightweightMode?: boolean
   notificationsEnabled: boolean
   notificationPosition: NotificationPosition
   notificationMotion: NotificationMotion
@@ -1992,6 +1994,8 @@ export const IPC = {
   gameLaunchGet: 'game:launch:get',
   gameLaunchRevealLauncher: 'game:launch:reveal-launcher',
   gameLaunchStatus: 'game:launch:status',
+  performanceModeGet: 'performance:mode:get',
+  performanceModeUpdated: 'performance:mode:updated',
   gameCompletionTimesResolve: 'game:completion-times:resolve',
   gameTrailerResolve: 'game:trailer:resolve',
   gameTitleMusicResolve: 'game:title-music:resolve',

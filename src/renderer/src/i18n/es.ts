@@ -1786,6 +1786,8 @@ export const spanish = {
   "settings.launchBehavior.swapHint": "Ambas acciones se intercambian juntas. Este botón y el clic derecho siempre realizan la acción opuesta de la tarjeta.",
   "settings.launchBehavior.closeLaunchers": "Cerrar lanzadores al terminar de jugar",
   "settings.launchBehavior.closeLaunchersBody": "Cierra solo los clientes de tiendas que MT3K Launcher abrió para esta sesión. Los lanzadores que ya estaban en ejecución permanecen abiertos.",
+  "settings.launchBehavior.inGameLightweight": "Modo ligero durante el juego",
+  "settings.launchBehavior.inGameLightweightBody": "Pausa tareas no esenciales en segundo plano, animaciones y caché de imágenes en memoria mientras hay un juego en marcha para reducir el uso de CPU y RAM. Las descargas activas, la detección de sesión y el atajo del mando siguen activos.",
   "settings.backgroundService.title": "Modo en segundo plano de MT3K Launcher",
   "settings.backgroundService.name": "Servicio en segundo plano",
   "settings.backgroundService.body": "Asistente opcional del control de hardware: permite volver a MT3K Launcher con un atajo del mando mientras juegas. No inicia juegos ni sincroniza Steam y permanece inactivo si el control de hardware está desactivado.",

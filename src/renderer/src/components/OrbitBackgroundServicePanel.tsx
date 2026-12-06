@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Check, Loader2, Monitor } from 'lucide-react'
 import type { OrbitBackgroundServiceStatus } from '@shared/ipc'
 import { useT } from '@renderer/i18n/useT'
+import { isOrbitPerformanceModeActive } from '@renderer/lib/performanceMode'
 
 export function OrbitBackgroundServicePanel(): JSX.Element {
   const t = useT()
@@ -14,7 +15,7 @@ export function OrbitBackgroundServicePanel(): JSX.Element {
   useEffect(() => {
     let alive = true
     const refreshStatus = (): void => {
-      if (document.hidden) return
+      if (document.hidden || isOrbitPerformanceModeActive()) return
       void window.api.backgroundService.getStatus()
         .then((next) => { if (alive) setStatus(next) })
         .catch(() => { /* Keep the last known status during a transient IPC failure. */ })

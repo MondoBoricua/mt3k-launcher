@@ -553,7 +553,7 @@ export class DiscordSocialService extends EventEmitter {
     applicationId?: string,
     tokens?: DiscordSocialTokens,
     details?: Partial<
-      Pick<DiscordWorkerRequest, 'recipientId' | 'content' | 'limit' | 'showing'>
+      Pick<DiscordWorkerRequest, 'recipientId' | 'content' | 'limit' | 'showing' | 'intervalMs'>
     >
   ): Promise<DiscordWorkerResponse> {
     await this.ensureWorker()
@@ -834,6 +834,13 @@ export class DiscordSocialService extends EventEmitter {
       }
       this.clearTokens()
       return this.publish(initialSnapshot())
+    })
+  }
+
+  setCallbackIntervalMs(intervalMs: number): void {
+    if (this.disposed || !this.worker) return
+    void this.request('set-callback-interval', undefined, undefined, { intervalMs }).catch(() => {
+      // Best-effort throttling; never disrupt an active Discord session.
     })
   }
 

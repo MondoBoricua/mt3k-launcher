@@ -181,6 +181,7 @@ export function OledCare(): JSX.Element | null {
       publishCover(true, setCovering)
     }
     check()
+    if (launchPhase !== 'idle') return undefined
     const timer = window.setInterval(check, 500)
     return () => window.clearInterval(timer)
   }, [launchPhase, minutes, touch])

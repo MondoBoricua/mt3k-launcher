@@ -1940,6 +1940,8 @@ export const translations = {
       'Beide Aktionen werden gemeinsam vertauscht. Diese Taste und der Rechtsklick führen immer die jeweils andere Kartenaktion aus.',
     'settings.launchBehavior.closeLaunchers': 'Launcher nach dem Spielen schließen',
     'settings.launchBehavior.closeLaunchersBody': 'Schließt nur Store-Clients, die MT3K Launcher für diese Spielsitzung geöffnet hat. Bereits laufende Launcher bleiben geöffnet.',
+    'settings.launchBehavior.inGameLightweight': 'Leichtgewicht-Modus beim Spielen',
+    'settings.launchBehavior.inGameLightweightBody': 'Pausiert nicht wesentliche Hintergrundaufgaben, Animationen und den Bild-Arbeitsspeicher-Cache während eines Spiels, um CPU- und RAM-Last zu senken. Aktive Downloads, Sitzungserkennung und Controller-Kurzbefehle bleiben aktiv.',
     'settings.backgroundService.title': 'MT3K Launcher Hintergrundmodus',
     'settings.backgroundService.name': 'Hintergrunddienst',
     'settings.backgroundService.body':

@@ -3,6 +3,10 @@ import { AlertTriangle, Check, Database, FileText, ImageIcon, Loader2, ShoppingB
 import type { SyncPipelineId, SyncPipelineProgress } from '@shared/ipc'
 import { SYNC_PIPELINE_ORDER, useSyncStore } from '@renderer/state/syncStore'
 import { useT } from '@renderer/i18n/useT'
+import {
+  isOrbitPerformanceModeActive,
+  ORBIT_PERFORMANCE_MODE_EVENT
+} from '@renderer/lib/performanceMode'
 import type { TranslationKey } from '@renderer/i18n/translations'
 
 const PIPELINES: Record<
@@ -34,8 +38,28 @@ export function SyncStatusIndicator({ detailed = false }: { detailed?: boolean }
   useEffect(() => {
     const runningCount = pipelines.filter((progress) => progress.state === 'running').length
     if (detailed || runningCount < 2) return undefined
-    const timer = setInterval(() => setActiveIndex((index) => index + 1), 2500)
-    return () => clearInterval(timer)
+    let timer: ReturnType<typeof setInterval> | undefined
+    const stop = (): void => {
+      if (timer !== undefined) clearInterval(timer)
+      timer = undefined
+    }
+    const sync = (): void => {
+      if (document.hidden || isOrbitPerformanceModeActive()) {
+        stop()
+        return
+      }
+      if (timer === undefined) {
+        timer = setInterval(() => setActiveIndex((index) => index + 1), 2500)
+      }
+    }
+    sync()
+    document.addEventListener('visibilitychange', sync)
+    window.addEventListener(ORBIT_PERFORMANCE_MODE_EVENT, sync)
+    return () => {
+      stop()
+      document.removeEventListener('visibilitychange', sync)
+      window.removeEventListener(ORBIT_PERFORMANCE_MODE_EVENT, sync)
+    }
   }, [detailed, pipelines.map((progress) => progress.state).join(':')])
 
   if (!hasStarted && !detailed) return null

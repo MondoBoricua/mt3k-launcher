@@ -44,6 +44,7 @@ export type DiscordWorkerCommand =
   | 'chat-send'
   | 'chat-showing'
   | 'servers'
+  | 'set-callback-interval'
   | 'dispose'
 
 export interface DiscordWorkerRequest {
@@ -56,6 +57,7 @@ export interface DiscordWorkerRequest {
   content?: string
   limit?: number
   showing?: boolean
+  intervalMs?: number
 }
 
 export interface DiscordWorkerResponse {

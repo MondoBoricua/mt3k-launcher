@@ -823,6 +823,11 @@ export class FriendsService extends EventEmitter {
     }
   }
 
+  setDiscordCallbackIntervalMs(intervalMs: number): void {
+    if (this.disposed) return
+    discordSocialService.setCallbackIntervalMs(intervalMs)
+  }
+
   dispose(): void {
     if (this.disposed) return
     this.disposed = true

@@ -11,6 +11,7 @@
     "verify:launch-profiles": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-launch-profiles.ts",
     "verify:lossless-scaling": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-lossless-scaling.ts",
     "verify:fsr4-lite": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-fsr4-lite.ts",
+    "verify:ingame-performance": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-ingame-performance.ts",
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "start": "electron-vite preview",

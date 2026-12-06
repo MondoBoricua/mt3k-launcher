@@ -80,7 +80,8 @@ const responses = {
   'backgroundService.getStatus': { state: 'running', backgroundModeAvailable: true, startWithWindows: false }
   , 'profileAvatar.getCustom': null, 'startupVideo.get': null, 'homeWallpaper.get': null,
   'launcherMusic.getCustom': null, 'uiAudio.getCustom': {},
-  'image.resolve': null, 'image.hasCustom': false, 'game.resolveCompletionTimes': null
+  'image.resolve': null, 'image.hasCustom': false, 'game.resolveCompletionTimes': null,
+  'performance.getState': { enabled: true, active: false, rendererPerformanceMode: false, hibernateRendererVisuals: false, releaseRendererMemoryCache: false, launchPhase: 'idle', cacheReleaseGeneration: 0 }
 }
 function api(parts = []) {
   return new Proxy(() => {}, {

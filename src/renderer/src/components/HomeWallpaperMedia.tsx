@@ -69,7 +69,7 @@ export function HomeWallpaperMedia({
     <video
       ref={videoRef}
       src={asset.url}
-      autoPlay={!reduceMotion && !detailOpen}
+      autoPlay={!reduceMotion && !detailOpen && !isOrbitPerformanceModeActive()}
       loop
       muted
       playsInline
