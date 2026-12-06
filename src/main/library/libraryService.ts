@@ -115,6 +115,10 @@ export class UnifiedLibraryService extends EventEmitter {
 
   hydrateFromDisk(legacySteamId?: string): void {
     gameRepository.openProfile(legacySteamId)
+    // Persisted records can outlive a settings change or a host removal.
+    const moonlight = moonlightService.getStatus()
+    if (!moonlight.enabled) moonlightService.clearLibrary()
+    else gameRepository.hideUnconfiguredMoonlightGames(moonlight.hosts.map(({ host }) => host))
   }
 
   getSnapshot(): LibrarySnapshot {
@@ -243,6 +247,9 @@ export class UnifiedLibraryService extends EventEmitter {
     if (this.startupRefreshInFlight) return this.startupRefreshInFlight
 
     syncCoordinator.beginSession()
+    if (moonlightService.getStatus().enabled) {
+      void moonlightService.refresh().catch((error) => console.warn('[moonlight] Startup refresh failed:', error))
+    }
     const refresh = this.refreshInstalledProviders(STARTUP_INSTALLED_LIBRARY_TARGETS)
       .then((snapshot) => {
         this.emitSnapshot()
