@@ -2,6 +2,21 @@
 
 MT3K Launcher empezó como la MT3K Edition, un fork de ORBIT 0.1.4 de Luis Garcia. Las versiones mantienen el formato `X.Y.Z-mt3k.N` para que las actualizaciones dentro de la app sigan funcionando.
 
+## 0.1.4-mt3k.19
+
+Base: ORBIT 0.1.4 con los cambios de 0.1.4-mt3k.18.
+
+### Steam en modo consola
+
+- **MT3K no pierde el foco frente a Steam al cerrar el juego.** Durante unos segundos después de la sesión, si Steam (Big Picture), el launcher de la tienda del juego o el escritorio vacío se ponen delante, MT3K vuelve al frente; lo intenta como mucho tres veces. Respeta lo que abras tú desde MT3K (tiendas, carpetas, navegador, el teclado táctil) y se cancela si lanzas otro juego.
+- **Espera mientras Steam prepara el juego.** Si Steam está arrancando, actualizando, instalando componentes (DirectX, Visual C++) o sincronizando la nube, el telón de lanzamiento dice qué está haciendo y sigue esperando en vez de rendirse al minuto; si Steam pide una respuesta, avisa que vayas a Steam. La espera solo se alarga mientras haya progreso del propio juego y tiene un tope de 10 minutos. B sigue cancelando.
+- **Steam precalentado (Configuración → Comportamiento al lanzar, solo Windows, encendido por defecto).** Si tienes juegos de Steam instalados, MT3K abre Steam escondido 20 segundos después de arrancar para que el primer juego no espere el arranque en frío. No lo hace si Steam ya está abierto, si MT3K arrancó en segundo plano o si estás lanzando un juego.
+- **Steam en modo escritorio cuando lo abre MT3K (encendido por defecto).** Cuando MT3K abre Steam lo hace con `-nobigpicture`, así no aparece Big Picture encima del launcher. No cambia tu ajuste de Steam: si abres Steam tú, sigue abriendo como lo tengas configurado.
+
+### Arreglos
+
+- Ya no aparece el aviso `MaxListenersExceededWarning` en el log al arrancar. Una comprobación nueva vigila que el límite tenga margen.
+
 ## 0.1.4-mt3k.18
 
 Base: ORBIT 0.1.4 con los cambios de 0.1.4-mt3k.17.
