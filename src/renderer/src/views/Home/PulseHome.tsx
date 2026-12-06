@@ -9,7 +9,7 @@ import {
   useState,
   type RefObject
 } from 'react'
-import { GameImage } from '@renderer/components/GameImage'
+import { GameImage, useResolvedGameImage } from '@renderer/components/GameImage'
 import { GameCardMenuHint } from '@renderer/components/GameCardMenuHint'
 import { GeForceNowHistoryBadge } from '@renderer/components/GeForceNowHistoryBadge'
 import { GameRunningIndicator } from '@renderer/components/GameRunningIndicator'
@@ -209,33 +209,36 @@ export function PulseHome({
             onFocus={() => trackZone('hero')}
           >
             {selectedGame ? (
-              <AnimatePresence initial={false} mode="wait">
-                <motion.div
-                  key={`${collection?.id ?? 'all'}:${homeGameKey(selectedGame)}`}
-                  {...heroMotion}
-                  className="pulse-hero-info flex max-w-[min(38rem,64%)] flex-col items-start gap-[clamp(0.4rem,1vh,0.8rem)]"
-                >
-                  <GameImage
-                    gameId={selectedGame.id}
-                    name={selectedGame.name}
-                    orientation="logo"
-                    className="pulse-hero-logo h-[clamp(2.6rem,6vh,4rem)] w-[clamp(11rem,26vw,24rem)]"
-                  />
-                  <p className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[clamp(0.6rem,0.75vw,0.75rem)] font-bold uppercase tracking-[0.12em] text-white/50">
-                    {selectedPublisher && (
-                      <span className="max-w-[16rem] truncate">{selectedPublisher}</span>
-                    )}
-                    <span className="text-white/28">{selectedGame.provider}</span>
-                    {selectedGenre && (
-                      <span className="truncate text-white/34">{selectedGenre}</span>
-                    )}
-                    {selectedPlaytime && (
-                      <span className="pulse-hero-playtime text-white/56">
-                        {t('details.yourPlaytime')}: {selectedPlaytime}
-                      </span>
-                    )}
-                  </p>
-                  <div className="mt-[clamp(0.3rem,0.8vh,0.7rem)] flex items-center gap-3">
+              <div className="pulse-hero-info flex max-w-[min(38rem,64%)] flex-col items-start gap-[clamp(0.4rem,1vh,0.8rem)]">
+                <AnimatePresence initial={false} mode="wait">
+                  <motion.div
+                    key={`${collection?.id ?? 'all'}:${homeGameKey(selectedGame)}`}
+                    {...heroMotion}
+                    className="pulse-hero-content flex w-full flex-col items-start gap-[clamp(0.4rem,1vh,0.8rem)]"
+                  >
+                    <GameImage
+                      gameId={selectedGame.id}
+                      name={selectedGame.name}
+                      orientation="logo"
+                      className="pulse-hero-logo h-[clamp(2.6rem,6vh,4rem)] w-[clamp(11rem,26vw,24rem)]"
+                    />
+                    <p className="pulse-hero-meta flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[clamp(0.6rem,0.75vw,0.75rem)] font-bold uppercase tracking-[0.12em] text-white/50">
+                      {selectedPublisher && (
+                        <span className="max-w-[16rem] truncate">{selectedPublisher}</span>
+                      )}
+                      <span className="text-white/28">{t(`library.source.${selectedGame.provider}`)}</span>
+                      {selectedGenre && (
+                        <span className="truncate text-white/34">{selectedGenre}</span>
+                      )}
+                      {selectedPlaytime && (
+                        <span className="pulse-hero-playtime text-white/56">
+                          {t('details.yourPlaytime')}: {selectedPlaytime}
+                        </span>
+                      )}
+                    </p>
+                  </motion.div>
+                </AnimatePresence>
+                  <div className="pulse-hero-action mt-[clamp(0.3rem,0.8vh,0.7rem)] flex items-center gap-3">
                     <button
                       data-focusable
                       data-pulse-play="true"
@@ -253,8 +256,7 @@ export function PulseHome({
                     </button>
                     <GameRunningIndicator active={selectedRunning} className="relative" />
                   </div>
-                </motion.div>
-              </AnimatePresence>
+              </div>
             ) : null}
           </div>
 
@@ -292,33 +294,6 @@ export function PulseHome({
   )
 }
 
-type PulseArtworkState = 'unknown' | 'ready' | 'missing'
-
-/**
- * Pulse keeps covers at their poster proportion and promises a named card when
- * artwork is absent, so it needs the resolution result itself. The shared
- * artwork cache answers without a second IPC round trip per card.
- */
-function usePulseArtworkState(gameId: string): PulseArtworkState {
-  const [state, setState] = useState<PulseArtworkState>('unknown')
-  useEffect(() => {
-    let active = true
-    setState('unknown')
-    void window.api.image
-      .resolve(gameId, 'vertical')
-      .then((image) => {
-        if (active) setState(image ? 'ready' : 'missing')
-      })
-      .catch(() => {
-        if (active) setState('missing')
-      })
-    return () => {
-      active = false
-    }
-  }, [gameId])
-  return state
-}
-
 const PulseCover = memo(function PulseCover({
   game,
   index,
@@ -338,7 +313,7 @@ const PulseCover = memo(function PulseCover({
   onLaunch: () => void
   t: TFunction
 }): JSX.Element {
-  const artwork = usePulseArtworkState(game.id)
+  const artwork = useResolvedGameImage(game.id, 'vertical')
   const label = running ? `${homeGameLabel(game)}. ${t('launch.running')}` : homeGameLabel(game)
   return (
     <motion.button
@@ -360,7 +335,7 @@ const PulseCover = memo(function PulseCover({
     >
       <GameRunningIndicator active={running} className="right-2 top-2" />
       <GeForceNowHistoryBadge game={game} />
-      {artwork === 'ready' ? (
+      {artwork ? (
         <GameImage
           gameId={game.id}
           name={game.name}
@@ -374,7 +349,7 @@ const PulseCover = memo(function PulseCover({
             {game.name}
           </span>
           <span className="text-[0.55rem] font-semibold uppercase tracking-[0.12em] text-white/30">
-            {game.provider}
+            {t(`library.source.${game.provider}`)}
           </span>
         </span>
       )}

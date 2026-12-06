@@ -57,6 +57,7 @@ window.addEventListener('unhandledrejection', (event) => errors.push(String(even
 const calls = []
 let failTextSave = false
 let pulseArtworkEnabled = false
+const apiListeners = new Map()
 const savedScales = []
 let settings = { ...usePreferencesStore.getState(), language: 'de', storeRegion: 'de', steamGridDbApiKey: '', rawgApiKey: '', backgroundTrailers: false, gameTitleMusic: false }
 const emptyLibrary = { games: [], providerGames: [], excludedGames: [], recentGameIds: [], loadedAt: 0, isLoadingMetadata: false }
@@ -89,11 +90,16 @@ function api(parts = []) {
     get: (_, key) => key === 'then' ? undefined : api([...parts, key]),
     apply: (_, __, args) => {
       const name = parts.join('.')
-      if (parts.at(-1).startsWith('on')) return () => {}
+      if (parts.at(-1).startsWith('on')) {
+        if (!apiListeners.has(name)) apiListeners.set(name, new Set())
+        const listeners = apiListeners.get(name)
+        listeners.add(args[0])
+        return () => listeners.delete(args[0])
+      }
       calls.push(name)
       if (name === 'settings.get') return Promise.resolve(settings)
       if (name === 'image.resolve' && pulseArtworkEnabled) {
-        if (String(args[0]).startsWith('xbox:')) return Promise.resolve(null)
+        if (String(args[0]).startsWith('local:')) return Promise.resolve(null)
         const orientation = args[1] === 'vertical' ? 'vertical' : args[1] === 'logo' ? 'logo' : 'horizontal'
         const size = orientation === 'vertical' ? [300, 450] : orientation === 'logo' ? [640, 180] : [1280, 720]
         const label = orientation === 'vertical' ? 'POSTER' : orientation === 'logo' ? 'LOGO' : 'HERO'
@@ -207,8 +213,9 @@ window.settingsQA = {
     useNavigationStore.setState({ mainView: view === 'details' ? 'library' : view })
     renderView(view)
   },
-  setPulseLibrary: () => {
-    const pulseProviders = ['steam', 'steam', 'steam', 'epic', 'epic', 'gog', 'gog', 'xbox']
+  setPulseLibrary: (expanded = false) => {
+    const pulseProviders = ['steam', 'steam', 'steam', 'epic', 'epic', 'gog', 'gog', 'local']
+    if (expanded) pulseProviders.push('steam', 'epic', 'gog', 'steam', 'epic')
     useLibraryStore.setState({
       snapshot: {
         ...emptyLibrary,
@@ -225,6 +232,9 @@ window.settingsQA = {
         }))
       }
     })
+  },
+  pulseArtworkEvent: (name, payload) => {
+    for (const handler of apiListeners.get('image.' + name) ?? []) handler(payload)
   },
   setPulseArtwork: (enabled) => {
     pulseArtworkEnabled = Boolean(enabled)
@@ -601,6 +611,9 @@ async function main() {
           coverHeight: Math.round(coverRects[0]?.height ?? 0),
           coversInsideViewport: coverRects.filter(rect => rect.left < innerWidth - 1).every(rect => rect.top >= 0 && rect.bottom <= innerHeight),
           rowBottom: Math.round(Math.max(0, ...coverRects.map(rect => rect.bottom))),
+          rowCoverage: (Math.min(row.getBoundingClientRect().right, coverRects.at(-1)?.right ?? 0) - row.getBoundingClientRect().left) / row.getBoundingClientRect().width,
+          visibleCovers: coverRects.filter(rect => rect.left >= row.getBoundingClientRect().left - 1 && rect.right <= row.getBoundingClientRect().right + 1).length,
+          heroPlayPosition: document.querySelector('[data-pulse-play]').getBoundingClientRect().left / innerWidth,
           play: Boolean(document.querySelector('[data-pulse-play]')),
           heroBackdropGameId: document.querySelector('[data-pulse-home] [data-backdrop-game-id]')?.getAttribute('data-backdrop-game-id') ?? null,
           selectedCovers: document.querySelectorAll('[data-pulse-selected=true]').length,
@@ -624,6 +637,37 @@ async function main() {
     console.log(`Pulse Home rail: ${structure.railLabels.join(' | ')}`)
     console.log(`Pulse Home covers: ${structure.coverCount} posters at ${structure.coverWidth}x${structure.coverHeight}px, ratio ${structure.firstCoverRatio}.`)
 
+    // Regression checks run independently so both former failures are visible.
+    const regressionFailures = []
+    const regression = async (name, test) => {
+      try { await test(); console.log(name + ': passed') }
+      catch (error) { regressionFailures.push(name); console.error(name + ': ' + error.message) }
+    }
+    await regression('Rail vertical navigation', async () => {
+      await js(`settingsQA.focus('[data-pulse-rail-index="0"]')`)
+      await key('ArrowDown')
+      assert.equal(await js('document.activeElement.dataset.pulseRailIndex'), '1')
+      await key('ArrowUp')
+      assert.equal(await js('document.activeElement.dataset.pulseRailIndex'), '0')
+    })
+    await regression('Play focus across collection changes', async () => {
+      await js('settingsQA.focus("[data-pulse-play]")')
+      await key('e')
+      await settle()
+      assert.equal(await js('document.activeElement.dataset.pulsePlay'), 'true')
+      await key('q')
+      await settle()
+      assert.equal(await js('document.activeElement.dataset.pulsePlay'), 'true')
+      assert.equal(await js('document.querySelector("[data-pulse-home]").dataset.pulseCollection'), 'all')
+      await button(5)
+      assert.equal(await js('document.querySelector("[data-pulse-home]").dataset.pulseCollection'), 'steam')
+      assert.equal(await js('document.activeElement.dataset.pulsePlay'), 'true')
+      await button(4)
+      assert.equal(await js('document.querySelector("[data-pulse-home]").dataset.pulseCollection'), 'all')
+      assert.equal(await js('document.activeElement.dataset.pulsePlay'), 'true')
+    })
+    assert.deepEqual(regressionFailures, [])
+
     // D-pad contract: top navigation → rail → play → cover row and back up.
     // The offscreen harness window does not deliver native focus events for
     // programmatic focus(), so this chain asserts the moveFocus/findPulseTarget
@@ -633,7 +677,7 @@ async function main() {
     await js('settingsQA.focus("[data-top-nav] [data-main-view=home]")')
     await key('ArrowDown')
     await waitFor('Boolean(document.activeElement?.matches("[data-pulse-rail-item]"))')
-    await key('ArrowDown')
+    await key('ArrowRight')
     await waitFor('Boolean(document.activeElement?.matches("[data-pulse-play]"))')
     await key('ArrowDown')
     await waitFor('Boolean(document.activeElement?.matches("[data-pulse-cover]"))')
@@ -641,8 +685,12 @@ async function main() {
     await waitFor('document.activeElement?.getAttribute("data-pulse-cover-index") === "1"')
     await key('ArrowLeft')
     await waitFor('document.activeElement?.getAttribute("data-pulse-cover-index") === "0"')
+    await key('ArrowLeft')
+    assert.equal(await js('document.activeElement.dataset.pulseCoverIndex'), '0')
     await key('ArrowUp')
     await waitFor('Boolean(document.activeElement?.matches("[data-pulse-play]"))')
+    await key('ArrowRight')
+    assert.equal(await js('document.activeElement.dataset.pulsePlay'), 'true')
     await key('ArrowLeft')
     await waitFor(`Boolean(document.activeElement?.matches('[data-pulse-rail-item][data-pulse-rail-active=true]'))`)
     await key('ArrowUp')
@@ -689,6 +737,20 @@ async function main() {
     await settle()
     await assertPulseStructure('Pulse after collection round-trip')
 
+    // Both the named fallback and hero metadata use the translated provider.
+    for (const [language, provider] of [['de', 'Eigene'], ['en', 'Custom'], ['es', 'Personalizados'], ['ru', 'Свои']]) {
+      await js(`settingsQA.setLanguage("${language}"); settingsQA.focus('[data-pulse-cover-index="7"]')`)
+      await settle()
+      assert.ok(await js(`document.querySelector('.pulse-hero-meta').textContent.includes(${JSON.stringify(provider)})`))
+      assert.ok(await js(`document.querySelector('[data-pulse-cover-index="7"] .pulse-cover-name').textContent.includes(${JSON.stringify(provider)})`))
+    }
+    await js('settingsQA.setLanguage("de")')
+    await js(`settingsQA.pulseArtworkEvent('onUpdated', { gameId: 'local:pulse-7', orientation: 'vertical', image: { url: 'data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%3E%3C/svg%3E', revision: 2, contain: false } })`)
+    await waitFor(`Boolean(document.querySelector('[data-pulse-cover-index="7"] img'))`)
+    await js("settingsQA.pulseArtworkEvent('onCacheInvalidated')")
+    await waitFor(`Boolean(document.querySelector('[data-pulse-cover-index="7"] .pulse-cover-name'))`)
+    console.log('Pulse Home: translated provider in all four languages and artwork update/invalidation passed.')
+
     // Window sizes from the ROG Ally to a super-ultrawide desktop.
     const pulseSizes = [
       [1280, 800, '1280x800-ally'],
@@ -700,16 +762,25 @@ async function main() {
       await settle()
       await js('settingsQA.focus("[data-top-nav] [data-main-view=home]")')
       await key('ArrowDown')
-      await key('ArrowDown')
+      await key('ArrowRight')
       await key('ArrowDown')
       await waitFor('Boolean(document.activeElement?.matches("[data-pulse-cover]"))')
       const geometry = await assertPulseStructure(`Pulse ${name}`)
-      console.log(`Pulse Home ${name}: ${geometry.coverCount} covers at ${geometry.coverWidth}x${geometry.coverHeight}px, row bottom ${geometry.rowBottom}px, rail ${structure.railLabels.length} collections.`)
+      if (width === 5120) {
+        assert.ok(geometry.rowCoverage >= 0.75, 'Sparse ultrawide row occupies at least 75% of its shelf')
+        assert.ok(geometry.heroPlayPosition >= 0.55, 'Ultrawide hero action extends into the right half')
+      }
+      console.log(`Pulse Home ${name}: ${geometry.coverCount} covers at ${geometry.coverWidth}x${geometry.coverHeight}px, row bottom ${geometry.rowBottom}px, rail ${structure.railLabels.length} collections, shelf occupied ${Math.round(geometry.rowCoverage * 100)}%, ${geometry.visibleCovers} fully visible.`)
       await window.webContents.capturePage().then((image) =>
         fs.writeFile(path.join(output, `pulse-home-${name}-de.png`), image.toPNG())
       )
     }
     assert.deepEqual(await js('settingsQA.errors'), [])
+    await js('settingsQA.setPulseLibrary(true)')
+    await settle()
+    const wideLibrary = await assertPulseStructure('Pulse expanded ultrawide library')
+    assert.ok(wideLibrary.visibleCovers >= 10, 'Ultrawide shelf shows at least ten complete covers in a larger library')
+    console.log(`Pulse expanded ultrawide: ${wideLibrary.visibleCovers} fully visible of ${wideLibrary.coverCount} covers.`)
     console.log('Pulse Home: structure, D-pad contract, LB/RB collections and 1280×800/1920×1080/5120×1440 bounds passed.')
     window.destroy()
     return

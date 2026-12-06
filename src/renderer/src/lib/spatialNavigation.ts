@@ -56,7 +56,7 @@ export function findNextFocus(
   if (coreSenseTarget) return coreSenseTarget
 
   const pulseTarget = findPulseTarget(current, direction)
-  if (pulseTarget) return pulseTarget
+  if (pulseTarget !== undefined) return pulseTarget
 
   const shelfRow = Number(current.dataset.storeShelfRow)
   const shelfColumn = Number(current.dataset.storeShelfColumn)
@@ -391,15 +391,14 @@ function applicationNavigationRows(
  * Pulse keeps three deliberately separated layers (collection rail, hero stage,
  * cover row). The rail is the leftmost column and the hero is a large artwork
  * area, so purely geometric jumps would be ambiguous: the D-pad contract is
- * explicit while left/right inside the cover row stays on the shared geometry
- * path, where uniform 2:3 covers navigate reliably.
+ * explicit, including terminal edges and index-based cover navigation.
  */
 function findPulseTarget(
   current: HTMLElement,
   direction: NavDirection
-): HTMLElement | null {
+): HTMLElement | null | undefined {
   const pulseHome = document.querySelector<HTMLElement>('[data-pulse-home="true"]')
-  if (!pulseHome) return null
+  if (!pulseHome) return undefined
 
   const activeRailItem = (): HTMLElement | null =>
     pulseHome.querySelector<HTMLElement>('[data-pulse-rail-item][data-pulse-rail-active="true"]') ??
@@ -410,8 +409,13 @@ function findPulseTarget(
   }
 
   if (current.matches('[data-pulse-rail-item="true"]')) {
-    if (direction === 'up') return getPreferredTopNavEntry()
-    if (direction === 'down' || direction === 'right') {
+    const index = Number(current.dataset.pulseRailIndex)
+    if (direction === 'up' || direction === 'down') {
+      if (direction === 'up' && index === 0) return getPreferredTopNavEntry()
+      const next = index + (direction === 'down' ? 1 : -1)
+      return pulseHome.querySelector<HTMLElement>(`[data-pulse-rail-index="${next}"]`)
+    }
+    if (direction === 'right') {
       return pulseHome.querySelector<HTMLElement>('[data-pulse-play="true"]')
     }
     return null
@@ -436,7 +440,7 @@ function findPulseTarget(
     return null
   }
 
-  return null
+  return undefined
 }
 
 /**

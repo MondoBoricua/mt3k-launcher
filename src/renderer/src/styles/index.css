@@ -1662,23 +1662,63 @@ html[data-orbit-theme-switching='true'] *::after {
   box-shadow: 0 0 10px rgb(var(--color-accent) / 0.5);
 }
 
-/* Ultrawide and super-ultrawide panels (21:9 / 32:9, including 125–150 %
-   Windows scaling): vertical headroom is plentiful, so covers grow a step and
-   the rail widens slightly instead of hugging the left edge. The stage artwork
-   already spans the full width; with large libraries the poster row fills it
-   and scrolls, same as on 16:9. */
+/* On wide panels the stage and poster shelf grow with the available
+   height rather than stopping at desktop-sized rem caps. */
 @media (orientation: landscape) and (min-aspect-ratio: 2/1) {
   .pulse-home {
-    --pulse-cover-height: clamp(11rem, 27vh, 19rem);
-    --pulse-rail-width: clamp(12.5rem, 14vw, 21rem);
+    --pulse-cover-height: clamp(11rem, 34vh, 34rem);
+    --pulse-rail-width: clamp(12.5rem, 9vw, 23rem);
   }
 
   .pulse-hero-info {
-    max-width: min(44rem, 58%);
+    max-width: min(64rem, 80%);
   }
 
   .pulse-hero-logo {
-    height: clamp(3rem, 7vh, 4.75rem);
+    height: clamp(3rem, 10vh, 8rem);
+    width: clamp(18rem, 37vw, 46rem);
+  }
+}
+
+@media (orientation: landscape) and (min-aspect-ratio: 3/1) {
+  .pulse-home {
+    --pulse-cover-height: 46vh;
+    --pulse-rail-width: clamp(13rem, 8vw, 26rem);
+  }
+
+  .pulse-home .pulse-hero-info {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    max-width: none;
+    width: 76%;
+    gap: clamp(1rem, 3vw, 5rem);
+  }
+
+  .pulse-hero-logo {
+    height: clamp(4rem, 13vh, 12rem);
+    width: min(100%, 52rem);
+  }
+
+  .pulse-hero-meta {
+    font-size: clamp(0.75rem, 1.45vh, 1.4rem);
+  }
+
+  .pulse-hero-action .pulse-play-button {
+    font-size: clamp(1rem, 1.8vh, 1.75rem);
+    padding: 1.5vh 3vw;
+  }
+
+  .pulse-rail-item {
+    padding-block: clamp(0.5rem, 1.2vh, 1.15rem);
+  }
+
+  .pulse-rail-item > span:nth-child(2) {
+    font-size: clamp(0.78rem, 1.4vh, 1.25rem);
+  }
+
+  .pulse-cover-name > span:nth-child(2) {
+    font-size: clamp(0.72rem, 1.5vh, 1.4rem);
   }
 }
 

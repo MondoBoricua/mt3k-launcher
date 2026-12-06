@@ -105,19 +105,9 @@ function gradientFor(name: string): string {
  * current disk-cached result immediately and update only when its exact game +
  * slot receives a newer revision.
  */
-export function GameImage({
-  gameId,
-  name,
-  orientation,
-  className = '',
-  previewUrl,
-  fit = 'auto',
-  decorative = false
-}: Props): JSX.Element {
+export function useResolvedGameImage(gameId: string, orientation: ImageOrientation): ResolvedImage | null | undefined {
   const key = imageKey(gameId, orientation)
   const [resolved, setResolved] = useState<ResolvedImage | null | undefined>(() => resolvedCache.get(key))
-  const [previewFailed, setPreviewFailed] = useState(false)
-  const [failedRevision, setFailedRevision] = useState<number | null>(null)
 
   useEffect(() => {
     ensureArtworkListener()
@@ -134,6 +124,22 @@ export function GameImage({
       if (subscriptions?.size === 0) listeners.delete(key)
     }
   }, [gameId, key, orientation])
+
+  return resolved
+}
+
+export function GameImage({
+  gameId,
+  name,
+  orientation,
+  className = '',
+  previewUrl,
+  fit = 'auto',
+  decorative = false
+}: Props): JSX.Element {
+  const resolved = useResolvedGameImage(gameId, orientation)
+  const [previewFailed, setPreviewFailed] = useState(false)
+  const [failedRevision, setFailedRevision] = useState<number | null>(null)
 
   useEffect(() => setPreviewFailed(false), [previewUrl])
 
