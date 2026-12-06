@@ -8,6 +8,7 @@ import {
   geForceNowStoreIdForGame,
   geForceNowStoreKey
 } from '../src/shared/geforceNow.ts'
+import { WIN32_QUERY_FALLBACK } from '../src/shared/windowsWmi.ts'
 import type { LibraryGame } from '../src/shared/ipc.ts'
 
 assert.equal(GEFORCE_NOW_APPLICATION_ID, 'launcher:geforce-now')
@@ -94,7 +95,10 @@ assert.match(webService, /exitChord: \(\) => this\.close\(\)/u)
 assert.match(webService, /mainWindow\.hide\(\)/u)
 assert.match(webService, /revealOrbitWindow\(mainWindow\)/u)
 assert.doesNotMatch(webService, /cookies\.get|executeJavaScript|localStorage|BrowserWindow\s*\(/u)
-assert.match(externalWindowActivation, /Get-CimInstance Win32_Process/u)
+assert.match(externalWindowActivation, /\$\{WIN32_QUERY_FALLBACK\}/u)
+assert.match(externalWindowActivation, /\$rows = @\(Get-Mt3kWin32Rows Win32_Process\)/u)
+assert.match(WIN32_QUERY_FALLBACK, /\$query = @\{ ClassName = \$ClassName; ErrorAction = 'Stop' \}/u)
+assert.match(WIN32_QUERY_FALLBACK, /try \{ \$rows = @\(Get-CimInstance @query\) \}\s*catch \{\s*\$query\.Remove\('ClassName'\)\s*\$query\.Class = \$ClassName\s*\$rows = @\(Get-WmiObject @query\)/u)
 assert.match(externalWindowActivation, /AttachThreadInput/u)
 assert.match(externalWindowActivation, /SetForegroundWindow/u)
 assert.match(externalWindowActivation, /candidate\.MainWindowHandle/u)

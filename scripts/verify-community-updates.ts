@@ -126,8 +126,9 @@ assert.match(commandLine, / -ProcessId 4242 -ZipPath "[^"]+\.zip" -AppDir "[^"]+
 assert.throws(() => communityPackageHelperCommandLine({ powershellPath: 'p', helperPath: 'x" & calc', processId: 1, zipPath: 'z', appDirectory: 'a', packageRoot: 'r', logPath: 'l' }), /Unsafe path/u)
 assert.throws(() => communityPackageHelperCommandLine({ powershellPath: 'p', helperPath: 'h', processId: -1, zipPath: 'z', appDirectory: 'a', packageRoot: 'r', logPath: 'l' }), /Invalid process id/u)
 const script = wmiCreateProcessScript(`"C:\\O'Neil\\powershell.exe" -File "h"`)
-assert.ok(script.includes("CommandLine = '\"C:\\O''Neil\\powershell.exe\" -File \"h\"'"), 'single quotes are doubled inside the PowerShell literal')
-assert.ok(script.startsWith('$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create'))
+assert.ok(script.includes("$command = '\"C:\\O''Neil\\powershell.exe\" -File \"h\"'"), 'single quotes are doubled inside the PowerShell literal')
+assert.match(script, /try \{ \$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @\{ CommandLine = \$command \} -ErrorAction Stop \} catch \{ \$r = \(\[wmiclass\]'Win32_Process'\)\.Create\(\$command\) \}/)
+assert.match(script, /if \(\$r\.ReturnValue -ne 0\) \{ exit \(100 \+ \[int\]\$r\.ReturnValue\) \}/)
 assert.ok(script.includes('[Console]::Out.Write([string]$r.ProcessId)'))
 
 

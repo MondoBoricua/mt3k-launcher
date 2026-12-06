@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync, mkdirSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { runInNewContext } from 'node:vm'
 import { WIN32_QUERY_FALLBACK, WIN32_DATE_CONVERSION } from '../src/shared/windowsWmi.ts'
@@ -44,6 +44,29 @@ assert.match(create, /try \{ \$r = Invoke-CimMethod.*-ErrorAction Stop \} catch 
 assert.match(create, /exit \(100 \+ \[int\]\$r\.ReturnValue\)/)
 assert.match(create, /\[Console\]::Out\.Write\(\[string\]\$r\.ProcessId\); exit 0/)
 scripts.appUpdatePolicy = wmiCreateProcessScript('"C:\\Windows\\System32\\cmd.exe" /d /c exit 0')
+const refreshSource = source('xboxManifestRefresh')
+const root = "C:\\Users\\O'Neil\\AppData\\Local\\ORBIT-MT3K-XboxMode"
+const userData = "C:\\Users\\O'Neil\\AppData\\Roaming\\ORBIT"
+const refreshContext = {
+  root,
+  script: win32.join(root, 'app', 'resources', 'xbox-mode', 'Register-Mt3kLauncherXboxMode.ps1'),
+  powershell: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+  quote: (value: string) => '"' + value + '"',
+  join: win32.join,
+  app: { getPath: () => userData },
+  process: { pid: 1234 }
+}
+const command = runInNewContext(refreshSource.match(/const command = (`[^\n]+`)/)![1], refreshContext) as string
+const registeredRoot = runInNewContext(refreshSource.match(/const registeredRoot = ([^\n]+)/)![1], { root }) as string
+const escapedCommand = runInNewContext(refreshSource.match(/const escapedCommand = ([^\n]+)/)![1], { command }) as string
+assert.ok(registeredRoot.includes("O''Neil"))
+assert.ok(escapedCommand.includes("O''Neil"))
+const refresh = runInNewContext(refreshSource.match(/const launchScript = (`[^\n]+`)/)![1], { registeredRoot, escapedCommand }) as string
+assert.ok(refresh.includes("$packages[0].InstallLocation -ne '" + registeredRoot + "'"))
+assert.ok(refresh.includes("$command = '" + escapedCommand + "' + ' -RecoveryAumid ' + $family + '!ORBIT'"))
+assert.match(refresh, /try \{ \$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @\{ CommandLine = \$command \} -ErrorAction Stop \} catch \{ \$r = \(\[wmiclass\]'Win32_Process'\)\.Create\(\$command\) \}/)
+assert.match(refresh, /if \(\$r\.ReturnValue -ne 0\) \{ exit \(100 \+ \[int\]\$r\.ReturnValue\) \}; \[Console\]::Out\.Write\(\[string\]\$r\.ProcessId\); exit 0/)
+scripts.xboxManifestRefresh = refresh
 
 const output = process.env.CIM_SAMPLE_DIR || mkdtempSync(join(tmpdir(), 'orbit-cim-'))
 mkdirSync(output, { recursive: true })
