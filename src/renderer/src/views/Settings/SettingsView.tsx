@@ -2842,7 +2842,7 @@ export function SettingsView(): JSX.Element {
                         active={inGameLightweightMode}
                         title={t('settings.launchBehavior.inGameLightweight')}
                         description={t('settings.launchBehavior.inGameLightweightBody')}
-                        defaultActive
+                        defaultInactive
                         onChange={(active) => {
                           void setInGameLightweightMode(active).catch((error) => {
                             console.warn('[ingame-performance] Could not save lightweight mode setting', error)
