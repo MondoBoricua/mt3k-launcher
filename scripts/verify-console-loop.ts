@@ -6,11 +6,6 @@ import {
 } from '../src/shared/consoleSessionPolicy.ts'
 import { parseForegroundProbeOutput } from '../src/main/foregroundWindowProbe.ts'
 import {
-  ORPHAN_FOCUS_MAX_RECLAIMS_PER_WINDOW,
-  orphanCheckDelay,
-  orphanForegroundDecision
-} from '../src/main/orphanForegroundWatch.ts'
-import {
   handleTitleMusicMediaRequest, musicCoolingDown, recordMusicFailure, prepareWithMusicBackoff, registerTitleMusicStream, setTitleMusicSessionActive
 } from '../src/main/titleMusic/titleMusicProtocol.ts'
 
@@ -86,27 +81,6 @@ assert.equal(parseForegroundProbeOutput('3148|steam.exe|SDL_app|0'), null)
 assert.equal(parseForegroundProbeOutput(''), null)
 assert.equal(parseForegroundProbeOutput('0|steam.exe|SDL_app|42'), null)
 assert.equal(parseForegroundProbeOutput('garbage'), null)
-assert.deepEqual(parseForegroundProbeOutput('16736|asus_framework.exe|#32770|3311|0|300|120'),
-  { pid: 16736, name: 'asus_framework.exe', className: '#32770', windowHandle: '3311', visible: false, width: 300, height: 120 })
-assert.deepEqual(parseForegroundProbeOutput('9|chrome.exe|Chrome_WidgetWin_1|42|1|1920|1080'),
-  { pid: 9, name: 'chrome.exe', className: 'Chrome_WidgetWin_1', windowHandle: '42', visible: true, width: 1920, height: 1080 })
-assert.equal(parseForegroundProbeOutput('9|chrome.exe|Chrome_WidgetWin_1|42|2|1|1'), null)
-
-const orphanBase = { windowReady: true, orbitFocused: false, sessionIdle: true, busy: false, orbitProcessId: 1, reclaimsFromWindow: 0 }
-const owner = (extra: Record<string, unknown>) => ({ pid: 16736, name: 'asus_framework.exe', className: '#32770', windowHandle: '3311', ...extra })
-assert.equal(orphanForegroundDecision({ ...orphanBase, owner: owner({ visible: false, width: 300, height: 120 }) }), 'reclaim')
-assert.equal(orphanForegroundDecision({ ...orphanBase, owner: owner({ visible: true, width: 0, height: 120 }) }), 'reclaim')
-assert.equal(orphanForegroundDecision({ ...orphanBase, owner: owner({ visible: true, width: 800, height: 600 }) }), 'leave')
-assert.equal(orphanForegroundDecision({ ...orphanBase, owner: owner({}) }), 'leave', 'unknown visibility is treated as visible')
-assert.equal(orphanForegroundDecision({ ...orphanBase, owner: owner({ name: 'tabtip.exe', visible: false }) }), 'done')
-assert.equal(orphanForegroundDecision({ ...orphanBase, sessionIdle: false, owner: owner({ visible: false }) }), 'done')
-assert.equal(orphanForegroundDecision({ ...orphanBase, windowReady: false, owner: owner({ visible: false }) }), 'done')
-assert.equal(orphanForegroundDecision({ ...orphanBase, busy: true, owner: owner({ visible: false }) }), 'wait')
-assert.equal(orphanForegroundDecision({ ...orphanBase, owner: null }), 'wait')
-assert.equal(orphanForegroundDecision({ ...orphanBase, reclaimsFromWindow: ORPHAN_FOCUS_MAX_RECLAIMS_PER_WINDOW,
-  owner: owner({ visible: false }) }), 'exhausted')
-assert.deepEqual([0, 1, 2, 3].map(orphanCheckDelay), [1_500, 3_000, 6_000, 12_000])
-console.log('Orphan foreground policy: invisible/zero-sized only, visible and unknown left alone, keyboard, session, tray, busy and per-window cap passed.')
 console.log('Return focus policy: launcher reclaim, user window, new session, expiry, retry limit and unreadable owner passed.')
 
 // Every explicit hand-off to another app, page or folder must release the post-session focus guard.

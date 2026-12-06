@@ -19,10 +19,6 @@ export interface ForegroundProcess {
   className: string
   /** Decimal HWND of the foreground window, so a later activation can check it is still the same window. */
   windowHandle: string
-  /** IsWindowVisible; undefined when the probe did not report it. */
-  visible?: boolean
-  width?: number
-  height?: number
 }
 
 const FOREGROUND_PROBE_SCRIPT = `
@@ -36,13 +32,7 @@ public static class OrbitForegroundProbe {
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int capacity);
-  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
-  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Rect rect);
 
-  [StructLayout(LayoutKind.Sequential)]
-  public struct Rect { public int Left, Top, Right, Bottom; }
-
-  // pid|hwnd|visible|width|height|class (class last: it is the only free-form field).
   public static string Describe() {
     IntPtr window = GetForegroundWindow();
     if (window == IntPtr.Zero) return "";
@@ -50,22 +40,18 @@ public static class OrbitForegroundProbe {
     GetWindowThreadProcessId(window, out processId);
     StringBuilder name = new StringBuilder(256);
     GetClassName(window, name, name.Capacity);
-    Rect rect;
-    int width = 0, height = 0;
-    if (GetWindowRect(window, out rect)) {
-      width = Math.Max(0, rect.Right - rect.Left);
-      height = Math.Max(0, rect.Bottom - rect.Top);
-    }
-    return processId + "|" + window.ToInt64() + "|" + (IsWindowVisible(window) ? 1 : 0) + "|" +
-      width + "|" + height + "|" + name.ToString();
+    return processId + "|" + name.ToString() + "|" + window.ToInt64();
   }
 }
 '@
 $owner = [OrbitForegroundProbe]::Describe()
 if (-not $owner) { exit 2 }
-$processId, $windowHandle, $visible, $width, $height, $className = $owner -split '\\|', 6
+$processId, $rest = $owner -split '\\|', 2
+$separator = $rest.LastIndexOf('|')
+$className = $rest.Substring(0, $separator)
+$windowHandle = $rest.Substring($separator + 1)
 $process = Get-Process -Id ([int]$processId)
-[Console]::Out.Write("$processId|$($process.ProcessName).exe|$className|$windowHandle|$visible|$width|$height")
+[Console]::Out.Write("$processId|$($process.ProcessName).exe|$className|$windowHandle")
 `
 
 function encodedPowerShell(script: string): string {
@@ -73,13 +59,11 @@ function encodedPowerShell(script: string): string {
 }
 
 export function parseForegroundProbeOutput(output: string): ForegroundProcess | null {
-  const match = /^(\d+)\|([^|]+\.exe)\|([^|]*)\|(\d+)(?:\|([01])\|(\d+)\|(\d+))?$/i.exec(output.trim())
+  const match = /^(\d+)\|([^|]+\.exe)\|([^|]*)\|(\d+)$/i.exec(output.trim())
   if (!match) return null
   const pid = Number(match[1])
   if (!Number.isSafeInteger(pid) || pid <= 0 || /^0+$/.test(match[4])) return null
-  const base = { pid, name: match[2].trim().toLowerCase(), className: match[3].trim(), windowHandle: match[4] }
-  if (match[5] === undefined) return base
-  return { ...base, visible: match[5] === '1', width: Number(match[6]), height: Number(match[7]) }
+  return { pid, name: match[2].trim().toLowerCase(), className: match[3].trim(), windowHandle: match[4] }
 }
 
 /**
