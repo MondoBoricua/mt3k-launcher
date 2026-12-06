@@ -5,6 +5,7 @@ import {
   STEAM_DESKTOP_MODE_ARGUMENT,
   STEAM_WARMUP_DELAY_MS,
   decideSteamWarmup,
+  isGameActivityBlockingWarmup,
   isGameLaunchActive,
   isSteamDesktopModeEnabled,
   isSteamWarmupEnabled,
@@ -67,6 +68,19 @@ assert.equal(isGameLaunchActive({ inFlight: 0, lastStartedAt: undefined }, 50_00
 assert.equal(isGameLaunchActive({ inFlight: 0, lastStartedAt: 1_000 }, 1_000 + RECENT_GAME_LAUNCH_WINDOW_MS - 1), true)
 assert.equal(isGameLaunchActive({ inFlight: 0, lastStartedAt: 1_000 }, 1_000 + RECENT_GAME_LAUNCH_WINDOW_MS), false)
 
+// Actividad de juego que bloquea el precalentado: sesión real del manager
+// (splash cancelable, providerWait, GeForce NOW), flag de launchGame o xCloud reciente.
+const idleActivity = {
+  sessionActive: false,
+  launcher: { inFlight: 0, lastStartedAt: undefined },
+  cloudLaunchedAt: undefined
+}
+assert.equal(isGameActivityBlockingWarmup(idleActivity, 500_000), false)
+assert.equal(isGameActivityBlockingWarmup({ ...idleActivity, sessionActive: true }, 500_000), true)
+assert.equal(isGameActivityBlockingWarmup({ ...idleActivity, launcher: { inFlight: 1, lastStartedAt: 1 } }, 500_000), true)
+assert.equal(isGameActivityBlockingWarmup({ ...idleActivity, cloudLaunchedAt: 499_000 }, 500_000), true)
+assert.equal(isGameActivityBlockingWarmup({ ...idleActivity, cloudLaunchedAt: 1 }, 1 + RECENT_GAME_LAUNCH_WINDOW_MS), false)
+
 // Decisión de precalentar.
 const ready = {
   platform: 'win32' as NodeJS.Platform,
@@ -75,6 +89,7 @@ const ready = {
   hasInstalledSteamGames: true,
   steamExecutableFound: true,
   cancelled: false,
+  launcherVisible: true,
   gameLaunchActive: false
 }
 assert.equal(steamWarmupStaticSkipReason(ready), undefined)
@@ -86,6 +101,10 @@ assert.deepEqual(decideSteamWarmup({ ...ready, cancelled: true, steamState: 'not
 assert.deepEqual(
   decideSteamWarmup({ ...ready, gameLaunchActive: true, steamState: 'not-running' }),
   { warmUp: false, reason: 'game-launch-active' }
+)
+assert.deepEqual(
+  decideSteamWarmup({ ...ready, launcherVisible: false, steamState: 'not-running' }),
+  { warmUp: false, reason: 'launcher-hidden' }
 )
 assert.deepEqual(
   decideSteamWarmup({ ...ready, startedInBackground: true, steamState: 'not-running' }),
@@ -115,9 +134,18 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve }
 }
 
+const NOW = 1_000_000
+
 interface Harness {
   deps: SteamWarmupDependencies
-  state: { warmupEnabled: boolean; desktopModeEnabled: boolean; gameLaunchActive: boolean }
+  state: {
+    warmupEnabled: boolean
+    desktopModeEnabled: boolean
+    gameLaunchActive: boolean
+    sessionPhase: 'idle' | 'launching' | 'running'
+    cloudLaunchedAt: number | undefined
+    launcherVisible: boolean
+  }
   controller: AbortController
   tasklist: Deferred<readonly string[]>
   spawns: { executable: string; args: readonly string[] }[]
@@ -125,7 +153,14 @@ interface Harness {
 }
 
 function harness(): Harness {
-  const state = { warmupEnabled: true, desktopModeEnabled: true, gameLaunchActive: false }
+  const state: Harness['state'] = {
+    warmupEnabled: true,
+    desktopModeEnabled: true,
+    gameLaunchActive: false,
+    sessionPhase: 'idle',
+    cloudLaunchedAt: undefined,
+    launcherVisible: true
+  }
   const tasklist = deferred<readonly string[]>()
   const spawns: Harness['spawns'] = []
   const logs: string[] = []
@@ -134,7 +169,14 @@ function harness(): Harness {
     findExecutable: () => 'C:\\Steam\\steam.exe',
     readSettings: () => ({ warmupEnabled: state.warmupEnabled, desktopModeEnabled: state.desktopModeEnabled }),
     hasInstalledSteamGames: () => true,
-    isGameLaunchActive: () => state.gameLaunchActive,
+    isGameLaunchActive: () =>
+      isGameActivityBlockingWarmup({
+        // Mismo criterio que GameSessionManager.hasActiveLaunch(): fase distinta de idle.
+        sessionActive: state.sessionPhase !== 'idle',
+        launcher: { inFlight: state.gameLaunchActive ? 1 : 0, lastStartedAt: undefined },
+        cloudLaunchedAt: state.cloudLaunchedAt
+      }, NOW),
+    isLauncherVisible: () => state.launcherVisible,
     listProcessNames: () => tasklist.promise,
     spawn: async (executable, args) => { spawns.push({ executable, args }); return 4242 },
     log: (message) => { logs.push(message) }
@@ -144,9 +186,11 @@ function harness(): Harness {
 
 async function runWith(
   change: (h: Harness) => void,
-  processNames: readonly string[] = ['System Idle Process', 'explorer.exe']
+  processNames: readonly string[] = ['System Idle Process', 'explorer.exe'],
+  before: (h: Harness) => void = () => undefined
 ): Promise<Harness> {
   const h = harness()
+  before(h)
   const run = runSteamWarmupWith(h.deps, { startedInBackground: false, signal: h.controller.signal })
   await Promise.resolve()
   change(h)
@@ -173,6 +217,35 @@ async function runWith(
   const h = await runWith((x) => { x.state.gameLaunchActive = true })
   assert.deepEqual(h.spawns, [], 'a game launch that starts while tasklist is pending prevents the spawn')
   assert.ok(h.logs.some((line) => line.includes('reason=game-launch-active')))
+}
+{
+  // Clic en un juego antes del timer: splash cancelable (fase launching), launchGame aún no corre.
+  const h = await runWith(() => undefined, undefined, (x) => { x.state.sessionPhase = 'launching' })
+  assert.deepEqual(h.spawns, [], 'a session in its cancelable splash blocks the warm-up')
+  assert.ok(h.logs.some((line) => line.includes('reason=game-launch-active')))
+}
+{
+  const h = await runWith((x) => { x.state.sessionPhase = 'launching' })
+  assert.deepEqual(h.spawns, [], 'a session that starts while tasklist is pending blocks the spawn')
+}
+{
+  // GeForce NOW pasa por GameSessionManager.startGeForceNow: fase launching/running.
+  const h = await runWith((x) => { x.state.sessionPhase = 'running' })
+  assert.deepEqual(h.spawns, [], 'an active GeForce NOW session blocks the spawn')
+}
+{
+  // xCloud no pasa por el manager: cuenta su último lanzamiento.
+  const h = await runWith((x) => { x.state.cloudLaunchedAt = NOW - 5_000 })
+  assert.deepEqual(h.spawns, [], 'a recent xCloud launch blocks the spawn')
+}
+{
+  const h = await runWith(() => undefined, undefined, (x) => { x.state.launcherVisible = false })
+  assert.deepEqual(h.spawns, [], 'a hidden launcher window (tray/background) never warms up')
+  assert.ok(h.logs.some((line) => line.includes('reason=launcher-hidden')))
+}
+{
+  const h = await runWith((x) => { x.state.launcherVisible = false })
+  assert.deepEqual(h.spawns, [], 'hiding the launcher while tasklist is pending blocks the spawn')
 }
 {
   const h = await runWith(() => undefined, [])
@@ -204,6 +277,12 @@ const launcherSource = readFileSync('src/main/gameLauncher.ts', 'utf8')
 assert.ok(!launcherSource.includes("['-silent', '-applaunch'"), 'gameLauncher still hardcodes -silent -applaunch')
 assert.match(launcherSource, /steamLaunchArguments\(/)
 assert.match(launcherSource, /export function gameLaunchActivity\(/)
+const sessionSource = readFileSync('src/main/gameSessionManager.ts', 'utf8')
+assert.match(sessionSource, /hasActiveLaunch\(\): boolean \{\s*return this\.status\.phase !== 'idle'/)
+const ipcSource = readFileSync('src/main/ipcHandlers.ts', 'utf8')
+assert.match(ipcSource, /isGameSessionActive: \(\) => gameSessionManager\.hasActiveLaunch\(\)/)
+assert.match(ipcSource, /lastXCloudLaunchAt = Date\.now\(\)\s*\n\s*await xCloudWebService\.launch/)
+assert.match(ipcSource, /isLauncherVisible: \(\) =>/)
 const warmupSource = readFileSync('src/main/steam/steamWarmup.ts', 'utf8')
 assert.match(warmupSource, /AbortController/, 'the scheduled warm-up can be cancelled while it runs')
 

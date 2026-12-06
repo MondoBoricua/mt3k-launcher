@@ -1182,6 +1182,11 @@ export class GameSessionManager extends EventEmitter {
     }
   }
 
+  /** Any launch or session in progress: cancelable splash, provider wait, GeForce NOW, running. */
+  hasActiveLaunch(): boolean {
+    return this.status.phase !== 'idle'
+  }
+
   /** Sesión confirmada de RetroArch, no un emulador independiente. */
   isRetroArchSession(): boolean {
     return this.getStatus().retroArchSession === true
