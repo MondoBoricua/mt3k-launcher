@@ -149,9 +149,10 @@ function activateGameCardSecondary(card: HTMLElement | null): boolean {
 function openViewSearch(): void {
   const launchSplash = document.querySelector<HTMLElement>('[data-game-launch-splash="true"]')
   if (launchSplash) {
+    if (launchSplash.querySelector('dialog[open]')) return
     if (launchSplash.dataset.launchRevealable !== 'true') return
     playUiSound('open')
-    void window.api.game.revealLauncher()
+    launchSplash.querySelector<HTMLButtonElement>('[data-reveal-launcher]')?.click()
     return
   }
   if (document.querySelector('[data-focus-scope="active"]')) return

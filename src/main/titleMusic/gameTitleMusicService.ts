@@ -14,7 +14,7 @@ import {
   type ThemeMusicCandidate
 } from './themeMusicCandidates'
 import { evaluateYouTubePlayerScript } from './youtubePlayerEvaluator'
-import { registerTitleMusicStream } from './titleMusicProtocol'
+import { registerTitleMusicStream, titleMusicPlaybackSignal } from './titleMusicProtocol'
 import { prepareTitleMusicAudioSource } from './titleMusicSabrService'
 
 export { handleTitleMusicMediaRequest } from './titleMusicProtocol'
@@ -213,6 +213,8 @@ async function resolve(
   language: Language,
   key: string
 ): Promise<GameTitleMusic | null> {
+  const signal = titleMusicPlaybackSignal()
+  signal.throwIfAborted()
   const selectedVideoId = youtubeVideoIdFromUrl(game.metadata.titleMusicUrl)
   if (selectedVideoId) {
     return resolveStream({
@@ -234,14 +236,17 @@ async function resolve(
   if (!candidates.length) return null
 
   for (const candidate of candidates) {
+    signal.throwIfAborted()
     const music = await resolveStream(candidate)
     if (music) return music
   }
 
   if (usedCachedCandidates) {
+    signal.throwIfAborted()
     const refreshed = await searchCandidates(game, language)
     storeCandidates(key, game.name, refreshed)
     for (const candidate of refreshed) {
+      signal.throwIfAborted()
       const music = await resolveStream(candidate)
       if (music) return music
     }

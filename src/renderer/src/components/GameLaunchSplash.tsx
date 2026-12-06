@@ -6,6 +6,8 @@ import {
   GAME_TRACKING_STOP_HOLD_MS,
   type GameLaunchStatus
 } from '@shared/ipc'
+import { launchInputReady } from '@shared/consoleSessionPolicy'
+import { isGuestModeActive, useGuestModeStore } from '@renderer/state/guestModeStore'
 import { GameImage } from './GameImage'
 import { ControllerButtonHint } from './ControllerButtonHint'
 import { useBackHandler } from '@renderer/hooks/useBackHandler'
@@ -32,6 +34,19 @@ function elapsedLabel(startedAt?: number): string | null {
 
 export function GameLaunchSplash({ status }: Props): JSX.Element {
   const t = useT()
+  const guest = useGuestModeStore(isGuestModeActive)
+  const confirmDialog = useRef<HTMLDialogElement>(null)
+  const [actionFailed, setActionFailed] = useState(false)
+  const busy = useRef(false)
+  const gameId = status.gameId
+  const perform = async (action: () => Promise<boolean>): Promise<void> => {
+    if (busy.current) return
+    busy.current = true
+    setActionFailed(false)
+    try { setActionFailed(!await action()) }
+    catch { setActionFailed(true) }
+    finally { busy.current = false }
+  }
   const reduceMotion = useReducedMotion()
   const [, setClock] = useState(0)
   const [now, setNow] = useState(() => Date.now())
@@ -130,6 +145,10 @@ export function GameLaunchSplash({ status }: Props): JSX.Element {
   useEffect(() => {
     if (status.phase !== 'running') return
     return subscribeBackInput((pressed) => {
+      if (confirmDialog.current?.open) {
+        if (pressed) confirmDialog.current.close()
+        return true
+      }
       if (pressed) beginStopHold()
       else cancelStopHold()
       return true
@@ -173,11 +192,13 @@ export function GameLaunchSplash({ status }: Props): JSX.Element {
       const previous = returnFocusRef.current
       requestAnimationFrame(() => {
         if (document.querySelector('[data-game-launch-splash="true"]')) return
-        if (previous?.isConnected && !previous.closest('[inert]')) focusElement(previous)
+        const card = gameId && document.querySelector<HTMLElement>(`[data-game-id="${CSS.escape(gameId)}"][data-focusable]`)
+        if (card && card.getClientRects().length && !card.closest('[inert]') && !document.querySelector('[data-focus-scope="active"]')) focusElement(card)
+        else if (previous?.isConnected && !previous.closest('[inert]')) focusElement(previous)
         else focusFirstIn()
       })
     }
-  }, [])
+  }, [gameId])
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
@@ -195,7 +216,11 @@ export function GameLaunchSplash({ status }: Props): JSX.Element {
   }, [canCancel, cancelableUntil, status.phase])
 
   const requestCancel = (): void => {
-    if (!canCancel || cancelInFlight) return
+    if (status.providerWait && status.phase === 'launching') {
+      void perform(() => window.api.game.cancelLaunch())
+      return
+    }
+    if (!canCancel || cancelInFlight || !launchInputReady(status.requestedAt, Date.now())) return
     setCancelInFlight(true)
     void window.api.game
       .cancelLaunch()
@@ -403,7 +428,7 @@ export function GameLaunchSplash({ status }: Props): JSX.Element {
                   ? t('launch.stopTrackingReleaseHint')
                   : t('launch.sessionActive')
                 : status.phase === 'launching'
-                  ? t('launch.waitingForGame')
+                  ? status.providerWait ? t('launch.slow') : t('launch.waitingForGame')
                   : t('launch.automaticReturn')}
         </p>
         {elapsed && <p className="mt-2 font-mono text-xs tracking-wider text-white/45">{elapsed}</p>}
@@ -432,10 +457,11 @@ export function GameLaunchSplash({ status }: Props): JSX.Element {
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             <button
               ref={revealRef}
+              data-reveal-launcher
               data-focusable
               type="button"
               aria-keyshortcuts="Y"
-              onClick={() => void window.api.game.revealLauncher()}
+              onClick={() => void perform(() => window.api.game.revealLauncher())}
               className="inline-flex items-center gap-2 rounded-full border border-white/12 bg-black/35 px-4 py-2 text-xs font-semibold text-white/65 backdrop-blur-xl transition-colors hover:border-accent/45 hover:text-white focus:border-accent/60 focus:text-white"
             >
               <ControllerButtonHint
@@ -443,8 +469,39 @@ export function GameLaunchSplash({ status }: Props): JSX.Element {
                 className="flex h-5 min-w-5 items-center justify-center rounded-md border border-white/15 bg-white/[0.07] px-1 text-[9px] font-black text-white/55"
               />
               <ExternalLink size={13} />
-              {t('launch.showLauncher')}
+              {status.provider && !['retro', 'local', 'playstation'].includes(status.provider)
+                ? t('launch.openProvider', { provider: status.provider.toUpperCase() }) : t('launch.showLauncher')}
             </button>
+
+            {status.providerWait && status.phase === 'launching' && (
+              <button type="button" data-focusable onClick={requestCancel}
+                className="rounded-full border border-white/20 px-4 py-2">B · {t('launch.stopWaiting')}</button>
+            )}
+            {status.recoveryId !== undefined && (
+              <>
+                {status.phase === 'running' && <button type="button" data-focusable
+                  className="rounded-full border border-white/20 px-4 py-2"
+                  onClick={() => void perform(() => window.api.game.resumeSession())}>{t('launch.resume')}</button>}
+                {!guest && <button type="button" data-focusable className="rounded-full border border-white/20 px-4 py-2"
+                  onClick={() => void perform(() => window.api.game.launcherKeyboard())}>{t('launch.keyboard')}</button>}
+                {!guest && status.canCloseGame && status.phase === 'running' && <>
+                  <button type="button" data-focusable className="rounded-full border border-white/20 px-4 py-2"
+                    onClick={() => confirmDialog.current?.showModal()}>{t('launch.closeGame')}</button>
+                  <dialog ref={confirmDialog} aria-labelledby="confirm-close-game" data-focus-scope="active"
+                    className="m-auto rounded-xl border border-white/20 bg-neutral-900 p-6 text-white backdrop:bg-black/80">
+                    <p id="confirm-close-game">{t('launch.confirmClose')}</p>
+                    <div className="mt-4 flex justify-center gap-4">
+                      <button type="button" data-focusable autoFocus onClick={() => confirmDialog.current?.close()}>{t('launch.cancel')}</button>
+                      <button type="button" data-focusable onClick={() => {
+                        confirmDialog.current?.close()
+                        void perform(() => window.api.game.closeSession(status.recoveryId!))
+                      }}>{t('launch.closeGame')}</button>
+                    </div>
+                  </dialog>
+                </>}
+              </>
+            )}
+            {actionFailed && <p role="alert">{t('launch.actionFailed')}</p>}
 
             {status.phase === 'running' && (
               <button

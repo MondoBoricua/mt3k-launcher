@@ -1,3 +1,4 @@
+import { titleMusicPlaybackSignal } from './titleMusicProtocol'
 import { app, BrowserWindow, session, type Session } from 'electron'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -95,7 +96,7 @@ async function requestIntegrityToken(botGuardResponse: string): Promise<unknown[
       'x-user-agent': 'grpc-web-javascript/0.1'
     },
     body: JSON.stringify([REQUEST_KEY, botGuardResponse]),
-    signal: AbortSignal.timeout(15_000)
+    signal: AbortSignal.any([AbortSignal.timeout(15_000), titleMusicPlaybackSignal()])
   })
   if (!response.ok) throw new Error(`Title music integrity request failed (${response.status})`)
   const result = await response.json()
@@ -166,7 +167,11 @@ export function generateTitleMusicPoToken(
   challenge: TitleMusicChallenge,
   youtubeConfig: Record<string, unknown>
 ): Promise<string> {
-  const task = generationQueue.then(() => generate(contentBinding, challenge, youtubeConfig))
+  const signal = titleMusicPlaybackSignal()
+  const task = generationQueue.then(() => {
+    signal.throwIfAborted()
+    return generate(contentBinding, challenge, youtubeConfig)
+  })
   generationQueue = task.then(() => undefined, () => undefined)
   return task
 }

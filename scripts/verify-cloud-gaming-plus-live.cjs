@@ -49,6 +49,8 @@ const match = { gameId: game.id, geforceNowGameId: '59013b48-11cb-4307-8ac1-a348
 const catalog = { state: 'ready', matches: [match], catalogSize: 1, region: 'DE' }
 const application = { id: 'launcher:geforce-now', name: 'GeForce NOW', category: 'launcher', target: 'native', available: true }
 const responses = { 'applications.get': { applications: [application], platform: 'windows', scannedAt: 1 }, 'applications.launch': {}, 'geforceNow.isNativeAvailable': true, 'geforceNow.launchGame': undefined, 'image.resolve': null, 'image.hasCustom': false, 'game.resolveTrailer': null, 'game.resolveTitleMusic': null, 'game.resolveCompletionTimes': null, 'game.resolveAchievements': null, 'profileAvatar.getCustom': null, 'startupVideo.get': null, 'homeWallpaper.get': null, 'launcherMusic.getCustom': null, 'uiAudio.getCustom': {} }
+responses['game.closeSession'] = true
+responses['game.revealLauncher'] = false
 responses['game.launch'] = undefined
 responses['store.search'] = { products: [], query: '', total: 0 }
 window.addEventListener('error', e => errors.push(e.message))
@@ -104,7 +106,7 @@ function Fixture() {
   const [session, updateSession] = React.useState({ phase: 'idle' })
   setSession = updateSession
   showDetails = setDetails
-  return <RunningGameProvider gameId={session.phase === 'running' ? session.gameId : undefined} source="geforce-now"><main className="h-screen overflow-hidden">{details ? <GameDetailPanel game={game} /> : view === 'home' ? <HomeView /> : view === 'settings' ? <OrbitPlusPanel /> : view === 'applications' ? <ApplicationsView /> : <LibraryView />}{session.phase === 'returning' && <SessionSummaryToast status={session} visibleSeconds={60} />}{session.phase === 'launching' && <GameLaunchSplash status={session} />}</main></RunningGameProvider>
+  return <RunningGameProvider gameId={session.phase === 'running' ? session.gameId : undefined} source="geforce-now"><main className="h-screen overflow-hidden">{details ? <GameDetailPanel game={game} /> : view === 'home' ? <HomeView /> : view === 'settings' ? <OrbitPlusPanel /> : view === 'applications' ? <ApplicationsView /> : <LibraryView />}{session.phase === 'returning' && <SessionSummaryToast status={session} visibleSeconds={60} />}{(session.phase === 'launching' || session.recoveryId) && <GameLaunchSplash status={session} />}</main></RunningGameProvider>
 }
 createRoot(document.getElementById('root')).render(<Fixture />)
 window.cloudQA = {
@@ -118,6 +120,10 @@ window.cloudQA = {
   },
   library: () => { useLibraryStore.setState({ snapshot: library }); useNavigationStore.getState().setMainView('library') },
   session: phase => setSession({ phase, gameId: game.id, gameName: game.name, provider: game.provider, trackingMethod: 'geforce-now-window', detectedAt: Date.now() - 180_000, sessionDurationSeconds: 180, totalPlaytimeSeconds: 900 }),
+  recovery: language => {
+    usePreferencesStore.setState({ language })
+    setSession({ phase: 'running', gameId: game.id, provider: 'steam', recoveryId: 7, canCloseGame: true })
+  },
   countdown: () => setSession({ phase: 'launching', gameId: game.id, gameName: game.name, provider: game.provider, trackingMethod: 'geforce-now-window', requestedAt: Date.now(), cancelableUntil: Date.now() + 3000 }),
   init: () => useGeForceNowStore.getState().init(),
   refresh: () => useGeForceNowStore.getState().refresh(),
@@ -202,9 +208,35 @@ async function main() {
       await screenshot('gfn-countdown-' + width)
       const launches = await js('cloudQA.calls.filter(name => name === "geforceNow.launchGame").length')
       await button(1)
+      assert.equal(await js('Boolean(document.querySelector("[data-game-launch-splash]"))'), true, 'Initial B press is guarded')
+      await js('new Promise(resolve => setTimeout(resolve, 900))')
+      await button(1)
       assert.equal(await js('Boolean(document.querySelector("[data-game-launch-splash]"))'), false, 'Controller B cancels cloud countdown')
       assert.equal(await js('cloudQA.calls.filter(name => name === "geforceNow.launchGame").length'), launches, 'Cancel never forwards a cloud launch')
     }
+  }
+  const checkRecovery = async () => {
+    for (const language of ['en', 'de', 'es', 'ru']) {
+      await js(`cloudQA.recovery('${language}')`)
+      await settle()
+      await js('document.querySelector("[data-reveal-launcher]").click()')
+      await settle()
+      assert.ok(await js('document.querySelector("[data-game-launch-splash] [role=alert]").textContent'))
+      await js('document.querySelector("#confirm-close-game").closest("dialog").previousElementSibling.click()')
+      assert.equal(await js('document.activeElement === document.querySelector("dialog[open] button")'), true)
+      const before = await js('cloudQA.calls.filter(name => name === "game.closeSession").length')
+      await button(1)
+      assert.equal(await js('Boolean(document.querySelector("dialog[open]"))'), false)
+      assert.equal(await js('cloudQA.calls.filter(name => name === "game.closeSession").length'), before)
+      await js('document.querySelector("dialog").previousElementSibling.click()')
+      await screenshot('recovery-' + language)
+      await button(15)
+      await button(0)
+      assert.equal(await js('cloudQA.calls.filter(name => name === "game.closeSession").length'), before + 1)
+      await js('cloudQA.session("idle")')
+      await settle()
+    }
+    console.log('Recovery confirmation: EN/DE/ES/RU, cancel B, right + A, failure alert passed.')
   }
   // 1920x1200 handheld at 100%, 125%, 150% and 200% display scaling.
   // Also cover enlarged ORBIT text independently of Windows display scaling.
@@ -285,6 +317,7 @@ async function main() {
     await window.loadFile(path.join(output, 'index.html'))
     await settle()
     await checkCloudCountdown()
+    await checkRecovery()
     if (process.argv.includes('--home-only')) {
       await js('cloudQA.access("active"); cloudQA.init()')
       await checkHomeHistory()

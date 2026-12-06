@@ -1,4 +1,5 @@
 import { createContext, Script } from 'node:vm'
+import { titleMusicPlaybackSignal } from './titleMusicProtocol'
 import { session } from 'electron'
 import { SabrStream } from 'googlevideo/sabr-stream'
 import type { FormatStream } from 'googlevideo/shared-types'
@@ -67,7 +68,7 @@ const timedFetch: typeof fetch = (input, init) => {
   const requestInit = init ?? {}
   const timeout = AbortSignal.timeout(20_000)
   const signal = requestInit.signal ? AbortSignal.any([requestInit.signal, timeout]) : timeout
-  return globalThis.fetch(input, { ...requestInit, signal })
+  return globalThis.fetch(input, { ...requestInit, signal: AbortSignal.any([signal, titleMusicPlaybackSignal()]) })
 }
 
 function parseAttestation(value: string): InitialAttestationData {

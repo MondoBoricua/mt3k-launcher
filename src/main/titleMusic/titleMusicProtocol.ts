@@ -1,6 +1,21 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { TitleMusicAudioSource } from './titleMusicSabrService'
-import { titleMusicStreamExtension } from '@shared/titleMusicAudio'
+import { titleMusicStreamExtension } from '../../shared/titleMusicAudio'
+import { musicRetryDelay } from '../../shared/consoleSessionPolicy'
+
+let playback = new AbortController()
+export function titleMusicPlaybackSignal(): AbortSignal {
+  return playback.signal
+}
+const failures = new Map<string, { count: number; until: number }>()
+
+export function setTitleMusicSessionActive(active: boolean): void {
+  if (active) {
+    playback.abort()
+  } else if (playback.signal.aborted) {
+    playback = new AbortController()
+  }
+}
 
 const STREAM_LIFETIME_MS = 25 * 60_000
 const MAX_STREAMS = 100
@@ -72,36 +87,55 @@ export function handleTitleMusicMediaRequest(request: Request): Promise<Response
   if (request.method !== 'GET') {
     return Promise.resolve(new Response(null, { status: 405, headers: { allow: 'GET, HEAD' } }))
   }
+  const previous = failures.get(source.videoId)
+  if (request.signal.aborted || playback.signal.aborted || (previous && previous.until > Date.now())) {
+    return Promise.resolve(new Response(null, { status: 503 }))
+  }
+  const signal = AbortSignal.any([playback.signal, request.signal])
+  const recordFailure = (): void => {
+    if (signal.aborted) return
+    const count = (failures.get(source.videoId)?.count ?? 0) + 1
+    failures.delete(source.videoId)
+    failures.set(source.videoId, { count, until: Date.now() + musicRetryDelay(count) })
+    if (failures.size > MAX_STREAMS) failures.delete(failures.keys().next().value!)
+    console.warn(`[title-music] Stream failed; cooldownMs=${musicRetryDelay(count)}`)
+  }
   return source.open().then(({ abort, mimeType, stream }) => {
     const reader = stream.getReader()
+    const cleanup = (): void => {
+      signal.removeEventListener('abort', stop)
+    }
     const stop = (): void => {
+      cleanup()
       void reader.cancel().catch(() => undefined)
       abort()
     }
-    request.signal.addEventListener('abort', stop, { once: true })
-    const responseStream = new ReadableStream<Uint8Array>({
+    if (signal.aborted) {
+      stop()
+      return new Response(null, { status: 503 })
+    }
+    signal.addEventListener('abort', stop, { once: true })
+    return new Response(new ReadableStream<Uint8Array>({
       async pull(controller) {
         try {
           const { done, value } = await reader.read()
           if (done) {
-            request.signal.removeEventListener('abort', stop)
+            cleanup()
+            if (!signal.aborted) failures.delete(source.videoId)
             controller.close()
-            return
+          } else {
+            controller.enqueue(value)
           }
-          controller.enqueue(value)
         } catch (error) {
-          request.signal.removeEventListener('abort', stop)
+          recordFailure()
+          stop()
           controller.error(error)
         }
       },
-      cancel() {
-        request.signal.removeEventListener('abort', stop)
-        stop()
-      }
-    })
-    return new Response(responseStream, {
-      status: 200,
-      headers: responseHeaders(mimeType)
-    })
-  }).catch(() => new Response(null, { status: 502 }))
+      cancel: stop
+    }), { headers: responseHeaders(mimeType) })
+  }).catch(() => {
+    recordFailure()
+    return new Response(null, { status: 502 })
+  })
 }

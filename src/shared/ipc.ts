@@ -571,6 +571,7 @@ export interface OrbitSettings {
   /** Carpeta raíz para backups de save; vacío = userData/save-backups. */
   saveBackupDirectory?: string
   /** Menú de pausa de RetroArch. Apagado: no se toca el cfg ni se abre el menú. */
+  consoleRecoveryEnabled?: boolean
   retroPauseMenuEnabled?: boolean
   /** Guest / kid mode. Off by default; only the guest-mode IPC may change these keys. */
   guestModeEnabled?: boolean
@@ -1669,6 +1670,10 @@ export interface GameLaunchStatus {
   failureReason?: GameLaunchFailureReason
   message?: string
   /** True only while a confirmed RetroArch session is running. Standalone emulators stay false. */
+  recoveryId?: number
+  canCloseGame?: boolean
+  providerWait?: boolean
+  waitingForWindow?: boolean
   retroArchSession?: boolean
 }
 
@@ -1988,6 +1993,9 @@ export const IPC = {
   gameInstall: 'game:install',
   gameUninstall: 'game:uninstall',
   gameLaunchCancel: 'game:launch:cancel',
+  gameSessionClose: 'game:session:close',
+  gameSessionResume: 'game:session:resume',
+  gameLauncherKeyboard: 'game:launcher:keyboard',
   gameTrackingStop: 'game:tracking:stop',
   gameLaunchGet: 'game:launch:get',
   gameLaunchRevealLauncher: 'game:launch:reveal-launcher',

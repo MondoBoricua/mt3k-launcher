@@ -23,6 +23,7 @@ const LOGIN_NAME = 'MT3K Launcher'
 
 export interface OrbitBackgroundModeOptions {
   /** True solo con el toggle prendido y una sesión de RetroArch ya corriendo. */
+  onRecovery?: () => void
   retroArchPauseEligible?: () => boolean
 }
 
@@ -65,7 +66,7 @@ export class OrbitBackgroundMode {
       this.ready = true
       if (!this.disposed) {
         if (!this.tray && !this.window.isDestroyed()) this.window.show()
-        this.controller.updateSettings(settingsStore.store); this.send()
+        this.applyControllerSettings(); this.send()
       }
     })
   }
@@ -106,7 +107,7 @@ export class OrbitBackgroundMode {
     this.ready = true
     powerMonitor.on('resume', this.recover)
     powerMonitor.on('unlock-screen', this.recover)
-    this.controller.updateSettings(settingsStore.store)
+    this.applyControllerSettings()
     this.send()
   }
   getStatus(): OrbitBackgroundServiceStatus {
@@ -122,8 +123,14 @@ export class OrbitBackgroundMode {
     if (action === 'restart' || action === 'repair') this.recover()
     return this.getStatus()
   }
+  private applyControllerSettings(): void {
+    const settings = settingsStore.store
+    this.controller.updateSettings({ ...settings, hardwareControlEnabled:
+      settings.hardwareControlEnabled || (process.platform === 'win32' && settings.consoleRecoveryEnabled === true) })
+  }
+
   reloadSettings(): void {
-    if (this.ready && !this.suspended) this.controller.updateSettings(settingsStore.store)
+    if (this.ready && !this.suspended) this.applyControllerSettings()
     this.updateTray()
     // Turning off tray persistence while hidden must not strand the application.
     if (settingsStore.store.backgroundModeEnabled === false && !this.window.isVisible()) this.window.show()
@@ -194,7 +201,7 @@ ConvertTo-Json -InputObject $result -Compress`
       }
     }
     this.suspended = false
-    if (this.ready) this.controller.updateSettings(settingsStore.store)
+    if (this.ready) this.applyControllerSettings()
   }
   private async activate(): Promise<void> {
     if (this.disposed || this.suspended || this.activationInFlight) return
@@ -214,6 +221,8 @@ ConvertTo-Json -InputObject $result -Compress`
         this.options.retroArchPauseEligible?.()
       ) {
         this.window.webContents.send(IPC.retroArchPauseRequested)
+      } else if (this.activationResult === 'focused') {
+        this.options.onRecovery?.()
       }
     }
   }
