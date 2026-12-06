@@ -157,13 +157,15 @@ $child = Start-Process @parameters
 async function launchDetachedGame(
   executable: string,
   args: readonly string[],
-  cwd: string
+  cwd: string,
+  awaitingConsent?: () => void
 ): Promise<number> {
   try {
     return await launchDetached(executable, args, cwd)
   } catch (error) {
     if (process.platform !== 'win32' || !isWindowsElevationRequiredError(error)) throw error
 
+    awaitingConsent?.()
     if (args.length === 0) {
       const shellError = await shell.openPath(executable)
       if (shellError) throw new Error(shellError)
@@ -313,7 +315,7 @@ export async function requestGameUninstall(
 }
 
 /** Delegates launch/install actions to the owning local store client. */
-export async function launchGame(game: LibraryGame): Promise<GameLaunchReceipt> {
+export async function launchGame(game: LibraryGame, awaitingConsent?: () => void): Promise<GameLaunchReceipt> {
   if (game.provider === 'local' && game.installed) {
     const executable = game.local?.executablePath?.trim()
     if (!executable || !executable.toLocaleLowerCase('en-US').endsWith('.exe') || !existsSync(executable)) {
@@ -324,7 +326,8 @@ export async function launchGame(game: LibraryGame): Promise<GameLaunchReceipt> 
     const spawnedGamePid = await launchDetachedGame(
       executable,
       game.local?.launchArguments ?? [],
-      cwd
+      cwd,
+      awaitingConsent
     )
     return spawnedGamePid > 0 ? { spawnedGamePid } : {}
   }
@@ -378,7 +381,8 @@ export async function launchGame(game: LibraryGame): Promise<GameLaunchReceipt> 
     const spawnedGamePid = await launchDetachedGame(
       executable,
       providerLaunchArguments(game.metadata.launchArguments ?? []),
-      cwd
+      cwd,
+      awaitingConsent
     )
     return spawnedGamePid > 0 ? { spawnedGamePid } : {}
   }
@@ -404,7 +408,8 @@ export async function launchGame(game: LibraryGame): Promise<GameLaunchReceipt> 
     const spawnedGamePid = await launchDetachedGame(
       executable,
       retroLaunchArguments(retro),
-      path.dirname(executable)
+      path.dirname(executable),
+      awaitingConsent
     )
     return spawnedGamePid > 0 ? { spawnedGamePid, ensureFullscreenWithHotkey } : {}
   }

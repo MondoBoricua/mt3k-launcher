@@ -1056,12 +1056,13 @@ export class GameSessionManager extends EventEmitter {
     this.scheduleProviderPresencePoll(0)
   }
 
-  openRecovery(): void {
+  openRecovery(): boolean {
     if (process.platform !== 'win32' || !settingsStore.store.consoleRecoveryEnabled ||
-      !['launching', 'running'].includes(this.status.phase)) return
+      !['launching', 'running'].includes(this.status.phase)) return false
     this.recoveryOpen = true
     this.trace('launcher-restored', 'method=controller')
     this.update(this.status)
+    return true
   }
 
   async closeOwnedGame(recoveryId: number): Promise<boolean> {
@@ -1319,7 +1320,11 @@ try {
         this.stopCompanions(companionSession)
         return
       }
-      const receipt = await launchGame(game)
+      const receipt = await launchGame(game, () => {
+        if (token !== this.activeToken) return
+        this.trace('system-consent-requested')
+        this.releaseLaunchShield(false)
+      })
       this.trace('launcher-handoff')
       if (token !== this.activeToken) return
       if (receipt.spawnedGamePid) directlySpawnedGamePids.add(receipt.spawnedGamePid)
@@ -1813,6 +1818,7 @@ try {
     failureReason: GameLaunchFailureReason
   ): Promise<void> {
     if (token !== this.activeToken) return
+    const waitingInLauncher = this.launchTargetRevealed && !this.runningGamePid
     this.update({
       ...this.status,
       phase: 'error',
@@ -1828,7 +1834,7 @@ try {
       failureReason === 'monitor-unavailable' && Boolean(this.status.startedAt)
     const shouldRestoreOrbit =
       failureReason === 'launch-rejected' || failureReason === 'restore-in-progress' ||
-      (!launchWasAcceptedWithoutMonitoring && !this.mainWindow.isMinimized())
+      (!launchWasAcceptedWithoutMonitoring && (waitingInLauncher || !this.mainWindow.isMinimized()))
     // A monitoring failure happens after the OS accepted the launch request.
     // Yield to that game instead of covering it with an error screen.
     this.releaseLaunchShield(launchWasAcceptedWithoutMonitoring)

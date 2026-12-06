@@ -23,7 +23,7 @@ const LOGIN_NAME = 'MT3K Launcher'
 
 export interface OrbitBackgroundModeOptions {
   /** True solo con el toggle prendido y una sesión de RetroArch ya corriendo. */
-  onRecovery?: () => void
+  onRecovery?: () => boolean
   retroArchPauseEligible?: () => boolean
 }
 
@@ -218,11 +218,10 @@ ConvertTo-Json -InputObject $result -Compress`
         this.activationResult === 'focused' &&
         !this.window.isDestroyed() &&
         !this.window.webContents.isDestroyed() &&
+        !this.options.onRecovery?.() &&
         this.options.retroArchPauseEligible?.()
       ) {
         this.window.webContents.send(IPC.retroArchPauseRequested)
-      } else if (this.activationResult === 'focused') {
-        this.options.onRecovery?.()
       }
     }
   }

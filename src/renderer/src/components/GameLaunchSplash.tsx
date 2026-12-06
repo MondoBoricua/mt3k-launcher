@@ -424,7 +424,7 @@ export function GameLaunchSplash({ status }: Props): JSX.Element {
             : status.phase === 'error'
               ? failureDescription
               : status.phase === 'running'
-                ? stopHoldActive
+                ? status.waitingForWindow && status.providerWait ? t('launch.slow') : stopHoldActive
                   ? t('launch.stopTrackingReleaseHint')
                   : t('launch.sessionActive')
                 : status.phase === 'launching'
@@ -488,11 +488,11 @@ export function GameLaunchSplash({ status }: Props): JSX.Element {
                   <button type="button" data-focusable className="rounded-full border border-white/20 px-4 py-2"
                     onClick={() => confirmDialog.current?.showModal()}>{t('launch.closeGame')}</button>
                   <dialog ref={confirmDialog} aria-labelledby="confirm-close-game" data-focus-scope="active"
-                    className="m-auto rounded-xl border border-white/20 bg-neutral-900 p-6 text-white backdrop:bg-black/80">
+                    className="m-auto max-w-[90vw] rounded-xl border border-white/20 bg-neutral-900 p-6 text-white backdrop:bg-black/80">
                     <p id="confirm-close-game">{t('launch.confirmClose')}</p>
                     <div className="mt-4 flex justify-center gap-4">
-                      <button type="button" data-focusable autoFocus onClick={() => confirmDialog.current?.close()}>{t('launch.cancel')}</button>
-                      <button type="button" data-focusable onClick={() => {
+                      <button type="button" data-focusable autoFocus className="rounded-md border border-white/30 px-4 py-2 focus:bg-white/20" onClick={() => confirmDialog.current?.close()}>{t('launch.cancel')}</button>
+                      <button type="button" data-focusable className="rounded-md border border-red-400/50 px-4 py-2 focus:bg-red-500/30" onClick={() => {
                         confirmDialog.current?.close()
                         void perform(() => window.api.game.closeSession(status.recoveryId!))
                       }}>{t('launch.closeGame')}</button>
