@@ -1687,12 +1687,8 @@ html[data-orbit-theme-switching='true'] *::after {
   }
 
   .pulse-home .pulse-hero-info {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: end;
     max-width: none;
     width: 76%;
-    gap: clamp(1rem, 3vw, 5rem);
   }
 
   .pulse-hero-logo {

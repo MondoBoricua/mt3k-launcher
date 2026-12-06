@@ -601,6 +601,8 @@ async function main() {
         const rail = [...document.querySelectorAll('[data-pulse-rail-item]')]
         const railRects = rail.map(item => item.getBoundingClientRect())
         const row = document.querySelector('[data-pulse-row]')
+        const playRect = document.querySelector('[data-pulse-play]').getBoundingClientRect()
+        const metaRect = document.querySelector('.pulse-hero-meta').getBoundingClientRect()
         return {
           railLabels: rail.map(item => item.getAttribute('aria-label')),
           railVisible: railRects.every(rect => rect.width > 0 && rect.height > 0),
@@ -613,7 +615,8 @@ async function main() {
           rowBottom: Math.round(Math.max(0, ...coverRects.map(rect => rect.bottom))),
           rowCoverage: (Math.min(row.getBoundingClientRect().right, coverRects.at(-1)?.right ?? 0) - row.getBoundingClientRect().left) / row.getBoundingClientRect().width,
           visibleCovers: coverRects.filter(rect => rect.left >= row.getBoundingClientRect().left - 1 && rect.right <= row.getBoundingClientRect().right + 1).length,
-          heroPlayPosition: document.querySelector('[data-pulse-play]').getBoundingClientRect().left / innerWidth,
+          heroPlayOffsetX: Math.round(playRect.left - metaRect.left),
+          heroPlayGapY: Math.round(playRect.top - metaRect.bottom),
           play: Boolean(document.querySelector('[data-pulse-play]')),
           heroBackdropGameId: document.querySelector('[data-pulse-home] [data-backdrop-game-id]')?.getAttribute('data-backdrop-game-id') ?? null,
           selectedCovers: document.querySelectorAll('[data-pulse-selected=true]').length,
@@ -775,8 +778,10 @@ async function main() {
       const geometry = await assertPulseStructure(`Pulse ${name}`)
       if (width === 5120) {
         assert.ok(geometry.rowCoverage >= 0.75, 'Sparse ultrawide row occupies at least 75% of its shelf')
-        assert.ok(geometry.heroPlayPosition >= 0.55, 'Ultrawide hero action extends into the right half')
       }
+      assert.ok(Math.abs(geometry.heroPlayOffsetX) <= 1 && geometry.heroPlayGapY >= 0,
+        `${name}: Play must align left below metadata (offsetX=${geometry.heroPlayOffsetX}px, gapY=${geometry.heroPlayGapY}px)`)
+      console.log(`Pulse ${name} hero play: offsetX=${geometry.heroPlayOffsetX}px, gapY=${geometry.heroPlayGapY}px.`)
       console.log(`Pulse Home ${name}: ${geometry.coverCount} covers at ${geometry.coverWidth}x${geometry.coverHeight}px, row bottom ${geometry.rowBottom}px, rail ${structure.railLabels.length} collections, shelf occupied ${Math.round(geometry.rowCoverage * 100)}%, ${geometry.visibleCovers} fully visible.`)
       await window.webContents.capturePage().then((image) =>
         fs.writeFile(path.join(output, `pulse-home-${name}-de.png`), image.toPNG())
