@@ -24,10 +24,17 @@ export type SteamLaunchLogEvent =
   | { kind: 'process-added'; appId: number }
   | { kind: 'app-update'; appId: number; detail: string }
   | { kind: 'app-state'; appId: number; detail: string }
+  | { kind: 'client-restart' }
 
 export interface SteamLaunchProgressState {
-  /** Steam's ActionID of the launch being followed; a new one resets the action state. */
+  /** Steam's ActionID of the launch being followed; a newer one resets the action state. */
   readonly actionId?: number
+  /**
+   * Highest ActionID already superseded by a newer action or finished. Late
+   * notifications for it (or anything older) are ignored until the client
+   * restarts and renumbers its actions.
+   */
+  readonly retiredThrough?: number
   /** Latest LaunchApp task Steam reported for this app. */
   readonly task?: string
   readonly waitingForUser: boolean
@@ -64,6 +71,7 @@ const EXEC_PATTERN = /ExecCommandLine:.*(?:-applaunch\s+|steam:\/\/(?:rungameid|
 const PROCESS_ADDED_PATTERN = /Game process added : AppID (\d+)/
 const APP_UPDATE_PATTERN = /AppID (\d+) App update changed : (.*)$/
 const APP_STATE_PATTERN = /AppID (\d+) state changed : (.*)$/
+const CLIENT_RESTART_PATTERN = /Console Log Start/i
 const UPDATE_ACTIVE_PATTERN =
   /running update|update running|update required|update started|downloading|staging|committing|validating|verifying|preallocating|reconfiguring/i
 const FAILED_TASK_PATTERN = /^(failed|aborted|canceled|cancelled)$/i
@@ -100,6 +108,7 @@ function parseAppLine(
 
 /** Recognises the Steam log lines that describe a launch; others are chatter. */
 export function parseSteamLaunchLogLine(line: string): SteamLaunchLogEvent | undefined {
+  if (CLIENT_RESTART_PATTERN.test(line)) return { kind: 'client-restart' }
   const action = parseGameAction(line)
   if (action) return action
   const exec = EXEC_PATTERN.exec(line)
@@ -114,15 +123,33 @@ export function parseSteamLaunchLogLine(line: string): SteamLaunchLogEvent | und
   )
 }
 
-/** Drops everything learned about a previous launch action. */
+/** Drops everything learned about the current launch action (retired IDs stay). */
 function withoutAction(state: SteamLaunchProgressState): SteamLaunchProgressState {
   return { ...state, actionId: undefined, task: undefined, waitingForUser: false, outcome: undefined }
 }
 
-/** Correlates by ActionID: a different action starts from a clean slate. */
+function retire(state: SteamLaunchProgressState, actionId: number): SteamLaunchProgressState {
+  return { ...state, retiredThrough: Math.max(state.retiredThrough ?? actionId, actionId) }
+}
+
+/** A late line of a superseded, finished or older action must not revive it. */
+function isStaleAction(state: SteamLaunchProgressState, actionId: number): boolean {
+  return (state.retiredThrough !== undefined && actionId <= state.retiredThrough) ||
+    (state.actionId !== undefined && actionId < state.actionId)
+}
+
+/** Follows the current action; a newer ActionID supersedes and retires it. */
 function inAction(state: SteamLaunchProgressState, actionId: number): SteamLaunchProgressState {
-  const scoped = state.actionId === undefined || state.actionId === actionId ? state : withoutAction(state)
-  return { ...scoped, actionId, actionSeen: true }
+  if (state.actionId === undefined || state.actionId === actionId) {
+    return { ...state, actionId, actionSeen: true }
+  }
+  return { ...withoutAction(retire(state, state.actionId)), actionId, actionSeen: true }
+}
+
+function actionIdOf(event: SteamLaunchLogEvent): number | undefined {
+  return event.kind === 'task' || event.kind === 'waiting-user' || event.kind === 'user-responded'
+    ? event.actionId
+    : undefined
 }
 
 function applyEvent(
@@ -130,24 +157,33 @@ function applyEvent(
   event: SteamLaunchLogEvent,
   readAt: number
 ): SteamLaunchProgressState {
+  const actionId = actionIdOf(event)
+  if (actionId !== undefined && isStaleAction(state, actionId)) return state
   const touched = { ...state, lastAppActivityAt: readAt }
   switch (event.kind) {
+    case 'client-restart':
+      // Steam renumbers actions per client session; nothing earlier applies.
+      return { ...withoutAction(state), retiredThrough: undefined }
     case 'exec':
       // A new launch command opens a new action scope; Steam may also have
       // restarted and renumbered its actions.
       return { ...withoutAction(touched), actionSeen: true }
     case 'process-added':
       return { ...touched, actionSeen: true }
-    case 'task':
+    case 'task': {
+      const outcome = event.task === 'Completed'
+        ? 'completed'
+        : FAILED_TASK_PATTERN.test(event.task) ? 'failed' : undefined
+      const current = inAction(touched, event.actionId)
+      // Any task change, terminal ones included, ends a pending prompt; a
+      // finished action is retired so its late lines are ignored.
       return {
-        ...inAction(touched, event.actionId),
+        ...(outcome ? retire(current, event.actionId) : current),
         task: event.task,
-        // Any task change, terminal ones included, ends a pending prompt.
         waitingForUser: false,
-        outcome: event.task === 'Completed'
-          ? 'completed'
-          : FAILED_TASK_PATTERN.test(event.task) ? 'failed' : undefined
+        outcome
       }
+    }
     case 'waiting-user':
       return { ...inAction(touched, event.actionId), waitingForUser: true }
     case 'user-responded':
@@ -170,7 +206,9 @@ export function reduceSteamLaunchProgress(
       : { ...state, lastContentActivityAt: batch.readAt }
   for (const line of batch.lines) {
     const event = parseSteamLaunchLogLine(line)
-    if (event && event.appId === batch.appId) next = applyEvent(next, event, batch.readAt)
+    if (event && (event.kind === 'client-restart' || event.appId === batch.appId)) {
+      next = applyEvent(next, event, batch.readAt)
+    }
   }
   return next
 }

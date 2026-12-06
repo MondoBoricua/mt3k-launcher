@@ -172,11 +172,94 @@ assert.equal(STEAM_FOREIGN_ACTIVITY_WINDOW_MS, 60_000)
   // After a terminal action, other apps' activity no longer extends anything.
   const afterTerminal = feed(completedPrompt, 'content', [FIXTURE.otherUpdate], T0 + 10_000)
   assert.equal(steamLaunchProgressAt(afterTerminal, { startedAt: T0, now: T0 + 10_000 }), T0 + 3_000)
-  // A fresh launch command for the app starts a new action scope (Steam restarts renumber actions).
+  // A fresh launch command opens a new action scope, but retired IDs stay retired.
   const relaunched = feed(failedPrompt, 'console', [FIXTURE.exec], T0 + 4_000)
   assert.equal(relaunched.outcome, undefined)
   assert.equal(relaunched.actionId, undefined)
-  assert.equal(feed(relaunched, 'console', [action(1, 'changed task to CreatingProcess with ""')], T0 + 5_000).actionId, 1)
+  assert.equal(feed(relaunched, 'console', [action(1, 'changed task to CreatingProcess with ""')], T0 + 5_000).actionId, undefined)
+  assert.equal(feed(relaunched, 'console', [action(2, 'changed task to CreatingProcess with ""')], T0 + 5_000).actionId, 2)
+}
+
+// ---- Round 3: late notifications of superseded or finished actions ----------
+{
+  const action = (id: number, rest: string) =>
+    `[2026-12-06 10:00:00] GameAction [AppID 204450, ActionID ${id}] : LaunchApp ${rest}`
+  const consoleLogStart = '[2026-12-06 10:05:00] ======== Console Log Start ========'
+  const replayLines = (lines: string[]) => lines.reduce(
+    (state, line, index) => feed(state, 'console', [line], T0 + (index + 1) * 1_000),
+    INITIAL_STEAM_LAUNCH_PROGRESS
+  )
+
+  // Reviewer probe: action 1 shows interstitials, action 2 completes, then a
+  // late prompt of action 1 arrives. Before round 3 it extended to 599 s.
+  const probe = replayLines([
+    action(1, 'changed task to ShowInterstitials with ""'),
+    action(2, 'changed task to Completed with ""'),
+    action(1, 'waiting for user response to ShowInterstitials ""')
+  ])
+  assert.equal(probe.actionId, 2)
+  assert.equal(probe.outcome, 'completed')
+  assert.equal(probe.waitingForUser, false)
+  assert.equal(probe.lastAppActivityAt, T0 + 2_000, 'the ignored line is not activity')
+  assert.equal(steamLaunchProgressAt(probe, { startedAt: T0, now: T0 + 599_000 }), T0 + 2_000)
+
+  // A superseded open action cannot steal the stage or answer for the current one.
+  const superseded = replayLines([
+    action(1, 'waiting for user response to ShowEula ""'),
+    action(2, 'changed task to SynchronizingCloud with ""'),
+    action(1, 'continues with user response ""'),
+    action(1, 'changed task to CreatingProcess with ""'),
+    action(1, 'waiting for user response to ShowEula ""')
+  ])
+  assert.equal(superseded.actionId, 2)
+  assert.equal(superseded.waitingForUser, false)
+  assert.equal(steamLaunchStage(superseded), 'cloud-sync')
+  assert.equal(superseded.lastAppActivityAt, T0 + 2_000)
+
+  // A finished action stays finished: its own late prompt is ignored too.
+  const finished = replayLines([
+    action(3, 'changed task to Completed with ""'),
+    action(3, 'waiting for user response to ShowInterstitials ""')
+  ])
+  assert.equal(finished.waitingForUser, false)
+  assert.equal(steamLaunchProgressAt(finished, { startedAt: T0, now: T0 + 599_000 }), T0 + 1_000)
+
+  // The current action keeps working normally while older ones interleave.
+  const interleaved = replayLines([
+    action(4, 'changed task to RunningInstallScript with ""'),
+    action(5, 'changed task to SynchronizingCloud with ""'),
+    action(4, 'changed task to Failed with ""'),
+    action(5, 'waiting for user response to ShowInterstitials ""'),
+    action(4, 'continues with user response ""'),
+    action(5, 'continues with user response ""'),
+    action(5, 'changed task to CreatingProcess with ""')
+  ])
+  assert.equal(interleaved.actionId, 5)
+  assert.equal(interleaved.outcome, undefined, 'a late Failed of action 4 does not fail action 5')
+  assert.equal(steamLaunchStage(interleaved), 'launching')
+  assert.equal(interleaved.lastAppActivityAt, T0 + 7_000)
+
+  // A new ExecCommandLine opens a scope for a newer action; older IDs stay retired.
+  const execScope = replayLines([
+    action(6, 'changed task to Completed with ""'),
+    FIXTURE.exec,
+    action(6, 'waiting for user response to ShowInterstitials ""'),
+    action(7, 'changed task to RunningInstallScript with ""')
+  ])
+  assert.equal(execScope.actionId, 7)
+  assert.equal(execScope.waitingForUser, false)
+  assert.equal(steamLaunchStage(execScope), 'installing-components')
+
+  // A client restart renumbers actions: after "Console Log Start" ID 1 is new again.
+  const restarted = replayLines([
+    action(8, 'changed task to Completed with ""'),
+    consoleLogStart,
+    action(1, 'changed task to SynchronizingCloud with ""')
+  ])
+  assert.equal(restarted.actionId, 1)
+  assert.equal(restarted.outcome, undefined)
+  assert.equal(steamLaunchStage(restarted), 'cloud-sync')
+  assert.equal(parseSteamLaunchLogLine(consoleLogStart)?.kind, 'client-restart')
 }
 
 // ---- Tracker extension --------------------------------------------------------
