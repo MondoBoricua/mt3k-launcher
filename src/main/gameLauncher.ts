@@ -19,6 +19,7 @@ import { playStationRemotePlayService } from './playstation/remotePlay'
 import { moonlightService } from './moonlight/moonlightService'
 import { getSteamAppsDirectories } from './steam/steamInstall'
 import { findSteamClientExecutable, steamLaunchArguments } from './steam/steamClient'
+import type { GameLaunchActivity } from './steam/steamClientLaunchPolicy'
 import {
   steamDirectInstallArguments,
   waitForSteamInstallStart
@@ -327,8 +328,29 @@ export async function requestGameUninstall(
   return 'completed'
 }
 
+let gameLaunchesInFlight = 0
+let lastGameLaunchStartedAt: number | undefined
+
+/** Read by the Steam warm-up so it never starts Steam next to a game launch. */
+export function gameLaunchActivity(): GameLaunchActivity {
+  return { inFlight: gameLaunchesInFlight, lastStartedAt: lastGameLaunchStartedAt }
+}
+
 /** Delegates launch/install actions to the owning local store client. */
 export async function launchGame(game: LibraryGame, awaitingConsent?: () => void): Promise<GameLaunchReceipt> {
+  gameLaunchesInFlight += 1
+  lastGameLaunchStartedAt = Date.now()
+  try {
+    return await launchGameWithProvider(game, awaitingConsent)
+  } finally {
+    gameLaunchesInFlight -= 1
+  }
+}
+
+async function launchGameWithProvider(
+  game: LibraryGame,
+  awaitingConsent?: () => void
+): Promise<GameLaunchReceipt> {
   if (game.provider === 'local' && game.installed) {
     const executable = game.local?.executablePath?.trim()
     if (!executable || !executable.toLocaleLowerCase('en-US').endsWith('.exe') || !existsSync(executable)) {
