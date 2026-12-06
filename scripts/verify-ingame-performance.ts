@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
+import ts from 'typescript'
+import { createRequire } from 'node:module'
+import * as downloadParsers from '../src/main/downloads/launcherDownloadParsers.ts'
+import * as downloadMetrics from '../src/shared/launcherDownloads.ts'
 import {
   DEFAULT_DISCORD_CALLBACK_INTERVAL_MS,
   IN_GAME_DISCORD_CALLBACK_INTERVAL_MS,
@@ -17,10 +21,10 @@ import {
 import { LibraryRefreshScheduler } from '../src/main/library/libraryRefreshScheduler.ts'
 
 // 1. Pure policy defaults and normalization
-assert.equal(IN_GAME_LIGHTWEIGHT_MODE_DEFAULT, true)
-assert.equal(normalizeInGameLightweightMode(undefined), true)
-assert.equal(normalizeInGameLightweightMode(null), true)
-assert.equal(normalizeInGameLightweightMode('false'), true)
+assert.equal(IN_GAME_LIGHTWEIGHT_MODE_DEFAULT, false)
+assert.equal(normalizeInGameLightweightMode(undefined), false)
+assert.equal(normalizeInGameLightweightMode(null), false)
+assert.equal(normalizeInGameLightweightMode('false'), false)
 assert.equal(normalizeInGameLightweightMode(false), false)
 assert.equal(normalizeInGameLightweightMode(true), true)
 
@@ -197,7 +201,7 @@ async function verifyCoordinatorLifecycle(): Promise<void> {
   const win = new FakeWindow()
   let activeDownloads = false
   const events: string[] = []
-  const coordinator = new InGamePerformanceCoordinator({
+  const options: ConstructorParameters<typeof InGamePerformanceCoordinator>[0] = {
     mainWindow: win as unknown as import('electron').BrowserWindow,
     initialEnabled: true,
     resumeBaseDelayMs: 30,
@@ -219,7 +223,8 @@ async function verifyCoordinatorLifecycle(): Promise<void> {
       setSteamControllerPaused: (p) => events.push(`steam-ctrl:${p}`),
       setDiscordCallbackIntervalMs: (ms) => events.push(`discord:${ms}`)
     }
-  })
+  }
+  const coordinator = new InGamePerformanceCoordinator(options)
 
   assert.equal(win.backgroundThrottling, true, 'backgroundThrottling explicitly enabled')
 
@@ -282,6 +287,76 @@ async function verifyCoordinatorLifecycle(): Promise<void> {
   }
 
   coordinator.dispose()
+  // Initial running phase must reconcile without waiting for an event.
+  // Closing while active or during a stagger must release every target.
+  for (const duringReturn of [false, true]) {
+    events.length = 0
+    win.focused = false
+    const reopened = new InGamePerformanceCoordinator({ ...options, initialPhase: 'running' })
+    assert.equal(reopened.getState().active, true)
+    if (duringReturn) reopened.handleGameSessionUpdate({ phase: 'returning' })
+    reopened.dispose()
+    for (const target of ['downloads', 'system', 'store', 'enrichment', 'scheduler', 'artwork', 'steam-local', 'gfn', 'updates', 'steam-ctrl']) {
+      assert.ok(events.includes(target + ':false'), 'dispose must restore ' + target)
+    }
+    assert.ok(events.includes('discord:50'))
+    const count = events.length
+    await new Promise((r) => setTimeout(r, 240))
+    assert.equal(events.length, count, 'disposed stagger must not fire later')
+  }
+}
+
+// Exercise the real monitor scheduling methods with isolated provider boundaries.
+async function verifyDownloadDiscovery(): Promise<void> {
+  const source = readFileSync('src/main/downloads/launcherDownloadMonitor.ts', 'utf8')
+  const js = ts.transpileModule(source, { compilerOptions: {
+    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022
+  }}).outputText
+  const module = { exports: {} as Record<string, any> }
+  const bridge = new EventEmitter() as EventEmitter & { start: () => void; stop: () => void }
+  let bridgeRunning = false
+  bridge.start = () => { bridgeRunning = true }
+  bridge.stop = () => { bridgeRunning = false }
+  const provider = new EventEmitter()
+  let scheduled: (() => Promise<void>) | undefined
+  let delay = 0
+  let manifest = false
+  const requireNative = createRequire(import.meta.url)
+  const requireStub = (id: string) => {
+    if (id === 'node:fs/promises') return {
+      readdir: async (path: string) => path === '/steamapps' && manifest
+        ? [{ name: 'appmanifest_10.acf', isFile: () => true }] : [],
+      stat: async () => ({ size: 100, mtimeMs: 1 }),
+      readFile: async () => '"AppState" { "appid" "10" "name" "Fixture" "StateFlags" "1048578" "BytesToDownload" "1000" "BytesDownloaded" "250" }'
+    }
+    if (id === '../steam/steamInstall') return { getSteamAppsDirectories: () => ['/steamapps'] }
+    if (id === './launcherDownloadParsers') return downloadParsers
+    if (id === '../../shared/launcherDownloads') return downloadMetrics
+    if (id.startsWith('node:')) return requireNative(id)
+    return { xboxPackageActivityMonitor: bridge, xboxLibraryService: provider,
+      xboxProductInstallService: provider }
+  }
+  new Function('require', 'module', 'exports', 'setTimeout', 'clearTimeout', js)(
+    requireStub, module, module.exports,
+    (cb: () => Promise<void>, ms: number) => { scheduled = cb; delay = ms; return 1 },
+    () => { scheduled = undefined }
+  )
+  const monitor = new module.exports.LauncherDownloadMonitor()
+  monitor.start()
+  monitor.setPollingPaused(true)
+  assert.ok(scheduled, 'idle in-game monitor must retain a discovery scan')
+  assert.equal(delay, 15_000)
+  assert.equal(bridgeRunning, true, 'Xbox external events must remain connected')
+  await scheduled()
+  assert.equal(monitor.hasActiveDownloads(), false)
+  assert.ok(scheduled, 'idle discovery must repeat')
+  // External Steam manifest appears without any IPC or simulated updated event.
+  manifest = true
+  await scheduled()
+  assert.equal(monitor.hasActiveDownloads(), true)
+  assert.equal(monitor.getSnapshot().activities[0].phase, 'downloading')
+  assert.equal(delay, 1_250, 'active scan cadence restored')
+
 }
 
 // 6. Static wiring & localization checks
@@ -304,6 +379,7 @@ for (const file of [
   assert.match(text, /settings\.launchBehavior\.inGameLightweightBody['"]/, `${file} missing toggle body`)
 }
 
+await verifyDownloadDiscovery()
 await verifySchedulerPause()
 await verifyCoordinatorLifecycle()
 console.log('PASS: in-game performance policy, staggered resume, active-download preservation, scheduler pause, and i18n wiring verified.')

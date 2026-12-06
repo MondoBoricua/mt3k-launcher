@@ -1996,6 +1996,7 @@ export const IPC = {
   gameLaunchStatus: 'game:launch:status',
   performanceModeGet: 'performance:mode:get',
   performanceModeUpdated: 'performance:mode:updated',
+  performanceDiagnostic: 'performance:diagnostic',
   gameCompletionTimesResolve: 'game:completion-times:resolve',
   gameTrailerResolve: 'game:trailer:resolve',
   gameTitleMusicResolve: 'game:title-music:resolve',

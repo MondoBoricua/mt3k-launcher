@@ -81,7 +81,7 @@ const responses = {
   , 'profileAvatar.getCustom': null, 'startupVideo.get': null, 'homeWallpaper.get': null,
   'launcherMusic.getCustom': null, 'uiAudio.getCustom': {},
   'image.resolve': null, 'image.hasCustom': false, 'game.resolveCompletionTimes': null,
-  'performance.getState': { enabled: true, active: false, rendererPerformanceMode: false, hibernateRendererVisuals: false, releaseRendererMemoryCache: false, launchPhase: 'idle', cacheReleaseGeneration: 0 }
+  'performance.getState': { enabled: false, active: false, rendererPerformanceMode: false, hibernateRendererVisuals: false, releaseRendererMemoryCache: false, launchPhase: 'idle', cacheReleaseGeneration: 0 }
 }
 function api(parts = []) {
   return new Proxy(() => {}, {

@@ -1016,6 +1016,10 @@ export function registerIpcHandlers(
   fsr4LiteService.bindSession(() => gameSessionManager.getStatus())
   let gameSessionDisposed = false
   let disposeInGamePerformanceHook: (() => void) | undefined
+  let quitting = false
+  const markQuitting = (): void => { quitting = true }
+  app.prependOnceListener('before-quit', markQuitting)
+  disposeWithMainWindow(() => app.off('before-quit', markQuitting))
   const disposeGameSession = (): void => {
     if (gameSessionDisposed) return
     gameSessionDisposed = true
@@ -1163,7 +1167,9 @@ export function registerIpcHandlers(
     targets: {
       hasActiveDownloads: () => launcherDownloadMonitor.hasActiveDownloads(),
       setDownloadPollingPaused: (paused) => launcherDownloadMonitor.setPollingPaused(paused),
-      setSystemStatusPaused: (paused) => systemStatusService.setPaused(paused),
+      setSystemStatusPaused: (paused) => {
+        if (process.platform === 'win32') systemStatusService.setPaused(paused)
+      },
       setStoreRefreshPaused: (paused) => storeService.setBackgroundRefreshPaused(paused),
       setLibraryEnrichmentPaused: (paused) => libraryService.setBackgroundEnrichmentPaused(paused),
       setLibraryRefreshSchedulerPaused: (paused) => libraryRefreshScheduler.setPaused(paused),
@@ -1176,9 +1182,12 @@ export function registerIpcHandlers(
       setGeForceNowCatalogPaused: (paused) =>
         geForceNowCatalogService.setBackgroundRefreshPaused(paused),
       setAppUpdateChecksPaused: (paused) => appUpdateService.setAutomaticChecksPaused(paused),
-      setSteamControllerPaused: (paused) => options.setSteamControllerPaused?.(paused),
-      setDiscordCallbackIntervalMs: (intervalMs) =>
-        friendsService.setDiscordCallbackIntervalMs(intervalMs)
+      setSteamControllerPaused: (paused) => {
+        if (process.platform === 'win32') options.setSteamControllerPaused?.(paused)
+      },
+      setDiscordCallbackIntervalMs: (intervalMs) => {
+        if (process.platform === 'win32' && process.arch === 'x64') friendsService.setDiscordCallbackIntervalMs(intervalMs)
+      }
     }
   })
   const handleDownloadsUpdatedForPerformance = (): void => inGamePerformance.handleDownloadsUpdated()
@@ -1196,12 +1205,19 @@ export function registerIpcHandlers(
     inGamePerformanceDisposed = true
     launcherDownloadMonitor.off('updated', handleDownloadsUpdatedForPerformance)
     gameSessionManager.off('updated', sendGameSessionUpdate)
-    inGamePerformance.dispose()
+    inGamePerformance.dispose(!quitting)
   }
   disposeInGamePerformanceHook = disposeInGamePerformance
   disposeWithMainWindow(disposeInGamePerformance)
 
   ipcMain.handle(IPC.performanceModeGet, () => inGamePerformance.getState())
+  const reportPerformanceFailure = (event: Electron.IpcMainEvent, operation: unknown): void => {
+    if (mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return
+    if (operation !== 'get-state' && operation !== 'clear-cache') return
+    void diagnosticLog.write('warn', `[ingame-performance] renderer operation failed: ${operation}`)
+  }
+  ipcMain.on(IPC.performanceDiagnostic, reportPerformanceFailure)
+  disposeWithMainWindow(() => ipcMain.off(IPC.performanceDiagnostic, reportPerformanceFailure))
 
   ipcMain.handle(IPC.launcherDownloadsGet, () => launcherDownloadMonitor.getSnapshot())
   ipcMain.handle(

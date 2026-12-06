@@ -123,6 +123,7 @@ export class InGamePerformanceCoordinator {
     this.mainWindow.on('show', this.onWindowVisibilityChange)
     this.mainWindow.on('minimize', this.onWindowVisibilityChange)
     this.mainWindow.on('restore', this.onWindowVisibilityChange)
+    this.reconcile('initial')
   }
 
   getState(): InGamePerformanceState {
@@ -148,7 +149,7 @@ export class InGamePerformanceCoordinator {
     this.reconcile('downloads-updated')
   }
 
-  dispose(): void {
+  dispose(restoreTargets = true): void {
     if (this.disposed) return
     this.disposed = true
     this.clearResumeTimers()
@@ -159,6 +160,15 @@ export class InGamePerformanceCoordinator {
       this.mainWindow.off('show', this.onWindowVisibilityChange)
       this.mainWindow.off('minimize', this.onWindowVisibilityChange)
       this.mainWindow.off('restore', this.onWindowVisibilityChange)
+    }
+    if (restoreTargets) {
+      for (const taskId of [...this.pausedTasks]) {
+        try {
+          this.resumeTask(taskId)
+        } catch (error) {
+          this.log('warn', `[ingame-performance] failed to restore ${taskId}: ${String(error)}`)
+        }
+      }
     }
     this.pausedTasks.clear()
     this.pausedDownloads = false

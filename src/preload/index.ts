@@ -730,6 +730,9 @@ const orbitApi = {
     }
   },
   performance: {
+    reportFailure: (operation: 'get-state' | 'clear-cache'): void => {
+      ipcRenderer.send(IPC.performanceDiagnostic, operation)
+    },
     getState: (): Promise<InGamePerformanceState> => ipcRenderer.invoke(IPC.performanceModeGet),
     onStateChanged: (callback: (state: InGamePerformanceState) => void): (() => void) => {
       const listener = (_e: Electron.IpcRendererEvent, state: InGamePerformanceState): void =>

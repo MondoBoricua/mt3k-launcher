@@ -212,13 +212,17 @@ export function MainShell(): JSX.Element {
         lastCacheReleaseGenRef.current = next.cacheReleaseGeneration
         try {
           window.api.performance?.clearRendererMemoryCache?.()
-        } catch {
-          // Best-effort decoded bitmap cache relief.
+        } catch (error) {
+          console.warn('[ingame-performance] clear-cache failed', error)
+          window.api.performance?.reportFailure?.('clear-cache')
         }
       }
     }
     const unsubscribe = window.api.performance?.onStateChanged?.(applyState)
-    void window.api.performance?.getState?.().then(applyState).catch(() => undefined)
+    void window.api.performance?.getState?.().then(applyState).catch((error) => {
+      console.warn('[ingame-performance] get-state failed', error)
+      window.api.performance?.reportFailure?.('get-state')
+    })
     return () => {
       active = false
       unsubscribe?.()
@@ -294,8 +298,9 @@ export function MainShell(): JSX.Element {
     const frame = requestAnimationFrame(() => {
       try {
         window.api.performance?.clearRendererMemoryCache?.()
-      } catch {
-        // Ignore when unavailable in unit fixtures.
+      } catch (error) {
+        console.warn('[ingame-performance] clear-cache failed', error)
+        window.api.performance?.reportFailure?.('clear-cache')
       }
     })
     return () => cancelAnimationFrame(frame)

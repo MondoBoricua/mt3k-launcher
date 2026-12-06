@@ -1,11 +1,7 @@
 import type { GameLaunchPhase } from './ipc'
 
-/**
- * Default enabled because baseline ORBIT already paused background services and
- * renderer motion during gameplay; turning it off lets users opt out (e.g. for
- * live dual-monitor dashboards) without regressing default resource efficiency.
- */
-export const IN_GAME_LIGHTWEIGHT_MODE_DEFAULT = true
+/** Opt-in until live Windows validation confirms compatibility. */
+export const IN_GAME_LIGHTWEIGHT_MODE_DEFAULT = false
 
 /** Initial settle delay after returning from a game before background work resumes. */
 export const IN_GAME_RESUME_BASE_DELAY_MS = 1_500
@@ -68,7 +64,7 @@ export interface InGamePerformancePlan {
   rendererPerformanceMode: boolean
   /** Renderer should hibernate heavy DOM surfaces when hidden/minimized during running game. */
   hibernateRendererVisuals: boolean
-  /** Pause idle download polling; always false while active downloads exist (essential). */
+  /** Space out idle download polling; always false while active downloads exist (essential). */
   pauseIdleDownloadPolling: boolean
   /** Pause SystemStatusService (PowerShell CIM battery/network/Bluetooth scan). */
   pauseSystemStatus: boolean
@@ -140,7 +136,7 @@ export function evaluateInGamePerformancePlan(
     active,
     rendererPerformanceMode: active,
     hibernateRendererVisuals: active && input.launchPhase === 'running' && windowHidden,
-    // Active downloads are essential during gameplay; only idle polling pauses.
+    // Active downloads are essential during gameplay; only idle polling slows.
     pauseIdleDownloadPolling: active && !input.hasActiveDownloads,
     pauseSystemStatus: active,
     pauseStoreRefresh: active,
