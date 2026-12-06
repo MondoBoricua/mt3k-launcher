@@ -84,11 +84,26 @@ export function isGameLaunchActive(activity: GameLaunchActivity, now: number): b
   return activity.lastStartedAt !== undefined && now - activity.lastStartedAt < RECENT_GAME_LAUNCH_WINDOW_MS
 }
 
+export interface GameActivitySnapshot {
+  /** GameSessionManager phase is not idle: cancelable splash, provider wait, GeForce NOW, running. */
+  sessionActive: boolean
+  /** gameLauncher.launchGame calls, including direct installs that skip the session manager. */
+  launcher: GameLaunchActivity
+  /** xCloud opens a browser without a session; its last launch request counts as recent activity. */
+  cloudLaunchedAt: number | undefined
+}
+
+export function isGameActivityBlockingWarmup(activity: GameActivitySnapshot, now: number): boolean {
+  if (activity.sessionActive || isGameLaunchActive(activity.launcher, now)) return true
+  return activity.cloudLaunchedAt !== undefined && now - activity.cloudLaunchedAt < RECENT_GAME_LAUNCH_WINDOW_MS
+}
+
 export type SteamWarmupSkipReason =
   | 'unsupported-platform'
   | 'cancelled'
   | 'disabled'
   | 'started-in-background'
+  | 'launcher-hidden'
   | 'game-launch-active'
   | 'no-installed-steam-games'
   | 'steam-not-found'
@@ -101,6 +116,8 @@ export interface SteamWarmupStaticInput {
   cancelled: boolean
   enabled: boolean
   startedInBackground: boolean
+  /** Main window shown and not minimized; hidden in the tray or background means no warm-up. */
+  launcherVisible: boolean
   gameLaunchActive: boolean
   hasInstalledSteamGames: boolean
   steamExecutableFound: boolean
@@ -122,6 +139,7 @@ export function steamWarmupStaticSkipReason(
   if (input.cancelled) return 'cancelled'
   if (!input.enabled) return 'disabled'
   if (input.startedInBackground) return 'started-in-background'
+  if (!input.launcherVisible) return 'launcher-hidden'
   if (input.gameLaunchActive) return 'game-launch-active'
   if (!input.hasInstalledSteamGames) return 'no-installed-steam-games'
   if (!input.steamExecutableFound) return 'steam-not-found'

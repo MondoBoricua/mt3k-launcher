@@ -22,7 +22,9 @@ export interface SteamWarmupDependencies {
   /** Read on every call: the user may change the settings while tasklist runs. */
   readSettings: () => SteamWarmupSettings
   hasInstalledSteamGames: () => boolean
+  /** Real session state plus launchGame and xCloud activity, read at call time. */
   isGameLaunchActive: () => boolean
+  isLauncherVisible: () => boolean
   listProcessNames: () => Promise<readonly string[]>
   spawn: (executable: string, args: readonly string[]) => Promise<number>
   log: (message: string) => void
@@ -44,6 +46,7 @@ function currentInput(
     cancelled: options.signal.aborted,
     enabled: deps.readSettings().warmupEnabled,
     startedInBackground: options.startedInBackground,
+    launcherVisible: deps.isLauncherVisible(),
     gameLaunchActive: deps.isGameLaunchActive(),
     hasInstalledSteamGames: deps.hasInstalledSteamGames(),
     steamExecutableFound: executable !== undefined

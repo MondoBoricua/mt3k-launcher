@@ -127,6 +127,7 @@ import {
   requestGameInstall,
   requestGameUninstall
 } from './gameLauncher'
+import { scheduleSteamWarmup } from './steam/steamWarmup'
 import { artworkService, resolveImage, resolveCachedImage } from './imageCache'
 import { t } from './i18n'
 import { syncCoordinator } from './sync/syncCoordinator'
@@ -848,7 +849,7 @@ function findArtworkGame(gameId: string): LibraryGame | null {
 
 export function registerIpcHandlers(
   mainWindow: BrowserWindow,
-  options: { setSteamControllerPaused?: (paused: boolean) => void } = {}
+  options: { setSteamControllerPaused?: (paused: boolean) => void; startedInBackground?: boolean } = {}
 ): void {
   const captureAction = async <T>(action: () => Promise<T>): Promise<T> => {
     try { return await action() }
@@ -1121,7 +1122,19 @@ export function registerIpcHandlers(
       return result
     },
     onGameEnded: (game) => libraryService.backupCustomGame(game.id)
+  })  // Steam warm-up: deferred, and re-checked against the real session state,
+  // xCloud launches and the window's visibility right before it starts Steam.
+  let lastXCloudLaunchAt: number | undefined
+  const cancelSteamWarmup = scheduleSteamWarmup({
+    startedInBackground: options.startedInBackground === true,
+    isGameSessionActive: () => gameSessionManager.hasActiveLaunch(),
+    lastCloudLaunchAt: () => lastXCloudLaunchAt,
+    isLauncherVisible: () =>
+      !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()
   })
+  app.once('before-quit', cancelSteamWarmup)
+  disposeWithMainWindow(cancelSteamWarmup)
+
   // Cada copia vuelve a preguntar si el juego sigue corriendo.
   fsr4LiteService.bindSession(() => gameSessionManager.getStatus())
   let gameSessionDisposed = false
@@ -1730,6 +1743,7 @@ export function registerIpcHandlers(
       typeof input.title === 'string' && input.title.trim() ? input.title.trim() : productId
     const title = catalogEntry?.title ?? fallbackTitle
     const targetUrl = createXCloudGameUrl(productId, title, settingsStore.get('language'))
+    lastXCloudLaunchAt = Date.now()
     await xCloudWebService.launch(mainWindow, targetUrl)
   })
   ipcMain.handle(IPC.moonlightStatusGet, () => moonlightService.ensureDetection(false))

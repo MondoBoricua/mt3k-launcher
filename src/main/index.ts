@@ -196,7 +196,7 @@ if (isHeadlessProcess) {
 function createWindow(
   registerIpcHandlers: (
     window: BrowserWindow,
-    options?: { setSteamControllerPaused?: (paused: boolean) => void }
+    options?: { setSteamControllerPaused?: (paused: boolean) => void; startedInBackground?: boolean }
   ) => void,
   SteamControllerInputService: typeof import('./steamControllerInput').SteamControllerInputService
 ): BrowserWindow {
@@ -251,7 +251,8 @@ function createWindow(
   mainWindow.once('closed', () => steamControllerInput.dispose())
 
   registerIpcHandlers(mainWindow, {
-    setSteamControllerPaused: (paused) => steamControllerInput.setPaused(paused)
+    setSteamControllerPaused: (paused) => steamControllerInput.setPaused(paused),
+    startedInBackground: startInBackground
   })
 
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
@@ -342,12 +343,6 @@ async function startOrbitUi(): Promise<void> {
   const mainWindow = createWindow(registerIpcHandlers, SteamControllerInputService)
   const closeCommandServer = await startOrbitAppCommandServer(mainWindow)
   app.once('before-quit', () => void closeCommandServer())
-
-  // Deferred and fire-and-forget: Steam warms up well after the launcher is usable.
-  const { scheduleSteamWarmup } = await import('./steam/steamWarmup')
-  const cancelSteamWarmup = scheduleSteamWarmup({ startedInBackground: startInBackground })
-  app.once('before-quit', cancelSteamWarmup)
-
   app.on('second-instance', (_event, argv) => {
     if (argv.includes('--orbit-background') || hasOrbitProcessArgument(argv, ORBIT_AGENT_ARGUMENT)) return
     const window = BrowserWindow.getAllWindows()[0]
