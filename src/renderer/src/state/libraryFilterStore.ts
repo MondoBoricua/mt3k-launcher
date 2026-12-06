@@ -1,10 +1,12 @@
 import { create } from 'zustand'
 import type { GameProvider } from '@shared/ipc'
+import { usePreferencesStore } from './preferencesStore'
 
 export type LibrarySource =
   | 'favorites'
   | 'all'
   | 'geforce-now'
+  | 'xcloud'
   | GameProvider
   | `collection:${string}`
 export type LibrarySortOrder =
@@ -22,6 +24,8 @@ export const LIBRARY_SOURCE_ORDER: LibrarySource[] = [
   'favorites',
   'all',
   'geforce-now',
+  'xcloud',
+  'moonlight',
   'steam',
   'epic',
   'gog',
@@ -32,6 +36,17 @@ export const LIBRARY_SOURCE_ORDER: LibrarySource[] = [
   'retro',
   'local'
 ]
+
+export function visibleLibrarySources(options: {
+  xCloudEnabled: boolean
+  moonlightEnabled: boolean
+}): LibrarySource[] {
+  return LIBRARY_SOURCE_ORDER.filter((source) => {
+    if (source === 'xcloud') return options.xCloudEnabled
+    if (source === 'moonlight') return options.moonlightEnabled
+    return true
+  })
+}
 
 export function collectionLibrarySource(collectionId: string): LibrarySource {
   return `collection:${collectionId}`
@@ -70,8 +85,12 @@ export const useLibraryFilterStore = create<LibraryFilterState>((set, get) => ({
     })
   },
   cycleSource: (step) => {
+    const prefs = usePreferencesStore.getState()
     const order = [
-      ...LIBRARY_SOURCE_ORDER,
+      ...visibleLibrarySources({
+        xCloudEnabled: prefs.xCloudEnabled,
+        moonlightEnabled: prefs.moonlightEnabled
+      }),
       ...get().collectionIds.map(collectionLibrarySource)
     ]
     const index = order.indexOf(get().source)

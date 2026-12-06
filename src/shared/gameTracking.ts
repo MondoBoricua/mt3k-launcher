@@ -26,7 +26,8 @@ export const GAME_TRACKING_METHODS_BY_PROVIDER = {
   playstation: ['process-tree', 'executable'],
   retro: ['process-tree', 'executable', 'install-directory'],
   ea: ['install-directory', 'executable', 'provider-handoff'],
-  ubisoft: ['install-directory', 'executable', 'provider-handoff']
+  ubisoft: ['install-directory', 'executable', 'provider-handoff'],
+  moonlight: ['process-tree', 'executable']
 } as const satisfies Record<GameProvider, readonly GameTrackingMethod[]>
 
 export function gameTrackingMethodsForProvider(

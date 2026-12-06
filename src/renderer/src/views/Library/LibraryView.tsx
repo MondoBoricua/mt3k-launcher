@@ -29,10 +29,10 @@ import { useBackHandler } from '@renderer/hooks/useBackHandler'
 import { useLibraryStore } from '@renderer/state/libraryStore'
 import {
   ALL_LIBRARY_CATEGORIES,
-  LIBRARY_SOURCE_ORDER,
   collectionIdFromLibrarySource,
   collectionLibrarySource,
   useLibraryFilterStore,
+  visibleLibrarySources,
   type LibrarySortOrder,
   type LibrarySource
 } from '@renderer/state/libraryFilterStore'
@@ -43,6 +43,9 @@ import { useNavigationStore } from '@renderer/state/navigationStore'
 import { usePreferencesStore } from '@renderer/state/preferencesStore'
 import { GameCard } from '@renderer/components/GameCard'
 import { GeForceNowPanel } from '@renderer/components/GeForceNowPanel'
+import { XCloudPanel, type XCloudViewScope } from '@renderer/components/XCloudPanel'
+import { XCloudCatalogCard } from '@renderer/components/XCloudCatalogCard'
+import { MoonlightPanel } from '@renderer/components/MoonlightPanel'
 import { CloudGamingPlusPanel } from '@renderer/components/CloudGamingPlusPanel'
 import { NextGamePickerDialog } from '@renderer/components/NextGamePickerDialog'
 import { openOrbitPlusSettings, useOrbitPlusStore } from '@renderer/state/orbitPlusStore'
@@ -70,6 +73,7 @@ import {
 import { useLibraryCollectionsStore } from '@renderer/state/libraryCollectionsStore'
 import { isGuestModeActive, useGuestModeStore } from '@renderer/state/guestModeStore'
 import { useGeForceNowStore } from '@renderer/state/geForceNowStore'
+import { useXCloudStore } from '@renderer/state/xCloudStore'
 import { useGameDetailStore } from '@renderer/state/gameDetailStore'
 
 import { shouldShowSteamSyncNotice } from '@shared/steamSyncPolicy'
@@ -96,6 +100,7 @@ function libraryProviderFromSource(source: LibrarySource): GameProvider | null {
     source === 'favorites' ||
     source === 'all' ||
     source === 'geforce-now' ||
+    source === 'xcloud' ||
     source.startsWith('collection:')
   ) {
     return null
@@ -129,6 +134,21 @@ function LibrarySourceMark({
           active
             ? 'border-[#9ee34b]/55 bg-[#76b900]/20 text-[#b7f16f]'
             : 'border-[#76b900]/25 bg-[#76b900]/10 text-[#9ee34b]/80'
+        }`}
+      >
+        <Cloud size={15} />
+      </span>
+    )
+  }
+
+  if (source === 'xcloud') {
+    return (
+      <span
+        aria-hidden="true"
+        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-[0.56rem] border transition-colors ${
+          active
+            ? 'border-[#52c75a]/60 bg-[#107c10]/25 text-[#8bea91]'
+            : 'border-[#107c10]/35 bg-[#107c10]/15 text-[#7ce885]/80'
         }`}
       >
         <Cloud size={15} />
@@ -248,10 +268,19 @@ export function LibraryView(): JSX.Element {
   const language = usePreferencesStore((s) => s.language)
   const showSteamSharedGames = usePreferencesStore((s) => s.showSteamSharedGames)
   const setShowSteamSharedGames = usePreferencesStore((s) => s.setShowSteamSharedGames)
+  const xCloudEnabled = usePreferencesStore((s) => s.xCloudEnabled)
+  const moonlightEnabled = usePreferencesStore((s) => s.moonlightEnabled)
   const geForceNowSnapshot = useGeForceNowStore((s) => s.snapshot)
+  const xCloudSnapshot = useXCloudStore((s) => s.snapshot)
+  const xCloudMatchesByGameId = useXCloudStore((s) => s.matchesByGameId)
   const cloudGamingUnlocked = useOrbitPlusStore((s) => s.hasFeature('cloud-gaming'))
   const nextGamePickerUnlocked = useOrbitPlusStore((s) => s.hasFeature('next-game-picker'))
   const geForceNowMatchesByGameId = useGeForceNowStore((s) => s.matchesByGameId)
+  const visibleSources = useMemo(
+    () => visibleLibrarySources({ xCloudEnabled, moonlightEnabled }),
+    [moonlightEnabled, xCloudEnabled]
+  )
+  const [xCloudScope, setXCloudScope] = useState<XCloudViewScope>('my-games')
   const openGame = useGameDetailStore((s) => s.openGame)
   const retroSystemColumns = Math.min(5, Math.max(3, gridColumns))
   const favoriteGameIds = useLibraryCollectionsStore((s) => s.favoriteGameIds)
@@ -361,6 +390,25 @@ export function LibraryView(): JSX.Element {
       : [],
     [cloudGamingUnlocked, geForceNowMatchesByGameId, visibleAvailableGames]
   )
+  const xCloudMatchedGames = useMemo(
+    () =>
+      xCloudEnabled
+        ? visibleAvailableGames.filter((game) => Boolean(xCloudMatchesByGameId[game.id]))
+        : [],
+    [visibleAvailableGames, xCloudEnabled, xCloudMatchesByGameId]
+  )
+  const xCloudMatchedGameIdByProductId = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const match of xCloudSnapshot.matches) {
+      if (!map.has(match.productId)) map.set(match.productId, match.gameId)
+    }
+    return map
+  }, [xCloudSnapshot.matches])
+  useEffect(() => {
+    if ((source === 'xcloud' && !xCloudEnabled) || (source === 'moonlight' && !moonlightEnabled)) {
+      setSource('all')
+    }
+  }, [moonlightEnabled, setSource, source, xCloudEnabled])
   useEffect(() => {
     if (source !== 'geforce-now' || !isActive || document.activeElement !== document.body) return
     focusElement(containerRef.current?.querySelector<HTMLElement>(
@@ -515,6 +563,8 @@ export function LibraryView(): JSX.Element {
       favorites: visibleAvailableGames.filter((game) => favoriteIds.has(game.id)).length,
       all: visibleGames.length,
       'geforce-now': geForceNowGames.length,
+      xcloud: xCloudSnapshot.catalogSize || xCloudMatchedGames.length,
+      moonlight: visibleProviderGames.filter((game) => game.provider === 'moonlight').length,
       steam: visibleProviderGames.filter((game) => game.provider === 'steam').length,
       epic: visibleProviderGames.filter((game) => game.provider === 'epic').length,
       gog: visibleProviderGames.filter((game) => game.provider === 'gog').length,
@@ -525,7 +575,15 @@ export function LibraryView(): JSX.Element {
       retro: visibleProviderGames.filter((game) => game.provider === 'retro').length,
       local: visibleProviderGames.filter((game) => game.provider === 'local').length
     }),
-    [favoriteIds, geForceNowGames.length, visibleAvailableGames, visibleGames, visibleProviderGames]
+    [
+      favoriteIds,
+      geForceNowGames.length,
+      visibleAvailableGames,
+      visibleGames,
+      visibleProviderGames,
+      xCloudMatchedGames.length,
+      xCloudSnapshot.catalogSize
+    ]
   )
 
   const selectedGames = useMemo(() => {
@@ -538,9 +596,11 @@ export function LibraryView(): JSX.Element {
           ? visibleGames
           : source === 'geforce-now'
             ? geForceNowGames
-            : source === 'retro' && activeRetroSystem
-              ? retroGames.filter((game) => game.retro?.systemId === activeRetroSystem)
-              : visibleProviderGames.filter((game) => game.provider === source)
+            : source === 'xcloud'
+              ? xCloudMatchedGames
+              : source === 'retro' && activeRetroSystem
+                ? retroGames.filter((game) => game.retro?.systemId === activeRetroSystem)
+                : visibleProviderGames.filter((game) => game.provider === source)
   }, [
     activeCollection,
     activeRetroSystem,
@@ -550,23 +610,34 @@ export function LibraryView(): JSX.Element {
     source,
     visibleAvailableGames,
     visibleGames,
-    visibleProviderGames
+    visibleProviderGames,
+    xCloudMatchedGames
   ])
 
   const categoryOptions = useMemo<LibrarySelectOption<string>[]>(() => {
     const labelsByValue = new Map<string, string>()
-    for (const game of selectedGames) {
-      for (const genre of game.metadata.genres ?? []) {
-        const label = genre.trim()
-        const value = normalizeLibraryCategory(label)
-        if (value && !labelsByValue.has(value)) labelsByValue.set(value, label)
+    if (source === 'xcloud' && xCloudScope === 'catalog') {
+      for (const game of xCloudSnapshot.games) {
+        for (const genre of game.genres ?? []) {
+          const label = genre.trim()
+          const value = normalizeLibraryCategory(label)
+          if (value && !labelsByValue.has(value)) labelsByValue.set(value, label)
+        }
+      }
+    } else {
+      for (const game of selectedGames) {
+        for (const genre of game.metadata.genres ?? []) {
+          const label = genre.trim()
+          const value = normalizeLibraryCategory(label)
+          if (value && !labelsByValue.has(value)) labelsByValue.set(value, label)
+        }
       }
     }
     const genres = [...labelsByValue.entries()]
       .sort((left, right) => titleCollator.compare(left[1], right[1]))
       .map(([value, label]) => ({ value, label }))
     return [{ value: ALL_LIBRARY_CATEGORIES, label: t('library.category.all') }, ...genres]
-  }, [selectedGames, t, titleCollator])
+  }, [selectedGames, source, t, titleCollator, xCloudScope, xCloudSnapshot.games])
   const activeCategory = categoryOptions.some((option) => option.value === category)
     ? category
     : ALL_LIBRARY_CATEGORIES
@@ -624,9 +695,37 @@ export function LibraryView(): JSX.Element {
     xboxEntitlementFilter
   ])
 
-  useEffect(() => {
-    setCollectionIds(collections.map((collection) => collection.id))
-  }, [collections, setCollectionIds])
+  const filteredXCloudCatalog = useMemo(() => {
+    if (source !== 'xcloud' || xCloudScope !== 'catalog') return []
+    const normalizedQuery = query.trim().toLocaleLowerCase(language)
+    return xCloudSnapshot.games
+      .filter(
+        (game) =>
+          activeCategory === ALL_LIBRARY_CATEGORIES ||
+          (game.genres ?? []).some((genre) => normalizeLibraryCategory(genre) === activeCategory)
+      )
+      .filter(
+        (game) =>
+          !normalizedQuery || game.title.toLocaleLowerCase(language).includes(normalizedQuery)
+      )
+      .sort((left, right) => {
+        const diff = titleCollator.compare(left.title, right.title)
+        return sortOrder === 'title-descending' ? -diff : diff
+      })
+  }, [
+    activeCategory,
+    language,
+    query,
+    sortOrder,
+    source,
+    titleCollator,
+    xCloudScope,
+    xCloudSnapshot.games
+  ])
+  const activeGridLength =
+    source === 'xcloud' && xCloudScope === 'catalog'
+      ? filteredXCloudCatalog.length
+      : filtered.length
 
   useEffect(() => {
     const root = containerRef.current
@@ -683,12 +782,16 @@ export function LibraryView(): JSX.Element {
   const revealNextBatch = useCallback((): void => {
     if (revealLockedRef.current) return
     revealLockedRef.current = true
-    setRenderLimit((current) => Math.min(filtered.length, current + RENDER_BATCH_SIZE))
+    setRenderLimit((current) => Math.min(activeGridLength, current + RENDER_BATCH_SIZE))
     if (revealUnlockTimerRef.current) clearTimeout(revealUnlockTimerRef.current)
     revealUnlockTimerRef.current = setTimeout(() => {
       revealLockedRef.current = false
     }, 180)
-  }, [filtered.length])
+  }, [activeGridLength])
+
+  useEffect(() => {
+    setCollectionIds(collections.map((collection) => collection.id))
+  }, [collections, setCollectionIds])
 
   useEffect(
     () => () => {
@@ -700,8 +803,8 @@ export function LibraryView(): JSX.Element {
   // Reset only when the user changes the visible collection or its filters.
   // Metadata/artwork deltas must never remove the currently focused card from the DOM.
   useEffect(() => {
-    setRenderLimit(Math.min(INITIAL_RENDER_LIMIT, filtered.length))
-    // `filtered.length` is deliberately handled by the non-resetting effect below.
+    setRenderLimit(Math.min(INITIAL_RENDER_LIMIT, activeGridLength))
+    // `activeGridLength` is deliberately handled by the non-resetting effect below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     activeCategory,
@@ -710,15 +813,19 @@ export function LibraryView(): JSX.Element {
     showSteamSharedGames,
     sortOrder,
     source,
+    xCloudScope,
     xboxEntitlementFilter
   ])
 
   useEffect(() => {
     setRenderLimit((current) => {
-      if (filtered.length === 0) return 0
-      return Math.min(filtered.length, Math.max(current, Math.min(INITIAL_RENDER_LIMIT, filtered.length)))
+      if (activeGridLength === 0) return 0
+      return Math.min(
+        activeGridLength,
+        Math.max(current, Math.min(INITIAL_RENDER_LIMIT, activeGridLength))
+      )
     })
-  }, [filtered.length])
+  }, [activeGridLength])
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
@@ -761,6 +868,8 @@ export function LibraryView(): JSX.Element {
   function sourceLabel(value: LibrarySource): string {
     if (value === 'favorites') return t('library.source.favorites')
     if (value === 'geforce-now') return t('library.source.geforceNow')
+    if (value === 'xcloud') return t('library.source.xcloud')
+    if (value === 'moonlight') return t('library.source.moonlight')
     if (value === 'steam') return t('library.source.steam')
     if (value === 'epic') return t('library.source.epic')
     if (value === 'gog') return t('library.source.gog')
@@ -802,7 +911,7 @@ export function LibraryView(): JSX.Element {
             ref={sourceStripRef}
             className="scrollbar-none flex h-full min-w-0 items-center gap-1 overflow-x-auto overscroll-x-contain px-0.5 py-1"
           >
-            {LIBRARY_SOURCE_ORDER.map((value) => {
+            {visibleSources.map((value) => {
               const active = source === value
               const label = sourceLabel(value)
               const count = sourceCounts[value as keyof typeof sourceCounts] ?? 0
@@ -1220,6 +1329,114 @@ export function LibraryView(): JSX.Element {
             </div>
           )}
         </>
+      ) : source === 'xcloud' ? (
+        <>
+          <XCloudPanel
+            scope={xCloudScope}
+            onScopeChange={setXCloudScope}
+            myGamesCount={xCloudMatchedGames.length}
+            catalogCount={xCloudSnapshot.games.length}
+          />
+          {xCloudSnapshot.state === 'loading' && xCloudSnapshot.games.length === 0 ? (
+            <div
+              role="status"
+              className="flex min-h-48 items-center justify-center gap-2 text-sm font-semibold text-white/55"
+            >
+              <Loader2 size={18} className="animate-spin text-[#7ce885]" />
+              {t('library.xcloud.catalog.loading')}
+            </div>
+          ) : xCloudScope === 'my-games' ? (
+            filtered.length === 0 ? (
+              <div className="flex min-h-48 flex-col items-center justify-center text-center">
+                <Cloud size={34} className="text-[#7ce885]/65" />
+                <p className="mt-3 max-w-xl text-sm leading-relaxed text-white/55">
+                  {query.trim() || activeCategory !== ALL_LIBRARY_CATEGORIES
+                    ? t('library.xcloud.catalog.noResults')
+                    : xCloudSnapshot.state === 'error'
+                      ? t('library.xcloud.catalog.unavailableBody')
+                      : t('library.xcloud.catalog.myGamesEmpty')}
+                </p>
+                {xCloudSnapshot.games.length > 0 &&
+                  !query.trim() &&
+                  activeCategory === ALL_LIBRARY_CATEGORIES && (
+                    <button
+                      data-focusable
+                      type="button"
+                      onClick={() => setXCloudScope('catalog')}
+                      className="mt-4 rounded-full border border-[#52c75a]/40 bg-[#107c10]/20 px-4 py-2 text-xs font-bold text-[#9df5a3] transition-colors hover:bg-[#107c10]/30"
+                    >
+                      {t('library.xcloud.scope.browseCatalog')}
+                    </button>
+                  )}
+              </div>
+            ) : (
+              <div
+                data-navigation-grid
+                data-grid-columns={gridColumns}
+                onFocusCapture={(event) => {
+                  const focused = (event.target as HTMLElement).closest<HTMLElement>(
+                    '[data-grid-index]'
+                  )
+                  const index = Number(focused?.dataset.gridIndex)
+                  if (Number.isInteger(index) && index >= renderLimit - preloadCardThreshold) {
+                    revealNextBatch()
+                  }
+                }}
+                className="-mx-2 grid gap-[clamp(0.9rem,1.8vw,1.5rem)] px-2 pb-8 pt-2"
+                style={{ gridTemplateColumns: `repeat(${gridColumns}, minmax(0, 1fr))` }}
+              >
+                {filtered.slice(0, renderLimit).map((game, index) => (
+                  <GameCard
+                    key={game.id}
+                    game={game}
+                    navigationIndex={index}
+                    activationTarget="xcloud"
+                  />
+                ))}
+              </div>
+            )
+          ) : filteredXCloudCatalog.length === 0 ? (
+            <div className="flex min-h-48 flex-col items-center justify-center text-center">
+              <Cloud size={34} className="text-[#7ce885]/65" />
+              <p className="mt-3 max-w-xl text-sm leading-relaxed text-white/55">
+                {query.trim() || activeCategory !== ALL_LIBRARY_CATEGORIES
+                  ? t('library.xcloud.catalog.noResults')
+                  : xCloudSnapshot.state === 'error'
+                    ? t('library.xcloud.catalog.unavailableBody')
+                    : t('library.xcloud.catalog.empty')}
+              </p>
+            </div>
+          ) : (
+            <div
+              data-navigation-grid
+              data-grid-columns={gridColumns}
+              onFocusCapture={(event) => {
+                const focused = (event.target as HTMLElement).closest<HTMLElement>(
+                  '[data-grid-index]'
+                )
+                const index = Number(focused?.dataset.gridIndex)
+                if (Number.isInteger(index) && index >= renderLimit - preloadCardThreshold) {
+                  revealNextBatch()
+                }
+              }}
+              className="-mx-2 grid gap-[clamp(0.9rem,1.8vw,1.5rem)] px-2 pb-8 pt-2"
+              style={{ gridTemplateColumns: `repeat(${gridColumns}, minmax(0, 1fr))` }}
+            >
+              {filteredXCloudCatalog.slice(0, renderLimit).map((game, index) => {
+                const matchedGameId = xCloudMatchedGameIdByProductId.get(game.productId)
+                return (
+                  <XCloudCatalogCard
+                    key={game.productId}
+                    game={game}
+                    inLibrary={Boolean(matchedGameId)}
+                    matchedGameId={matchedGameId}
+                    navigationIndex={index}
+                  />
+                )
+              })}
+            </div>
+          )}
+        </>
       ) : source === 'retro' && activeRetroSystem === null ? (
         <RetroSystemHub
           games={retroGames}
@@ -1233,6 +1450,7 @@ export function LibraryView(): JSX.Element {
         />
       ) : (
         <>
+          {source === 'moonlight' && <MoonlightPanel appCount={selectedGames.length} />}
           {source === 'retro' && activeRetroSystem !== null && (
             <div className="space-y-2">
               <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 rounded-xl2 border border-white/[0.08] bg-white/[0.035] p-3">
@@ -1357,7 +1575,9 @@ export function LibraryView(): JSX.Element {
                               ? t('retro.systems.empty')
                               : source === 'retro'
                                 ? t('retro.empty')
-                                : !account &&
+                                : source === 'moonlight'
+                                  ? t('library.moonlight.empty')
+                                  : !account &&
                                     !epicAccount &&
                                     !playStationAccount &&
                                     games.length === 0

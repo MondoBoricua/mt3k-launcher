@@ -30,6 +30,7 @@ const PROVIDER_LABEL_KEYS = {
   retro: 'library.source.retro',
   ea: 'library.source.ea',
   ubisoft: 'library.source.ubisoft',
+  moonlight: 'library.source.moonlight',
   local: 'library.source.local'
 } satisfies Record<GameProvider, TranslationKey>
 
@@ -72,7 +73,9 @@ function GameCardComponent({
   const showUninstalledState =
     !game.installed &&
     game.provider !== 'playstation' &&
-    activationTarget !== 'geforce-now'
+    game.provider !== 'moonlight' &&
+    activationTarget !== 'geforce-now' &&
+    activationTarget !== 'xcloud'
   const entitlement = game.metadata.entitlement
   const isNewGamePass = isNewXboxGamePassMembership(entitlement?.membershipDetectedAt)
   const entitlementLabel =

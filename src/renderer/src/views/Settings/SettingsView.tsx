@@ -52,6 +52,8 @@ import { SettingsToggle } from './SettingsToggle'
 import { LosslessScalingSection } from './LosslessScalingSection'
 import { Fsr4LiteSection } from './Fsr4LiteSection'
 import { OledCareSection } from './OledCareSection'
+import { XCloudSection } from './XCloudSection'
+import { MoonlightSection } from './MoonlightSection'
 import { TextSizeControl } from './TextSizeControl'
 import { GuestModePanel } from '@renderer/components/GuestModePanel'
 import { useAutoFocus } from '@renderer/hooks/useAutoFocus'
@@ -3257,6 +3259,9 @@ export function SettingsView(): JSX.Element {
                     t={t}
                   />
                 </SettingsSection>
+
+                <XCloudSection settings={settings} onSettings={setSettings} />
+                <MoonlightSection settings={settings} onSettings={setSettings} />
 
                 <SettingsSection
                   id="retro-achievements"

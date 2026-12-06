@@ -50,6 +50,7 @@ import { retroSetupService } from '../retro/retroSetup'
 import { gogLibraryService } from '../gog/gogLibrary'
 import { eaLibraryService } from '../ea/eaLibrary'
 import { ubisoftLibraryService } from '../ubisoft/ubisoftLibrary'
+import { moonlightService } from '../moonlight/moonlightService'
 import type {
   InstalledLibraryProvider,
   InstalledLibraryRefreshTarget
@@ -109,6 +110,7 @@ export class UnifiedLibraryService extends EventEmitter {
     gogLibraryService.on('updated', () => this.emitSnapshot())
     eaLibraryService.on('updated', () => this.emitSnapshot())
     ubisoftLibraryService.on('updated', () => this.emitSnapshot())
+    moonlightService.on('updated', () => this.emitSnapshot())
   }
 
   hydrateFromDisk(legacySteamId?: string): void {
@@ -657,7 +659,8 @@ export class UnifiedLibraryService extends EventEmitter {
       [
         () => gogLibraryService.refresh(),
         () => eaLibraryService.refresh(),
-        () => ubisoftLibraryService.refresh()
+        () => ubisoftLibraryService.refresh(),
+        () => (settingsStore.get('moonlightEnabled') === true ? moonlightService.refresh() : Promise.resolve())
       ],
       [() => retroLibraryService.refresh()]
     ]

@@ -37,6 +37,9 @@ import {
   type MetadataLookupResult,
   type MetadataSearchResult,
   type GeForceNowCatalogSnapshot,
+  type XCloudCatalogSnapshot,
+  type XCloudLaunchInput,
+  type MoonlightStatusSnapshot,
   type HardwareControlStatus,
   type GuestModeStatus,
   type GuestModeVerifyResult,
@@ -577,6 +580,36 @@ const orbitApi = {
       ): void => callback(snapshot)
       ipcRenderer.on(IPC.geforceNowCatalogUpdated, listener)
       return () => ipcRenderer.removeListener(IPC.geforceNowCatalogUpdated, listener)
+    }
+  },
+  xcloud: {
+    isWebAvailable: (): Promise<boolean> => ipcRenderer.invoke(IPC.xcloudWebAvailable),
+    getCatalog: (): Promise<XCloudCatalogSnapshot> => ipcRenderer.invoke(IPC.xcloudCatalogGet),
+    refreshCatalog: (): Promise<XCloudCatalogSnapshot> =>
+      ipcRenderer.invoke(IPC.xcloudCatalogRefresh),
+    launchGame: (input: XCloudLaunchInput): Promise<void> =>
+      ipcRenderer.invoke(IPC.xcloudGameLaunch, input),
+    onCatalogUpdated: (callback: (snapshot: XCloudCatalogSnapshot) => void): (() => void) => {
+      const listener = (_e: Electron.IpcRendererEvent, snapshot: XCloudCatalogSnapshot): void =>
+        callback(snapshot)
+      ipcRenderer.on(IPC.xcloudCatalogUpdated, listener)
+      return () => ipcRenderer.removeListener(IPC.xcloudCatalogUpdated, listener)
+    }
+  },
+  moonlight: {
+    getStatus: (): Promise<MoonlightStatusSnapshot> => ipcRenderer.invoke(IPC.moonlightStatusGet),
+    refresh: (): Promise<MoonlightStatusSnapshot> =>
+      ipcRenderer.invoke(IPC.moonlightStatusRefresh),
+    addHost: (host: string): Promise<MoonlightStatusSnapshot> =>
+      ipcRenderer.invoke(IPC.moonlightHostAdd, host),
+    removeHost: (host: string): Promise<MoonlightStatusSnapshot> =>
+      ipcRenderer.invoke(IPC.moonlightHostRemove, host),
+    openDownload: (): Promise<void> => ipcRenderer.invoke(IPC.moonlightOpenDownload),
+    onStatusUpdated: (callback: (snapshot: MoonlightStatusSnapshot) => void): (() => void) => {
+      const listener = (_e: Electron.IpcRendererEvent, snapshot: MoonlightStatusSnapshot): void =>
+        callback(snapshot)
+      ipcRenderer.on(IPC.moonlightStatusUpdated, listener)
+      return () => ipcRenderer.removeListener(IPC.moonlightStatusUpdated, listener)
     }
   },
   downloads: {

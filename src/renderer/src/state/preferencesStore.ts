@@ -146,6 +146,9 @@ interface PreferencesState {
   geForceNowLaunchMode: GeForceNowLaunchMode
   geForceNowLaunchModeSaving: boolean
   setGeForceNowLaunchMode: (mode: GeForceNowLaunchMode) => Promise<void>
+  xCloudEnabled: boolean
+  moonlightEnabled: boolean
+  moonlightHosts: string[]
   closeLaunchersAfterGame: boolean
   notificationsEnabled: boolean
   notificationPosition: NotificationPosition
@@ -564,6 +567,9 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
   gameCardPrimaryAction: 'launch',
   geForceNowLaunchMode: 'web',
   geForceNowLaunchModeSaving: false,
+  xCloudEnabled: false,
+  moonlightEnabled: false,
+  moonlightHosts: [],
   closeLaunchersAfterGame: false,
   notificationsEnabled: true,
   notificationPosition: 'top-right',
@@ -725,6 +731,9 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
         : 'launch',
       closeLaunchersAfterGame: settings.closeLaunchersAfterGame ?? false,
       geForceNowLaunchMode: normalizeGeForceNowLaunchMode(settings.geForceNowLaunchMode),
+      xCloudEnabled: settings.xCloudEnabled === true,
+      moonlightEnabled: settings.moonlightEnabled === true,
+      moonlightHosts: Array.isArray(settings.moonlightHosts) ? settings.moonlightHosts : [],
       notificationsEnabled: settings.notificationsEnabled ?? true,
       notificationPosition: settings.notificationPosition ?? 'top-right',
       notificationMotion: settings.notificationMotion ?? 'slide',

@@ -16,6 +16,7 @@ import {
 import { prepareRetroFullscreen } from './retro/retroLaunchPreparation'
 import { ensureRetroArchNetworkCommands } from './retro/retroArchNetworkConfig'
 import { playStationRemotePlayService } from './playstation/remotePlay'
+import { moonlightService } from './moonlight/moonlightService'
 import { getSteamAppsDirectories, getSteamInstallPath } from './steam/steamInstall'
 import {
   steamDirectInstallArguments,
@@ -412,6 +413,11 @@ export async function launchGame(game: LibraryGame): Promise<GameLaunchReceipt> 
   if (game.provider === 'playstation') {
     const spawnedGamePid = await playStationRemotePlayService.launch()
     return spawnedGamePid && spawnedGamePid > 0 ? { spawnedGamePid } : {}
+  }
+
+  if (game.provider === 'moonlight') {
+    const spawnedGamePid = await moonlightService.launch(game)
+    return spawnedGamePid > 0 ? { spawnedGamePid } : {}
   }
 
   if (game.provider === 'ea' && game.installed) {
