@@ -1,3 +1,4 @@
+import { WIN32_QUERY_FALLBACK, WIN32_DATE_CONVERSION } from '../shared/windowsWmi'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -155,6 +156,8 @@ export function backgroundServiceWatchdogRestartDelayMs(previousFailures: number
  * and after binding its pipe. */
 export function createBackgroundServiceWatchdogScript(): string {
   return [
+    WIN32_QUERY_FALLBACK,
+    WIN32_DATE_CONVERSION,
     "$ErrorActionPreference='Stop'",
     "function Decode([string]$value){[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($value))}",
     "function Encode([string]$value){[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($value))}",
@@ -175,9 +178,9 @@ export function createBackgroundServiceWatchdogScript(): string {
     `$argumentPattern='(?:^|[\\s"])'+[Regex]::Escape($agentArgument)+'(?=$|[\\s"])'`,
     'function Test-ExpectedParent {',
     '  try {',
-    "    $candidate=Get-CimInstance Win32_Process -Filter ('ProcessId = '+$parentPid) -ErrorAction Stop",
+    "    $candidate=Get-Mt3kWin32Rows Win32_Process -Filter ('ProcessId = '+$parentPid)",
     '    if($null -eq $candidate){return $false}',
-    '    $candidateStartedAt=([DateTimeOffset]($candidate.CreationDate.ToUniversalTime())).ToUnixTimeMilliseconds()',
+    '    $candidateStartedAt=([DateTimeOffset]((Convert-Mt3kWin32Date $candidate.CreationDate).ToUniversalTime())).ToUnixTimeMilliseconds()',
     '    if($candidateStartedAt -ne $parentStartedAt){return $false}',
     '    if(![string]::Equals(([string]$candidate.ExecutablePath).Trim().Trim([char]34),$parentExecutable.Trim().Trim([char]34),[StringComparison]::OrdinalIgnoreCase)){return $false}',
     '    return [Regex]::IsMatch([string]$candidate.CommandLine,$argumentPattern,[Text.RegularExpressions.RegexOptions]::IgnoreCase)',

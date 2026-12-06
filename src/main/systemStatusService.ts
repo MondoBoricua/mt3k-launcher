@@ -1,3 +1,4 @@
+import { WIN32_QUERY_FALLBACK } from '../shared/windowsWmi'
 import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import type { SystemStatusSnapshot } from '@shared/ipc'
@@ -8,6 +9,7 @@ const SCAN_TIMEOUT_MS = 10_000
 const MAX_OUTPUT_LENGTH = 512 * 1024
 
 const SYSTEM_STATUS_SCRIPT = String.raw`
+${WIN32_QUERY_FALLBACK}
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
@@ -30,7 +32,7 @@ $bluetooth = [ordered]@{
 }
 
 try {
-  $batteries = @(Get-CimInstance -ClassName Win32_Battery)
+  $batteries = @(Get-Mt3kWin32Rows -ClassName Win32_Battery)
   if ($batteries.Count -gt 0) {
     $levels = @($batteries | ForEach-Object { [int]$_.EstimatedChargeRemaining })
     $statuses = @($batteries | ForEach-Object { [int]$_.BatteryStatus })
@@ -45,9 +47,9 @@ try {
 }
 
 try {
-  $adapters = @(Get-CimInstance -ClassName Win32_NetworkAdapter -Filter "NetEnabled=True" |
+  $adapters = @(Get-Mt3kWin32Rows -ClassName Win32_NetworkAdapter -Filter "NetEnabled=True" |
     Where-Object { $_.PhysicalAdapter -and -not [string]::IsNullOrWhiteSpace([string]$_.MACAddress) })
-  $defaultRoute = Get-CimInstance Win32_IP4RouteTable -Filter "Destination='0.0.0.0'" -ErrorAction SilentlyContinue |
+  $defaultRoute = Get-Mt3kWin32Rows Win32_IP4RouteTable -Filter "Destination='0.0.0.0'" |
     Sort-Object Metric1 |
     Select-Object -First 1
   $adapter = if ($null -ne $defaultRoute) {
@@ -71,7 +73,7 @@ try {
 }
 
 try {
-  $devices = @(Get-CimInstance Win32_PnPEntity -Filter "PNPClass='Bluetooth'")
+  $devices = @(Get-Mt3kWin32Rows Win32_PnPEntity -Filter "PNPClass='Bluetooth'")
   $adapters = @($devices | Where-Object {
     $_.PNPDeviceID -like 'USB*' -or
     $_.Name -match '(?i:bluetooth.*(adapter|radio)|intel.*bluetooth|mediatek.*bluetooth|realtek.*bluetooth)'

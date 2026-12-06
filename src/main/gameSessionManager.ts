@@ -313,7 +313,9 @@ while ($true) {
   $newIds = @($newEntries | ForEach-Object { [int]$_.Id })
   if ($newIds.Count -gt 0) {
     $filter = ($newIds | ForEach-Object { "ProcessId = $_" }) -join ' OR '
-    foreach ($cim in @(Get-CimInstance Win32_Process -Filter $filter)) {
+    try { $rows = @(Get-CimInstance Win32_Process -Filter $filter -ErrorAction Stop) }
+    catch { $rows = @(Get-WmiObject Win32_Process -Filter $filter -ErrorAction Stop) }
+    foreach ($cim in $rows) {
       $metadata[[int]$cim.ProcessId] = [pscustomobject]@{
         ParentProcessId = [int]$cim.ParentProcessId
         Name = [string]$cim.Name

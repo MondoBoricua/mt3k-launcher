@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict'
+import { readFileSync, mkdirSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { runInNewContext } from 'node:vm'
+import { WIN32_QUERY_FALLBACK, WIN32_DATE_CONVERSION } from '../src/shared/windowsWmi.ts'
+import { wmiCreateProcessScript } from '../src/shared/appUpdatePolicy.ts'
+import { createBackgroundServiceWatchdogScript } from '../src/main/orbitBackgroundServiceWatchdog.ts'
+
+const source = (name: string) => readFileSync(new URL('../src/main/' + name + '.ts', import.meta.url), 'utf8')
+const context = {
+  WIN32_QUERY_FALLBACK, WIN32_DATE_CONVERSION,
+  processId: 1234, rootProcessId: 1234, safeTimeoutMs: 2000,
+  PROCESS_SAMPLE_INTERVAL_MS: 500, encodedProfile: Buffer.from('C:\\Example\\Profile').toString('base64')
+}
+const extract = (name: string, pattern: RegExp): string => {
+  const match = source(name).match(pattern)
+  assert.ok(match?.[1], name)
+  const marker = source(name).match(/const (?:RESULT_MARKER|GRAPHICS_ENVIRONMENT_MARKER) = ('[^']+')/)
+  const markers = marker ? { RESULT_MARKER: runInNewContext(marker[1]), GRAPHICS_ENVIRONMENT_MARKER: runInNewContext(marker[1]) } : {}
+  return runInNewContext(match[1], { ...context, ...markers }) as string
+}
+const scripts: Record<string, string> = {
+  applicationService: extract('applicationService', /const GRAPHICS_ENVIRONMENT_SCRIPT = (String\.raw`[\s\S]*?`)/),
+  externalWindowActivation: extract('externalWindowActivation', /const script = (`[\s\S]*?`)/),
+  gameSessionManager: extract('gameSessionManager', /const PROCESS_SNAPSHOT_SCRIPT = (`[\s\S]*?`)/),
+  systemStatusService: extract('systemStatusService', /const SYSTEM_STATUS_SCRIPT = (String\.raw`[\s\S]*?`)/),
+  systemUpdateService: extract('systemUpdateService', /const SYSTEM_UPDATE_SCRIPT = (String\.raw`[\s\S]*?`)/),
+  windowsProcess: extract('windowsProcess', /const script = (\[[\s\S]*?\]\.join\('; '\)|\[[\s\S]*?\]\.join\(';'\))/),
+  netflixMediaService: extract('netflixMediaService', /const script = (\[[\s\S]*?\]\.join\('\\n'\))/),
+  fsr4LiteService: extract('fsr4LiteService', /const output = await powershell\((\[[\s\S]*?\]\.join\('; '\))\)/),
+  orbitBackgroundServiceWatchdog: createBackgroundServiceWatchdogScript(),
+  RegisterMt3kLauncherXboxMode: readFileSync(new URL('../scripts/windows/Register-Mt3kLauncherXboxMode.ps1', import.meta.url), 'utf8')
+}
+for (const [name, script] of Object.entries(scripts)) {
+  assert.match(script, /try\s*\{[^\n]*Get-CimInstance/, name)
+  assert.match(script, /Get-WmiObject/, name)
+  assert.match(script, /ErrorAction\s*=?\s*'?Stop/, name)
+}
+const create = wmiCreateProcessScript('"C:\\O\'Neil\\example.exe" --help')
+assert.match(create, /O''Neil/)
+assert.match(create, /try \{ \$r = Invoke-CimMethod.*-ErrorAction Stop \} catch \{ \$r = \(\[wmiclass\]'Win32_Process'\)\.Create\(\$command\) \}/)
+assert.match(create, /exit \(100 \+ \[int\]\$r\.ReturnValue\)/)
+assert.match(create, /\[Console\]::Out\.Write\(\[string\]\$r\.ProcessId\); exit 0/)
+scripts.appUpdatePolicy = wmiCreateProcessScript('"C:\\Windows\\System32\\cmd.exe" /d /c exit 0')
+
+const output = process.env.CIM_SAMPLE_DIR || mkdtempSync(join(tmpdir(), 'orbit-cim-'))
+mkdirSync(output, { recursive: true })
+try {
+  for (const [name, script] of Object.entries(scripts)) {
+    writeFileSync(join(output, name + '.ps1'), script)
+  }
+  const parse = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command',
+    "$failed = $false; Get-ChildItem -LiteralPath $env:CIM_PARSE_DIR -Filter '*.ps1' | ForEach-Object { $tokens = $null; $errors = $null; $null = [System.Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors); if ($errors.Count) { $errors | Out-String | Write-Host; $failed = $true } else { Write-Host ('Parsed: ' + $_.Name) } }; if ($failed) { exit 1 }"
+  ], { env: { ...process.env, CIM_PARSE_DIR: output }, encoding: 'utf8' })
+  if (parse.error && (parse.error as NodeJS.ErrnoException).code === 'ENOENT') {
+    console.log('pwsh unavailable; syntax parsing skipped')
+  } else {
+    assert.ifError(parse.error)
+    console.log(parse.stdout)
+    assert.equal(parse.status, 0, parse.stderr)
+  }
+} finally {
+  if (!process.env.CIM_SAMPLE_DIR) rmSync(output, { recursive: true, force: true })
+}
+console.log('CIM fallback contract:', Object.keys(scripts).length, 'scripts')
