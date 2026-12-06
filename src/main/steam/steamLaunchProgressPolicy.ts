@@ -9,6 +9,12 @@ import type { SteamLaunchStage } from '@shared/ipc'
 
 /** Unrelated client chatter only counts while a cold-started client boots. */
 export const STEAM_CLIENT_STARTUP_WINDOW_MS = 120_000
+/**
+ * Other apps' download/update activity may block our pending launch (measured:
+ * RunningInstallScript waited ~51 s while another app committed an update),
+ * but it never carries the wait further than this past our own last progress.
+ */
+export const STEAM_FOREIGN_ACTIVITY_WINDOW_MS = 60_000
 
 export type SteamLaunchLogEvent =
   | { kind: 'exec'; appId: number }
@@ -20,6 +26,8 @@ export type SteamLaunchLogEvent =
   | { kind: 'app-state'; appId: number; detail: string }
 
 export interface SteamLaunchProgressState {
+  /** Steam's ActionID of the launch being followed; a new one resets the action state. */
+  readonly actionId?: number
   /** Latest LaunchApp task Steam reported for this app. */
   readonly task?: string
   readonly waitingForUser: boolean
@@ -106,6 +114,17 @@ export function parseSteamLaunchLogLine(line: string): SteamLaunchLogEvent | und
   )
 }
 
+/** Drops everything learned about a previous launch action. */
+function withoutAction(state: SteamLaunchProgressState): SteamLaunchProgressState {
+  return { ...state, actionId: undefined, task: undefined, waitingForUser: false, outcome: undefined }
+}
+
+/** Correlates by ActionID: a different action starts from a clean slate. */
+function inAction(state: SteamLaunchProgressState, actionId: number): SteamLaunchProgressState {
+  const scoped = state.actionId === undefined || state.actionId === actionId ? state : withoutAction(state)
+  return { ...scoped, actionId, actionSeen: true }
+}
+
 function applyEvent(
   state: SteamLaunchProgressState,
   event: SteamLaunchLogEvent,
@@ -114,22 +133,25 @@ function applyEvent(
   const touched = { ...state, lastAppActivityAt: readAt }
   switch (event.kind) {
     case 'exec':
+      // A new launch command opens a new action scope; Steam may also have
+      // restarted and renumbered its actions.
+      return { ...withoutAction(touched), actionSeen: true }
     case 'process-added':
       return { ...touched, actionSeen: true }
     case 'task':
       return {
-        ...touched,
-        actionSeen: true,
+        ...inAction(touched, event.actionId),
         task: event.task,
+        // Any task change, terminal ones included, ends a pending prompt.
         waitingForUser: false,
         outcome: event.task === 'Completed'
           ? 'completed'
           : FAILED_TASK_PATTERN.test(event.task) ? 'failed' : undefined
       }
     case 'waiting-user':
-      return { ...touched, actionSeen: true, waitingForUser: true }
+      return { ...inAction(touched, event.actionId), waitingForUser: true }
     case 'user-responded':
-      return { ...touched, actionSeen: true, waitingForUser: false }
+      return { ...inAction(touched, event.actionId), waitingForUser: false }
     case 'app-update':
     case 'app-state':
       return { ...touched, appUpdating: UPDATE_ACTIVE_PATTERN.test(event.detail) }
@@ -172,14 +194,29 @@ export interface SteamLaunchProgressContext {
   now: number
 }
 
-function withinClientStartup(at: number | undefined, startedAt: number): at is number {
-  return at !== undefined && at - startedAt <= STEAM_CLIENT_STARTUP_WINDOW_MS
+function cappedAt(at: number | undefined, limit: number | undefined): number | undefined {
+  return at === undefined || limit === undefined ? undefined : Math.min(at, limit)
+}
+
+/**
+ * Latest moment unrelated activity may count as ours. Before Steam
+ * acknowledges the launch, that is the cold-start window; afterwards only a
+ * short window after our own last progress, and nothing once the action ended.
+ */
+function foreignActivityLimit(state: SteamLaunchProgressState, startedAt: number): number | undefined {
+  if (state.outcome !== undefined) return undefined
+  const ownLimit = state.lastAppActivityAt === undefined
+    ? undefined
+    : state.lastAppActivityAt + STEAM_FOREIGN_ACTIVITY_WINDOW_MS
+  if (state.actionSeen) return ownLimit
+  return Math.max(startedAt + STEAM_CLIENT_STARTUP_WINDOW_MS, ownLimit ?? Number.NEGATIVE_INFINITY)
 }
 
 /**
  * Latest moment Steam showed progress for this launch, or undefined when
- * nothing counts. A pending user prompt is progress by definition: Steam is
- * waiting on the player, so the caller's absolute cap is the only limit.
+ * nothing counts. A pending user prompt of the current action is progress by
+ * definition: Steam waits on the player, so the caller's absolute cap is the
+ * only limit. Long waits always require progress of this app itself.
  */
 export function steamLaunchProgressAt(
   state: SteamLaunchProgressState,
@@ -187,15 +224,11 @@ export function steamLaunchProgressAt(
 ): number | undefined {
   if (state.outcome === 'failed') return undefined
   if (state.waitingForUser) return now
-  const launchPending = state.actionSeen && state.outcome === undefined
+  const foreignLimit = foreignActivityLimit(state, startedAt)
   const candidates = [
     state.lastAppActivityAt,
-    launchPending || withinClientStartup(state.lastContentActivityAt, startedAt)
-      ? state.lastContentActivityAt
-      : undefined,
-    !state.actionSeen && withinClientStartup(state.lastClientActivityAt, startedAt)
-      ? state.lastClientActivityAt
-      : undefined
+    cappedAt(state.lastContentActivityAt, foreignLimit),
+    state.actionSeen ? undefined : cappedAt(state.lastClientActivityAt, foreignLimit)
   ].filter((value): value is number => value !== undefined && value <= now)
   return candidates.length > 0 ? Math.max(...candidates) : undefined
 }
