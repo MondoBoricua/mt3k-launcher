@@ -252,6 +252,7 @@ export const translations = {
     "performanceProfiles.warn.rtssNoExe": "Die Programmdatei des Spiels konnte für RTSS nicht ermittelt werden; ohne FPS-Limit gestartet.",
     "performanceProfiles.warn.rtssApply": "Das RTSS-FPS-Profil konnte nicht geschrieben werden; das Spiel wurde ohne FPS-Limit gestartet.",
     "performanceProfiles.warn.rtssRestore": "Das RTSS-Profil konnte nach Spielende nicht wiederhergestellt werden. MT3K Launcher versucht es beim nächsten Start erneut.",
+    "performanceProfiles.warn.rtssReload": "RTSS hat das Neuladen der Profile nicht rechtzeitig bestätigt. MT3K Launcher versucht es beim nächsten Start erneut.",
     'settings.textSize.title': "Textgröße",
     'settings.textSize.body': "Texte in ganz MT3K Launcher vergrößern",
     'settings.textSize.label': "Textskalierung",

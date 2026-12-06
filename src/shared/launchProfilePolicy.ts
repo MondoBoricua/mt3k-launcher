@@ -122,6 +122,7 @@ export type PerformanceWarningReason =
   | 'rtss-no-exe'
   | 'rtss-apply-failed'
   | 'rtss-restore-failed'
+  | 'rtss-reload-failed'
 
 export type LaunchProfileEvent =
   | { kind: 'confirm'; token: string; profile: LaunchProfile }
@@ -274,6 +275,14 @@ export function isPerformanceProfile(value: unknown): value is PerformanceProfil
 
 export function isNoopPerformanceProfile(profile: PerformanceProfile | undefined): boolean {
   return !profile || (profile.powerMode === 'unchanged' && profile.fpsLimit === null)
+}
+
+export function hasAnyPerformanceProfile(entry: PerformanceProfileEntry | undefined): boolean {
+  if (!entry) return false
+  return PERFORMANCE_CONTEXTS.some((context) => {
+    const profile = entry[context]
+    return Boolean(profile && isPerformanceProfile(profile) && !isNoopPerformanceProfile(profile))
+  })
 }
 
 export function selectPerformanceProfile(
@@ -567,7 +576,7 @@ export function patchRtssProfileLimit(content: string | null, limit: number): st
     }
   }
 
-  return `${lines.join(eol)}${hadTrailingNewline ? eol : eol}`
+  return `${lines.join(eol)}${hadTrailingNewline ? eol : ''}`
 }
 
 /** Read `[Framerate]` `Limit=` integer from an RTSS `.cfg` string, or null if absent. */

@@ -40,12 +40,17 @@ const RTSS_REGISTRY_PROBES: ReadonlyArray<{ key: string; value: string }> = [
   { key: 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\RTSS', value: 'DisplayIcon' }
 ]
 
+export type RtssReloadResult = 'ok' | 'missing-dll' | 'failed'
+
 export interface RtssInstallation {
   installed: boolean
   installDir: string | null
   profilesDir: string | null
   hooksDllPath: string | null
 }
+
+let rtssCache: { at: number; value: RtssInstallation } | undefined
+const RTSS_DETECT_CACHE_TTL_MS = 60_000
 
 function queryRegistryValue(key: string, valueName: string): Promise<string | null> {
   return new Promise((resolve) => {
@@ -90,9 +95,12 @@ export function standardRtssDirectories(env: NodeJS.ProcessEnv = process.env): s
   return out
 }
 
-export async function detectRtssInstallation(): Promise<RtssInstallation> {
+export async function detectRtssInstallation(forceRefresh = false): Promise<RtssInstallation> {
   if (process.platform !== 'win32') {
     return { installed: false, installDir: null, profilesDir: null, hooksDllPath: null }
+  }
+  if (!forceRefresh && rtssCache && Date.now() - rtssCache.at < RTSS_DETECT_CACHE_TTL_MS) {
+    return { ...rtssCache.value }
   }
   const candidates: string[] = []
   const seen = new Set<string>()
@@ -106,26 +114,32 @@ export async function detectRtssInstallation(): Promise<RtssInstallation> {
     }
   }
 
-  for (const probe of RTSS_REGISTRY_PROBES) {
-    const value = await queryRegistryValue(probe.key, probe.value)
-    pushCandidate(value)
-  }
-  for (const dir of standardRtssDirectories()) {
-    pushCandidate(dir)
-  }
+  const registryValues = await Promise.all(
+    RTSS_REGISTRY_PROBES.map((probe) => queryRegistryValue(probe.key, probe.value))
+  )
+  for (const value of registryValues) pushCandidate(value)
+  for (const dir of standardRtssDirectories()) pushCandidate(dir)
 
+  let result: RtssInstallation = {
+    installed: false,
+    installDir: null,
+    profilesDir: null,
+    hooksDllPath: null
+  }
   for (const dir of candidates) {
     if (existsSync(winPath.join(dir, 'RTSS.exe'))) {
       const hooks = winPath.join(dir, 'RTSSHooks64.dll')
-      return {
+      result = {
         installed: true,
         installDir: dir,
         profilesDir: winPath.join(dir, 'Profiles'),
         hooksDllPath: existsSync(hooks) ? hooks : null
       }
+      break
     }
   }
-  return { installed: false, installDir: null, profilesDir: null, hooksDllPath: null }
+  rtssCache = { at: Date.now(), value: result }
+  return { ...result }
 }
 
 /**
@@ -152,7 +166,8 @@ export function prepareRtssBackupAndPatch(input: {
     if (raw.length > MAX_RTSS_CFG_BYTES) {
       throw new Error(`RTSS profile exceeds size cap (${raw.length} bytes)`)
     }
-    originalContent = raw.toString('utf8')
+    // latin1 preserves every raw byte 0x00..0xFF losslessly for Windows-1252/ANSI .cfg files.
+    originalContent = raw.toString('latin1')
     mkdirSync(input.backupDir, { recursive: true })
     backupPath = join(input.backupDir, `${safeExe}.cfg.bak`)
     writeFileSync(backupPath, raw, { mode: 0o600, flush: true })
@@ -172,7 +187,7 @@ export function prepareRtssBackupAndPatch(input: {
     mkdirSync(profilesDir, { recursive: true })
     const tmp = `${profilePath}.mt3k.tmp`
     try {
-      writeFileSync(tmp, patched, { encoding: 'utf8', flush: true })
+      writeFileSync(tmp, patched, { encoding: 'latin1', flush: true })
       renameSync(tmp, profilePath)
     } catch {
       try {
@@ -180,7 +195,7 @@ export function prepareRtssBackupAndPatch(input: {
       } catch {
         // Ignore cleanup failure before fallback direct write.
       }
-      writeFileSync(profilePath, patched, { encoding: 'utf8', flush: true })
+      writeFileSync(profilePath, patched, { encoding: 'latin1', flush: true })
     }
   }
 
@@ -262,35 +277,35 @@ if (-not [Mt3kRtssReload]::Reload('${escaped}')) { exit 2 }
 `
 }
 
-export function reloadRtssProfilesAsync(rtssDir: string): Promise<boolean> {
-  if (process.platform !== 'win32') return Promise.resolve(false)
+export function reloadRtssProfilesAsync(rtssDir: string): Promise<RtssReloadResult> {
+  if (process.platform !== 'win32') return Promise.resolve('missing-dll')
   const hooksDllPath = winPath.join(rtssDir, 'RTSSHooks64.dll')
-  if (!existsSync(hooksDllPath)) return Promise.resolve(false)
+  if (!existsSync(hooksDllPath)) return Promise.resolve('missing-dll')
   const encoded = Buffer.from(buildRtssReloadScript(hooksDllPath), 'utf16le').toString('base64')
   return new Promise((resolve) => {
     execFile(
       WINDOWS_POWERSHELL_PATH,
       ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
-      { windowsHide: true, timeout: 3_000 },
-      (error) => resolve(!error)
+      { windowsHide: true, timeout: 6_000 },
+      (error) => resolve(error ? 'failed' : 'ok')
     )
   })
 }
 
-export function reloadRtssProfilesSync(rtssDir: string): boolean {
-  if (process.platform !== 'win32') return false
+export function reloadRtssProfilesSync(rtssDir: string): RtssReloadResult {
+  if (process.platform !== 'win32') return 'missing-dll'
   const hooksDllPath = winPath.join(rtssDir, 'RTSSHooks64.dll')
-  if (!existsSync(hooksDllPath)) return false
+  if (!existsSync(hooksDllPath)) return 'missing-dll'
   const encoded = Buffer.from(buildRtssReloadScript(hooksDllPath), 'utf16le').toString('base64')
   try {
     execFileSync(
       WINDOWS_POWERSHELL_PATH,
       ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
-      { windowsHide: true, timeout: 2_000 }
+      { windowsHide: true, timeout: 4_500 }
     )
-    return true
+    return 'ok'
   } catch {
-    return false
+    return 'failed'
   }
 }
 

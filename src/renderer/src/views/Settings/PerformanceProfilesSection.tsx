@@ -43,21 +43,53 @@ export function PerformanceProfilesSection({
 }): JSX.Element | null {
   const t = useT()
   const [status, setStatus] = useState<PerformanceSystemStatus | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const enabled = settings?.performanceProfilesEnabled === true
 
   const refresh = (force = false): void => {
     setBusy(true)
+    setLoadFailed(false)
     void window.api.performanceProfiles
       .status(force)
-      .then(setStatus)
-      .catch(() => setStatus(null))
+      .then((next) => {
+        setStatus(next)
+        setLoadFailed(false)
+      })
+      .catch(() => {
+        setStatus(null)
+        setLoadFailed(true)
+      })
       .finally(() => setBusy(false))
   }
 
   useEffect(() => {
     refresh(false)
   }, [])
+
+  if (loadFailed) {
+    return (
+      <SettingsSection
+        id="performance-profiles"
+        icon={Gauge}
+        title={t('performanceProfiles.title')}
+        description={t('performanceProfiles.body')}
+      >
+        <div className="space-y-3">
+          <p role="alert" className="flex items-start gap-2 text-sm text-amber-200">
+            <CircleAlert size={16} className="mt-0.5 shrink-0" />
+            {t('performanceProfiles.loadError')}
+          </p>
+          <FocusableButton type="button" variant="ghost" disabled={busy} onClick={() => refresh(true)}>
+            <span className="flex items-center gap-2">
+              <RefreshCw size={15} className={busy ? 'animate-spin' : ''} />
+              {t('performanceProfiles.refresh')}
+            </span>
+          </FocusableButton>
+        </div>
+      </SettingsSection>
+    )
+  }
 
   if (!status?.supported) return null
 

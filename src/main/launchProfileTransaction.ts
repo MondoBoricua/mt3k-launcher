@@ -123,10 +123,18 @@ export class LaunchProfileTransaction {
   /**
    * Apply Windows power overlay and/or RTSS framerate limit inside the same durable journal.
    * Failures are logged and emitted as warnings without throwing so the game still launches.
+   * If a previous performance journal entry is still retained, its true original `previousGuid`
+   * is preserved (never overwritten by an intermediate value), and a retained RTSS entry is not
+   * clobbered by another launch.
    */
   applyPerformance(plan: PerformanceApplyPlan): PerformanceApplyResult {
-    if (this.pending) return { appliedPower: false, appliedRtss: false }
     if (!plan.powerOverlay && !plan.rtss) return { appliedPower: false, appliedRtss: false }
+    if (this.pending) {
+      this.log('warn', 'Skipping performance profile while display confirmation is pending')
+      if (plan.powerOverlay) this.deps.emit({ kind: 'perf-warning', reason: 'power-apply-failed' })
+      if (plan.rtss) this.deps.emit({ kind: 'perf-warning', reason: 'rtss-apply-failed' })
+      return { appliedPower: false, appliedRtss: false }
+    }
 
     const existingDisplay =
       this.journal?.previous && this.journal?.applied
@@ -134,18 +142,37 @@ export class LaunchProfileTransaction {
         : null
     const existingPerf = this.journal?.performance
 
+    // Refuse clobbering an un-restored RTSS journal entry so its backup/file is never orphaned.
+    let effectiveRtssPlan = plan.rtss
+    if (effectiveRtssPlan && existingPerf?.rtss) {
+      this.log(
+        'warn',
+        `Skipping RTSS FPS limit for ${effectiveRtssPlan.entry.exeName}: previous RTSS restore for ${existingPerf.rtss.exeName} is still pending`
+      )
+      this.deps.emit({ kind: 'perf-warning', reason: 'rtss-apply-failed' })
+      effectiveRtssPlan = undefined
+    }
+
+    if (!plan.powerOverlay && !effectiveRtssPlan) {
+      return { appliedPower: false, appliedRtss: false }
+    }
+
+    // Always preserve the true original previousGuid if a prior power overlay entry was retained.
+    const preservedPowerPreviousGuid =
+      existingPerf?.powerOverlay?.previousGuid ?? plan.powerOverlay?.previousGuid
+
     const plannedPerf: PerformanceRestoreJournal = {
       ...(existingPerf?.powerOverlay ? { powerOverlay: existingPerf.powerOverlay } : {}),
       ...(existingPerf?.rtss ? { rtss: existingPerf.rtss } : {}),
-      ...(plan.powerOverlay
+      ...(plan.powerOverlay && preservedPowerPreviousGuid
         ? {
             powerOverlay: {
-              previousGuid: plan.powerOverlay.previousGuid,
+              previousGuid: preservedPowerPreviousGuid,
               appliedGuid: plan.powerOverlay.appliedGuid
             }
           }
         : {}),
-      ...(plan.rtss ? { rtss: { ...plan.rtss.entry } } : {})
+      ...(effectiveRtssPlan ? { rtss: { ...effectiveRtssPlan.entry } } : {})
     }
 
     const candidateJournal = buildJournal(existingDisplay, plannedPerf)
@@ -157,7 +184,7 @@ export class LaunchProfileTransaction {
     } catch (error) {
       this.log('warn', 'Performance journal write failed', error)
       if (plan.powerOverlay) this.deps.emit({ kind: 'perf-warning', reason: 'power-apply-failed' })
-      if (plan.rtss) this.deps.emit({ kind: 'perf-warning', reason: 'rtss-apply-failed' })
+      if (effectiveRtssPlan) this.deps.emit({ kind: 'perf-warning', reason: 'rtss-apply-failed' })
       return { appliedPower: false, appliedRtss: false }
     }
 
@@ -168,12 +195,12 @@ export class LaunchProfileTransaction {
       ...(existingPerf?.rtss ? { rtss: existingPerf.rtss } : {})
     }
 
-    if (plan.powerOverlay) {
+    if (plan.powerOverlay && preservedPowerPreviousGuid) {
       try {
         plan.powerOverlay.apply()
         appliedPower = true
         finalPerf.powerOverlay = {
-          previousGuid: plan.powerOverlay.previousGuid,
+          previousGuid: preservedPowerPreviousGuid,
           appliedGuid: plan.powerOverlay.appliedGuid
         }
       } catch (error) {
@@ -182,11 +209,11 @@ export class LaunchProfileTransaction {
       }
     }
 
-    if (plan.rtss) {
+    if (effectiveRtssPlan) {
       try {
-        plan.rtss.apply()
+        effectiveRtssPlan.apply()
         appliedRtss = true
-        finalPerf.rtss = { ...plan.rtss.entry }
+        finalPerf.rtss = { ...effectiveRtssPlan.entry }
       } catch (error) {
         this.log('warn', 'RTSS profile apply failed', error)
         this.deps.emit({ kind: 'perf-warning', reason: 'rtss-apply-failed' })
@@ -195,7 +222,7 @@ export class LaunchProfileTransaction {
 
     // Reconcile disk journal if any planned step failed before taking effect.
     const changedFromPlanned =
-      Boolean(plan.powerOverlay) !== appliedPower || Boolean(plan.rtss) !== appliedRtss
+      Boolean(plan.powerOverlay) !== appliedPower || Boolean(effectiveRtssPlan) !== appliedRtss
     if (changedFromPlanned) {
       const reconciled = buildJournal(existingDisplay, finalPerf)
       try {

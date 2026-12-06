@@ -16,7 +16,8 @@ const PERF_WARNING_KEYS: Record<PerformanceWarningReason, TranslationKey> = {
   'rtss-missing': 'performanceProfiles.warn.rtssMissing',
   'rtss-no-exe': 'performanceProfiles.warn.rtssNoExe',
   'rtss-apply-failed': 'performanceProfiles.warn.rtssApply',
-  'rtss-restore-failed': 'performanceProfiles.warn.rtssRestore'
+  'rtss-restore-failed': 'performanceProfiles.warn.rtssRestore',
+  'rtss-reload-failed': 'performanceProfiles.warn.rtssReload'
 }
 import type { TranslationKey } from '@renderer/i18n/translations'
 import { notify } from './notificationStore'

@@ -243,6 +243,7 @@ export const english = {
     "performanceProfiles.warn.rtssNoExe": "Could not identify the game’s executable for RTSS; launched without an FPS limit.",
     "performanceProfiles.warn.rtssApply": "Could not update the RTSS FPS profile; the game launched without an FPS limit.",
     "performanceProfiles.warn.rtssRestore": "Could not restore the RTSS profile after the game exited. MT3K Launcher will retry on next startup.",
+    "performanceProfiles.warn.rtssReload": "RTSS did not confirm reloading profiles in time. MT3K Launcher will retry on next startup.",
     'settings.textSize.title': "Text size",
     'settings.textSize.body': "Enlarge text throughout MT3K Launcher",
     'settings.textSize.label': "Text scale",

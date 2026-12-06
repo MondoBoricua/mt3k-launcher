@@ -12,6 +12,7 @@ import {
   detectExternalPowerManager,
   detectPerformanceContext,
   guidToWindowsBytes,
+  hasAnyPerformanceProfile,
   isNoopPerformanceProfile,
   isPerformanceProfile,
   isPerformanceRestoreJournal,
@@ -188,6 +189,11 @@ assert.equal(isPerformanceProfile({ powerMode: 'performance', fpsLimit: 60 }), t
 assert.equal(isPerformanceProfile({ powerMode: 'unchanged', fpsLimit: null }), true)
 assert.equal(isNoopPerformanceProfile({ powerMode: 'unchanged', fpsLimit: null }), true)
 assert.equal(isNoopPerformanceProfile({ powerMode: 'balanced', fpsLimit: null }), false)
+assert.equal(hasAnyPerformanceProfile(undefined), false)
+assert.equal(hasAnyPerformanceProfile({}), false)
+assert.equal(hasAnyPerformanceProfile({ handheld: { powerMode: 'unchanged', fpsLimit: null } }), false)
+assert.equal(hasAnyPerformanceProfile({ egpu: { powerMode: 'performance', fpsLimit: null } }), true)
+assert.equal(hasAnyPerformanceProfile({ dock: { powerMode: 'unchanged', fpsLimit: 60 } }), true)
 assert.equal(isPerformanceProfile({ powerMode: 'turbo', fpsLimit: 60 }), false)
 assert.equal(isPerformanceProfile({ powerMode: 'balanced', fpsLimit: 10 }), false)
 assert.equal(isPerformanceProfile({ powerMode: 'balanced', fpsLimit: 60, extra: 1 }), false)
@@ -258,6 +264,9 @@ const addedSection = patchRtssProfileLimit(osdOnlyCfg, 120)
 assert.equal(parseRtssProfileLimit(addedSection), 120)
 assert.ok(addedSection.startsWith('[OSD]\r\nEnableOSD=1\r\n'))
 
+// BAJO-1: input WITHOUT trailing newline keeps exact no-trailing-newline shape
+assert.equal(patchRtssProfileLimit('[Framerate]\nLimit=0', 45), '[Framerate]\nLimit=45')
+
 // 5. Real disk RTSS backup -> journal -> patch -> restore + journal validation.
 const tempDir = mkdtempSync(join(tmpdir(), 'perf-profiles-'))
 try {
@@ -320,6 +329,24 @@ try {
   assert.equal(parseRtssProfileLimit(readFileSync(newProfilePath, 'utf8')), 90)
   restoreRtssProfileFile(preparedB.entry)
   assert.equal(existsSync(newProfilePath), false, 'newly created RTSS profile removed on restore')
+
+  // Case C (BAJO-6): Latin-1 / Windows-1252 bytes in existing .cfg are preserved losslessly during patch & restore
+  const ansiPath = join(profilesDir, 'AnsiGame.exe.cfg')
+  const ansiOriginal = Buffer.from('[OSD]\r\n; caf\xe9 espa\xf1ol\r\n[Framerate]\r\nLimit=0\r\n', 'latin1')
+  writeFileSync(ansiPath, ansiOriginal)
+  const preparedC = prepareRtssBackupAndPatch({
+    rtssDir,
+    exeName: 'AnsiGame.exe',
+    limit: 60,
+    backupDir
+  })
+  preparedC.apply()
+  const ansiPatched = readFileSync(ansiPath)
+  assert.equal(ansiPatched.includes(Buffer.from([0x63, 0x61, 0x66, 0xe9])), true, 'non-UTF-8 byte 0xE9 preserved')
+  assert.equal(ansiPatched.includes(Buffer.from([0x65, 0x73, 0x70, 0x61, 0xf1, 0x6f, 0x6c])), true, 'non-UTF-8 byte 0xF1 preserved')
+  assert.equal(parseRtssProfileLimit(ansiPatched.toString('latin1')), 60)
+  restoreRtssProfileFile(preparedC.entry)
+  assert.deepEqual(readFileSync(ansiPath), ansiOriginal, 'ANSI file restored byte-for-byte')
 
   // Reject malformed performance journals.
   assert.equal(isRestoreJournal({ version: 1, performance: {} }), false)
@@ -510,6 +537,84 @@ assert.equal(toggleOff.tx.hasPerformanceJournal(), false)
 assert.equal(toggleOff.tx.hasDisplayJournal(), true)
 assert.equal(toggleOff.tx.restore('all'), true)
 assert.equal(toggleOff.disk(), null)
+
+// 6f. ALTO-1 regression: stacked performance apply after a failed restore must preserve true original previousGuid
+const stacked = perfHarness()
+// Game A: Balanced -> Performance
+stacked.tx.applyPerformance({
+  powerOverlay: {
+    previousGuid: POWER_OVERLAY_GUIDS.balanced,
+    appliedGuid: POWER_OVERLAY_GUIDS.performance,
+    apply: () => stacked.powerHistory.push(POWER_OVERLAY_GUIDS.performance)
+  }
+})
+// Restore fails -> journal retained with previousGuid=balanced, appliedGuid=performance
+stacked.setFailPowerRestore(true)
+assert.equal(stacked.tx.restore('all'), false)
+assert.equal(stacked.disk()?.performance?.powerOverlay?.previousGuid, POWER_OVERLAY_GUIDS.balanced)
+
+// Game B launches while journal is still retained: current overlay read as Performance -> Efficiency
+stacked.setFailPowerRestore(false)
+stacked.tx.applyPerformance({
+  powerOverlay: {
+    previousGuid: POWER_OVERLAY_GUIDS.performance,
+    appliedGuid: POWER_OVERLAY_GUIDS.efficiency,
+    apply: () => stacked.powerHistory.push(POWER_OVERLAY_GUIDS.efficiency)
+  }
+})
+assert.equal(
+  stacked.disk()?.performance?.powerOverlay?.previousGuid,
+  POWER_OVERLAY_GUIDS.balanced,
+  'stacked apply must preserve original previousGuid (Balanced), never overwrite with intermediate Performance'
+)
+assert.equal(stacked.tx.restore('all'), true)
+assert.equal(
+  stacked.powerHistory[stacked.powerHistory.length - 1],
+  POWER_OVERLAY_GUIDS.balanced,
+  'final restore must return to true original Balanced GUID'
+)
+assert.equal(stacked.disk(), null)
+
+// 6g. ALTO-1 (RTSS): retained RTSS journal entry must not be clobbered by another launch
+const stackedRtss = perfHarness()
+stackedRtss.setDisk({
+  version: 1,
+  performance: { rtss: sampleRtssEntry }
+})
+assert.equal(stackedRtss.tx.recover(), true) // clear first to test live retained failure
+const otherRtssEntry: RtssRestoreEntry = {
+  ...sampleRtssEntry,
+  exeName: 'OtherGame.exe',
+  profilePath: 'C:\\Program Files (x86)\\RivaTuner Statistics Server\\Profiles\\OtherGame.exe.cfg'
+}
+stackedRtss.tx.applyPerformance({
+  rtss: { entry: sampleRtssEntry, apply: () => undefined }
+})
+let otherApplied = false
+const clobberAttempt = stackedRtss.tx.applyPerformance({
+  rtss: { entry: otherRtssEntry, apply: () => { otherApplied = true } }
+})
+assert.equal(clobberAttempt.appliedRtss, false)
+assert.equal(otherApplied, false, 'pending RTSS entry must not be clobbered')
+assert.equal(stackedRtss.disk()?.performance?.rtss?.exeName, 'Game.exe')
+assert.ok(stackedRtss.events.some((e) => e.kind === 'perf-warning' && e.reason === 'rtss-apply-failed'))
+assert.equal(stackedRtss.tx.restore('all'), true)
+assert.equal(stackedRtss.disk(), null)
+
+// 6h. BAJO-7: applyPerformance during pending display confirmation emits warning instead of silent skip
+const duringConfirm = perfHarness()
+const confirmPendingLaunch = duringConfirm.tx.begin(prevDisplay, nextDisplay)
+const skipped = duringConfirm.tx.applyPerformance({
+  powerOverlay: {
+    previousGuid: POWER_OVERLAY_GUIDS.balanced,
+    appliedGuid: POWER_OVERLAY_GUIDS.performance,
+    apply: () => duringConfirm.powerHistory.push(POWER_OVERLAY_GUIDS.performance)
+  }
+})
+assert.deepEqual(skipped, { appliedPower: false, appliedRtss: false })
+assert.ok(duringConfirm.events.some((e) => e.kind === 'perf-warning' && e.reason === 'power-apply-failed'))
+duringConfirm.tx.restore('all')
+await confirmPendingLaunch
 
 // 7. External power manager conflict detection (Ally X real fixtures: Winhanced, ASUS Armoury Crate, Handheld Companion).
 const allyWinhancedScheme = parsePowerCfgActiveScheme(

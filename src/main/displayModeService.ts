@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { win32 as winPath } from 'node:path'
 import koffi from 'koffi'
+import { diagnosticLog } from './diagnosticLogStartup'
 import {
   isProfile,
   type DisplaySnapshot,
@@ -96,7 +97,9 @@ export async function listVideoAdapters(forceRefresh = false): Promise<VideoAdap
     adapterCache = { at: Date.now(), adapters }
     return adapters.map((item) => ({ ...item }))
   } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
     console.warn('[launch-profiles] Could not enumerate video adapters:', error)
+    void diagnosticLog.write('warn', `[launch-profiles] Could not enumerate video adapters: ${detail}`)
     return adapterCache ? adapterCache.adapters.map((item) => ({ ...item })) : []
   }
 }
