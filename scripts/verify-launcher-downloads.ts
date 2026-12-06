@@ -278,7 +278,7 @@ assert.deepEqual(libraryRefreshes[2], ['ubisoft:*'])
 libraryRefreshScheduler.handleWindowBlurred(20_000)
 assert.equal(libraryRefreshScheduler.handleWindowFocused(35_000), true)
 await new Promise((resolve) => setTimeout(resolve, 10))
-assert.deepEqual(libraryRefreshes[3], ['ea:*', 'gog:*', 'ubisoft:*'])
+assert.deepEqual(libraryRefreshes[3], ['amazon:*', 'ea:*', 'gog:*', 'ubisoft:*'])
 
 libraryRefreshScheduler.handleWindowBlurred(40_000)
 assert.equal(libraryRefreshScheduler.handleWindowFocused(55_000, false), false)
