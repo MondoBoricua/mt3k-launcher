@@ -892,6 +892,7 @@ export function SettingsView(): JSX.Element {
     } catch {
       notify({
         tone: 'error',
+        force: true,
         titleKey: 'settings.account.title',
         messageKey: 'settings.libraryStatus.amazonEnableError'
       })
