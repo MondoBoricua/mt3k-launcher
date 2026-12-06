@@ -99,6 +99,8 @@ const defaults: OrbitSettings = {
   hardwareControlHoldSeconds: 2,
   // El menú de pausa nace apagado: sin toggle no hay UDP ni cambios al cfg.
   retroPauseMenuEnabled: false,
+  // El backlog nace apagado: sin interruptor no hay vista, estados ni editor de tiempo.
+  backlogEnabled: false,
   guestModeEnabled: false
 }
 
@@ -135,6 +137,9 @@ export function publicSettingsSnapshot(): OrbitSettings {
   snapshot.oledCareIdleMinutes = normalizeOledCareIdleMinutes(snapshot.oledCareIdleMinutes)
   snapshot.oledCareMode = normalizeOledCareMode(snapshot.oledCareMode)
   snapshot.captureShelfEnabled = snapshot.captureShelfEnabled === true
+  // El backlog es solo una función local de biblioteca: nace apagada y no
+  // depende de la plataforma.
+  snapshot.backlogEnabled = snapshot.backlogEnabled === true
   // Lossless Scaling is Windows-only: elsewhere the feature reads as off everywhere.
   snapshot.losslessScalingEnabled =
     process.platform === 'win32' && snapshot.losslessScalingEnabled === true

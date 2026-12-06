@@ -572,6 +572,8 @@ export interface OrbitSettings {
   saveBackupDirectory?: string
   /** Menú de pausa de RetroArch. Apagado: no se toca el cfg ni se abre el menú. */
   retroPauseMenuEnabled?: boolean
+  /** Backlog y estados de progreso. Apagado: la biblioteca no muestra la vista ni los editores. */
+  backlogEnabled?: boolean
   /** Guest / kid mode. Off by default; only the guest-mode IPC may change these keys. */
   guestModeEnabled?: boolean
   /** scrypt hash + salt of the guest PIN. Never leaves the main process. */
@@ -1223,6 +1225,10 @@ export interface GameMetadataUpdateInput {
   metadata?: GameMetadataOverrides
   /** Restores every provider value before applying this payload's patches. */
   resetAll?: boolean
+  /** Omit to keep; null removes the local progress status. */
+  backlogStatus?: import('./gameBacklog').GameBacklogStatus | null
+  /** Manual playtime total in seconds; null returns to the automatic total. */
+  manualPlaytimeSeconds?: number | null
 }
 
 export interface GameMetadataSyncResult {
@@ -1481,6 +1487,14 @@ export interface LibraryGame {
   playtimeSeconds?: number
   /** Compatibility/aggregate value derived from `playtimeSeconds`. */
   playtimeMinutes?: number
+  /** Manual total that replaces the displayed playtime; the automatic record keeps running. */
+  manualPlaytimeSeconds?: number
+  /** Automatic total, exposed only while a manual playtime value is active. */
+  automaticPlaytimeSeconds?: number
+  /** Local progress status set from the game panel; provider refreshes never touch it. */
+  backlogStatus?: import('./gameBacklog').GameBacklogStatus
+  /** When the current progress status was last set (epoch ms). */
+  backlogStatusAt?: number
   lastPlayedTimestamp?: number
   lastStartedAt?: number
   /** Separate Home continuation history; canonical game identity and playtime stay shared. */

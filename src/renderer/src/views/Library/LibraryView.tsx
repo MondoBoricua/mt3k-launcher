@@ -12,6 +12,7 @@ import {
   FolderOpen,
   FolderPlus,
   Gamepad2,
+  Bookmark,
   LayoutGrid,
   Loader2,
   Plus,
@@ -29,13 +30,17 @@ import { useBackHandler } from '@renderer/hooks/useBackHandler'
 import { useLibraryStore } from '@renderer/state/libraryStore'
 import {
   ALL_LIBRARY_CATEGORIES,
-  LIBRARY_SOURCE_ORDER,
   collectionIdFromLibrarySource,
   collectionLibrarySource,
   useLibraryFilterStore,
+  visibleLibrarySources,
   type LibrarySortOrder,
   type LibrarySource
 } from '@renderer/state/libraryFilterStore'
+import {
+  compareBacklogGames,
+  isBacklogGame
+} from '@shared/gameBacklog'
 import { useAuthStore } from '@renderer/state/authStore'
 import { useEpicAuthStore } from '@renderer/state/epicAuthStore'
 import { usePlayStationStore } from '@renderer/state/playstationStore'
@@ -136,7 +141,14 @@ function LibrarySourceMark({
     )
   }
 
-  const Icon = source === 'favorites' ? Star : source === 'all' ? LayoutGrid : Folder
+  const Icon =
+    source === 'favorites'
+      ? Star
+      : source === 'backlog'
+        ? Bookmark
+        : source === 'all'
+          ? LayoutGrid
+          : Folder
   return (
     <span
       aria-hidden="true"
@@ -207,6 +219,9 @@ function compareLibraryGames(
   sortOrder: LibrarySortOrder,
   collator: Intl.Collator
 ): number {
+  if (sortOrder === 'backlog-added' || sortOrder === 'estimated-time') {
+    return compareBacklogGames(left, right, sortOrder, collator)
+  }
   if (sortOrder === 'installed-first') {
     const installedDifference = Number(right.installed) - Number(left.installed)
     if (installedDifference !== 0) return installedDifference
@@ -248,6 +263,7 @@ export function LibraryView(): JSX.Element {
   const language = usePreferencesStore((s) => s.language)
   const showSteamSharedGames = usePreferencesStore((s) => s.showSteamSharedGames)
   const setShowSteamSharedGames = usePreferencesStore((s) => s.setShowSteamSharedGames)
+  const backlogEnabled = usePreferencesStore((s) => s.backlogEnabled)
   const geForceNowSnapshot = useGeForceNowStore((s) => s.snapshot)
   const cloudGamingUnlocked = useOrbitPlusStore((s) => s.hasFeature('cloud-gaming'))
   const nextGamePickerUnlocked = useOrbitPlusStore((s) => s.hasFeature('next-game-picker'))
@@ -292,13 +308,24 @@ export function LibraryView(): JSX.Element {
   const revealUnlockTimerRef = useRef<ReturnType<typeof setTimeout>>()
   const t = useT()
   const captureShelfEnabled = usePreferencesStore((s) => s.captureShelfEnabled)
-  const sortOptions: LibrarySelectOption<LibrarySortOrder>[] = [
-    { value: 'installed-first', label: t('library.sort.installedFirst') },
-    { value: 'title-ascending', label: t('library.sort.titleAscending') },
-    { value: 'title-descending', label: t('library.sort.titleDescending') },
-    { value: 'recently-played', label: t('library.sort.recentlyPlayed') },
-    { value: 'most-played', label: t('library.sort.mostPlayed') }
-  ]
+  const isBacklogSource = source === 'backlog'
+  const sortOptions: LibrarySelectOption<LibrarySortOrder>[] = isBacklogSource
+    ? [
+        { value: 'backlog-added', label: t('library.sort.backlogAdded') },
+        { value: 'estimated-time', label: t('library.sort.estimatedTime') },
+        { value: 'recently-played', label: t('library.sort.recentlyPlayed') }
+      ]
+    : [
+        { value: 'installed-first', label: t('library.sort.installedFirst') },
+        { value: 'title-ascending', label: t('library.sort.titleAscending') },
+        { value: 'title-descending', label: t('library.sort.titleDescending') },
+        { value: 'recently-played', label: t('library.sort.recentlyPlayed') },
+        { value: 'most-played', label: t('library.sort.mostPlayed') }
+      ]
+  const librarySources = useMemo(
+    () => visibleLibrarySources(backlogEnabled),
+    [backlogEnabled]
+  )
   const titleCollator = useMemo(
     () => new Intl.Collator(language, { numeric: true, sensitivity: 'base' }),
     [language]
@@ -514,6 +541,7 @@ export function LibraryView(): JSX.Element {
     () => ({
       favorites: visibleAvailableGames.filter((game) => favoriteIds.has(game.id)).length,
       all: visibleGames.length,
+      backlog: visibleAvailableGames.filter(isBacklogGame).length,
       'geforce-now': geForceNowGames.length,
       steam: visibleProviderGames.filter((game) => game.provider === 'steam').length,
       epic: visibleProviderGames.filter((game) => game.provider === 'epic').length,
@@ -536,11 +564,13 @@ export function LibraryView(): JSX.Element {
         ? visibleAvailableGames.filter((game) => collectionIds.has(game.id))
         : source === 'all'
           ? visibleGames
-          : source === 'geforce-now'
-            ? geForceNowGames
-            : source === 'retro' && activeRetroSystem
-              ? retroGames.filter((game) => game.retro?.systemId === activeRetroSystem)
-              : visibleProviderGames.filter((game) => game.provider === source)
+          : source === 'backlog'
+            ? visibleAvailableGames.filter(isBacklogGame)
+            : source === 'geforce-now'
+              ? geForceNowGames
+              : source === 'retro' && activeRetroSystem
+                ? retroGames.filter((game) => game.retro?.systemId === activeRetroSystem)
+                : visibleProviderGames.filter((game) => game.provider === source)
   }, [
     activeCollection,
     activeRetroSystem,
@@ -641,6 +671,12 @@ export function LibraryView(): JSX.Element {
   useEffect(() => {
     if (source !== 'retro' && activeRetroSystem !== null) setActiveRetroSystem(null)
   }, [activeRetroSystem, source])
+
+  // Switching the backlog feature off while its view is open falls back to the
+  // full library instead of leaving an unreachable source selected.
+  useEffect(() => {
+    if (!backlogEnabled && source === 'backlog') setSource('all')
+  }, [backlogEnabled, setSource, source])
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
@@ -760,6 +796,7 @@ export function LibraryView(): JSX.Element {
 
   function sourceLabel(value: LibrarySource): string {
     if (value === 'favorites') return t('library.source.favorites')
+    if (value === 'backlog') return t('library.source.backlog')
     if (value === 'geforce-now') return t('library.source.geforceNow')
     if (value === 'steam') return t('library.source.steam')
     if (value === 'epic') return t('library.source.epic')
@@ -802,7 +839,7 @@ export function LibraryView(): JSX.Element {
             ref={sourceStripRef}
             className="scrollbar-none flex h-full min-w-0 items-center gap-1 overflow-x-auto overscroll-x-contain px-0.5 py-1"
           >
-            {LIBRARY_SOURCE_ORDER.map((value) => {
+            {librarySources.map((value) => {
               const active = source === value
               const label = sourceLabel(value)
               const count = sourceCounts[value as keyof typeof sourceCounts] ?? 0
@@ -1349,7 +1386,9 @@ export function LibraryView(): JSX.Element {
                     ? t('library.filters.empty')
                     : source === 'favorites'
                       ? t('library.favorites.empty')
-                      : activeCollection
+                      : source === 'backlog'
+                        ? t('library.backlog.empty')
+                        : activeCollection
                         ? t('library.collection.empty')
                         : source === 'local'
                             ? t('customGame.empty')

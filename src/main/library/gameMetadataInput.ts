@@ -6,6 +6,11 @@ import {
   type GamePlatform,
   type GameSystemRequirements
 } from '../../shared/ipc'
+import {
+  MAX_MANUAL_PLAYTIME_SECONDS,
+  normalizeGameBacklogStatus,
+  type GameBacklogStatus
+} from '../../shared/gameBacklog'
 import { safeExternalHttpsUrl } from '../../shared/externalUrl'
 import { youtubeVideoIdFromUrl } from '../../shared/gameTitleMusic'
 
@@ -135,6 +140,30 @@ export function validateGameMetadataUpdate(value: unknown): GameMetadataUpdateIn
     if (name === null && input.name !== null) throw new Error('Game name cannot be empty')
   }
 
+  let backlogStatus: GameBacklogStatus | null | undefined
+  if (Object.hasOwn(input, 'backlogStatus')) {
+    if (input.backlogStatus === null) backlogStatus = null
+    else {
+      backlogStatus = normalizeGameBacklogStatus(input.backlogStatus)
+      if (!backlogStatus) throw new Error('Invalid backlog status')
+    }
+  }
+
+  let manualPlaytimeSeconds: number | null | undefined
+  if (Object.hasOwn(input, 'manualPlaytimeSeconds')) {
+    if (input.manualPlaytimeSeconds === null) manualPlaytimeSeconds = null
+    else if (
+      typeof input.manualPlaytimeSeconds !== 'number' ||
+      !Number.isInteger(input.manualPlaytimeSeconds) ||
+      input.manualPlaytimeSeconds < 0 ||
+      input.manualPlaytimeSeconds > MAX_MANUAL_PLAYTIME_SECONDS
+    ) {
+      throw new Error('Invalid manual playtime')
+    } else {
+      manualPlaytimeSeconds = input.manualPlaytimeSeconds
+    }
+  }
+
   let metadata: GameMetadataOverrides | undefined
   if (input.metadata !== undefined) {
     const source = record(input.metadata, 'game metadata overrides')
@@ -190,6 +219,8 @@ export function validateGameMetadataUpdate(value: unknown): GameMetadataUpdateIn
   if (name !== undefined) output.name = name
   if (metadata !== undefined) output.metadata = metadata
   if (input.resetAll === true) output.resetAll = true
+  if (backlogStatus !== undefined) output.backlogStatus = backlogStatus
+  if (manualPlaytimeSeconds !== undefined) output.manualPlaytimeSeconds = manualPlaytimeSeconds
   return output
 }
 

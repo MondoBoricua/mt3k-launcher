@@ -698,6 +698,7 @@ export function SettingsView(): JSX.Element {
     audioPreset,
     customUiAudioCues,
     showStoreTab,
+    backlogEnabled,
     showFriendsHub,
     showHomeBanners,
     showAchievements,
@@ -743,6 +744,7 @@ export function SettingsView(): JSX.Element {
     selectCustomUiAudioCue,
     clearCustomUiAudioCue,
     setShowStoreTab,
+    setBacklogEnabled,
     setShowFriendsHub,
     setShowHomeBanners,
     setShowAchievements,
@@ -2208,6 +2210,15 @@ export function SettingsView(): JSX.Element {
                   description={t('settings.section.visibilityBody')}
                 >
                   <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                    <SettingsToggle
+                      id="backlogEnabled"
+                      active={backlogEnabled}
+                      title={t('settings.visibility.backlog')}
+                      description={t('settings.visibility.backlogBody')}
+                      defaultInactive
+                      onChange={(active) => void setBacklogEnabled(active)}
+                      t={t}
+                    />
                     <SettingsToggle
                       id="showStoreTab"
                       active={showStoreTab}

@@ -22,6 +22,7 @@ import {
   Pause,
   Play,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
@@ -72,6 +73,10 @@ import { canRequestGameInstall, canRequestGameUninstall } from '@shared/gameInst
 import { isActionAllowed, type GuestModeAction } from '@shared/guestModePolicy'
 import { isGuestModeActive, useGuestModeStore } from '@renderer/state/guestModeStore'
 import { clampLauncherProgress } from '@shared/launcherDownloads'
+import {
+  backlogStatusEntries
+} from '@renderer/lib/backlogStatusUi'
+import type { GameBacklogStatus } from '@shared/gameBacklog'
 import {
   AchievementOverviewSheet,
   type AchievementGuideUiState
@@ -126,6 +131,12 @@ const GUEST_GUARDED_MANAGE_ACTIONS: Record<string, GuestModeAction> = {
   'restore-backup': 'restore-backup',
   'fsr4-lite': 'edit-metadata',
   'fsr4-game-bar': 'edit-metadata'
+}
+
+/** Progress-status menu items are metadata edits, so guests cannot use them. */
+function guestGuardForAction(action: GameDetailActionMenuItem): GuestModeAction | undefined {
+  if (action.id.startsWith('backlog-status-')) return 'edit-metadata'
+  return GUEST_GUARDED_MANAGE_ACTIONS[action.id]
 }
 
 export function GameDetailPanel({ game }: Props): JSX.Element {
@@ -197,6 +208,10 @@ export function GameDetailPanel({ game }: Props): JSX.Element {
   const favoriteGameIds = useLibraryCollectionsStore((state) => state.favoriteGameIds)
   const toggleFavorite = useLibraryCollectionsStore((state) => state.toggleFavorite)
   const isFavorite = favoriteGameIds.includes(game.id)
+  const backlogEnabled = usePreferencesStore((state) => state.backlogEnabled)
+  const [statusBusy, setStatusBusy] = useState<GameBacklogStatus | 'clear' | null>(null)
+  const canEditProgress = isActionAllowed('edit-metadata', guestModeActive)
+  const currentBacklogStatus = backlogEnabled ? game.backlogStatus : undefined
   const geForceNowMatch = useGeForceNowStore((state) => state.matchesByGameId[game.id])
   const downloadCenterOpen = useDownloadStore((state) => state.centerOpen)
   const openDownloadCenter = useDownloadStore((state) => state.openCenter)
@@ -679,6 +694,26 @@ export function GameDetailPanel({ game }: Props): JSX.Element {
     }
   }
 
+  const handleSetBacklogStatus = async (
+    status: GameBacklogStatus | 'clear'
+  ): Promise<void> => {
+    if (!backlogEnabled || !canEditProgress || statusBusy) return
+    if (status === 'clear' && !currentBacklogStatus) return
+    if (status !== 'clear' && status === currentBacklogStatus) return
+    setStatusBusy(status)
+    try {
+      const snapshot = await window.api.library.metadata.update({
+        gameId: game.id,
+        backlogStatus: status === 'clear' ? null : status
+      })
+      useLibraryStore.getState().applySnapshot(snapshot)
+    } catch {
+      // The previous snapshot stays visible; the row keeps its old status.
+    } finally {
+      setStatusBusy(null)
+    }
+  }
+
   const closeLaunchOptions = (): void => {
     setLaunchOptionsOpen(false)
     requestAnimationFrame(() => focusElement(manageActionsRef.current))
@@ -750,6 +785,32 @@ export function GameDetailPanel({ game }: Props): JSX.Element {
       tone: isFavorite ? 'accent' : 'default',
       onSelect: () => void handleToggleFavorite()
     },
+    ...(backlogEnabled
+      ? [
+          ...backlogStatusEntries().map((entry, index) => ({
+            id: `backlog-status-${entry.status}`,
+            label: t(entry.labelKey),
+            icon: entry.icon,
+            checked: currentBacklogStatus === entry.status,
+            busy: statusBusy === entry.status,
+            disabled: !canEditProgress || Boolean(statusBusy),
+            separatorBefore: index === 0,
+            onSelect: () => void handleSetBacklogStatus(entry.status)
+          })),
+          ...(currentBacklogStatus
+            ? [
+                {
+                  id: 'backlog-status-clear',
+                  label: t('backlog.status.clear'),
+                  icon: RotateCcw,
+                  busy: statusBusy === 'clear',
+                  disabled: !canEditProgress || Boolean(statusBusy),
+                  onSelect: () => void handleSetBacklogStatus('clear')
+                }
+              ]
+            : [])
+        ]
+      : []),
     {
       id: 'collections',
       label: t('details.collections'),
@@ -880,7 +941,7 @@ export function GameDetailPanel({ game }: Props): JSX.Element {
   // Guest mode keeps launching; everything that edits, opens or removes
   // library data needs the owner (the main process rejects these too).
   const visibleManageActions = manageActions.filter((action) => {
-    const guarded = GUEST_GUARDED_MANAGE_ACTIONS[action.id]
+    const guarded = guestGuardForAction(action)
     return guarded === undefined || isActionAllowed(guarded, guestModeActive)
   })
 
@@ -1018,6 +1079,63 @@ export function GameDetailPanel({ game }: Props): JSX.Element {
                         </span>
                       )}
                     </div>
+
+                    {backlogEnabled && (
+                      <div
+                        role="group"
+                        aria-label={t('backlog.status.groupLabel')}
+                        className="mt-2.5 flex flex-wrap items-center gap-1.5"
+                      >
+                        {backlogStatusEntries().map((entry) => {
+                          const active = currentBacklogStatus === entry.status
+                          const busy = statusBusy === entry.status
+                          return (
+                            <button
+                              key={entry.status}
+                              data-focusable
+                              data-backlog-status-option={entry.status}
+                              type="button"
+                              aria-pressed={active}
+                              disabled={!canEditProgress || Boolean(statusBusy)}
+                              data-disabled={!canEditProgress || Boolean(statusBusy) ? 'true' : undefined}
+                              title={t(entry.labelKey)}
+                              onClick={() => void handleSetBacklogStatus(entry.status)}
+                              className={`flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[10px] font-bold transition-colors ${
+                                active
+                                  ? 'border-accent/55 bg-accent/15 text-accent'
+                                  : 'border-white/12 bg-black/30 text-white/55 hover:border-white/25 hover:text-white'
+                              }`}
+                            >
+                              {busy ? (
+                                <Loader2 size={12} className="animate-spin" />
+                              ) : (
+                                <entry.icon size={12} />
+                              )}
+                              {t(entry.labelKey)}
+                            </button>
+                          )
+                        })}
+                        {currentBacklogStatus && (
+                          <button
+                            data-focusable
+                            data-backlog-status-option="clear"
+                            type="button"
+                            disabled={!canEditProgress || Boolean(statusBusy)}
+                            data-disabled={!canEditProgress || Boolean(statusBusy) ? 'true' : undefined}
+                            title={t('backlog.status.clear')}
+                            aria-label={t('backlog.status.clear')}
+                            onClick={() => void handleSetBacklogStatus('clear')}
+                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-white/12 bg-black/30 text-white/45 transition-colors hover:border-white/25 hover:text-white"
+                          >
+                            {statusBusy === 'clear' ? (
+                              <Loader2 size={12} className="animate-spin" />
+                            ) : (
+                              <X size={12} />
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
 

@@ -694,6 +694,9 @@ function validateSettingsPartial(value: unknown): asserts value is Partial<Orbit
   ) {
     throw new Error('Invalid RetroArch pause menu state')
   }
+  if ('backlogEnabled' in partial && typeof partial.backlogEnabled !== 'boolean') {
+    throw new Error('Invalid backlog state')
+  }
 }
 
 function validatedImageOrientation(value: unknown): ImageOrientation {

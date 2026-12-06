@@ -20,6 +20,8 @@ import { useRunningGameId, useRunningGameSource } from '@renderer/state/runningG
 import { isCloudHomeGame, isHomeGameRunning } from '@renderer/lib/homeGameEntries'
 import { GeForceNowHistoryBadge } from './GeForceNowHistoryBadge'
 import { isNewXboxGamePassMembership } from '@shared/xboxGamePassHistory'
+import { usePreferencesStore } from '@renderer/state/preferencesStore'
+import { backlogStatusPresentation } from '@renderer/lib/backlogStatusUi'
 
 const PROVIDER_LABEL_KEYS = {
   steam: 'library.source.steam',
@@ -58,6 +60,11 @@ function GameCardComponent({
 }: Props): JSX.Element {
   const t = useT()
   const reduceMotion = useReducedMotion()
+  const backlogEnabled = usePreferencesStore((state) => state.backlogEnabled)
+  const backlogStatus = backlogEnabled ? game.backlogStatus : undefined
+  const statusPresentation = backlogStatus
+    ? backlogStatusPresentation(backlogStatus)
+    : undefined
   const playtime = formatPlaytime(game, t)
   const providerLabel = t(PROVIDER_LABEL_KEYS[game.provider])
   const activateGameCard = useActivateGameCard()
@@ -108,6 +115,7 @@ function GameCardComponent({
         entitlementLabel,
         isNewGamePass ? t('library.gamePass.newBadge') : undefined,
         geForceNowMatch ? t('library.geforceNow.available') : undefined,
+        statusPresentation ? t(statusPresentation.labelKey) : undefined,
         isRunning ? t('launch.running') : undefined,
         showUninstalledState ? t('library.notInstalled') : undefined,
         game.updateAvailable ? t('library.updateAvailable') : undefined
@@ -225,6 +233,16 @@ function GameCardComponent({
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[0.56rem] border border-[#9ee34b]/35 bg-[#0b1606]/90 text-[#a8e95a] shadow-card backdrop-blur-md"
           >
             <CloudLightning size={15} strokeWidth={2.25} />
+          </span>
+        )}
+        {statusPresentation && (
+          <span
+            data-backlog-status-badge={statusPresentation.status}
+            aria-hidden="true"
+            title={t(statusPresentation.labelKey)}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[0.56rem] border border-accent/30 bg-[#120b04]/90 text-accent shadow-card backdrop-blur-md"
+          >
+            <statusPresentation.icon size={14} strokeWidth={2.25} />
           </span>
         )}
       </div>
