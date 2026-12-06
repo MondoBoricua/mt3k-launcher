@@ -1139,7 +1139,10 @@ export function registerIpcHandlers(
       !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()
   })
   app.once('before-quit', cancelSteamWarmup)
-  disposeWithMainWindow(cancelSteamWarmup)
+  disposeWithMainWindow(() => {
+    app.off('before-quit', cancelSteamWarmup)
+    cancelSteamWarmup()
+  })
 
   // Cada copia vuelve a preguntar si el juego sigue corriendo.
   fsr4LiteService.bindSession(() => gameSessionManager.getStatus())
