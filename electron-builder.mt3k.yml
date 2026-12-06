@@ -52,8 +52,6 @@ extraResources:
   - from: scripts/windows/Register-Mt3kLauncherXboxMode.ps1
     to: xbox-mode/Register-Mt3kLauncherXboxMode.ps1
 
-afterPack: scripts/mt3k/include-legacy-stub.cjs
-
 asar: true
 asarUnpack:
   - node_modules/7zip-bin/**/*

@@ -64,6 +64,8 @@
 !macroend
 
 !macro customInstall
+  ; Remove the retired executable before staging the updated Xbox Mode app.
+  Delete "$INSTDIR\ORBIT.exe"
   ; MT3K Edition: ORBIT as the Xbox Mode home app through a Developer Mode
   ; registration. An existing registration is refreshed silently so Xbox Mode
   ; runs the version just installed; otherwise interactive setups offer it.
@@ -124,7 +126,7 @@
 !macroend
 
 !macro customUnInstall
-  Delete "$INSTDIR\ORBIT.exe" ; Transitional stub is also removed on uninstall.
+  Delete "$INSTDIR\ORBIT.exe" ; Clean up legacy installations too.
   ${ifNot} ${isUpdated}
     ; Only remove an autostart value that points at this exact installation.
     ; A second ORBIT channel or moved install using the same value name is left intact.

@@ -34,7 +34,7 @@
     <uap4:CustomCapability Name="Microsoft.appCategory.gamingHome_8wekyb3d8bbwe" />
   </Capabilities>
   <Applications>
-    <Application Id="ORBIT" Executable="app\ORBIT.exe" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="ORBIT" Executable="app\MT3KLauncher.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
         BackgroundColor="#05070c"
         DisplayName="ORBIT"

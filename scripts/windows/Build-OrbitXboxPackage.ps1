@@ -147,6 +147,8 @@ try {
   New-Item -ItemType Directory -Force -Path (Join-Path $stageDir 'assets') | Out-Null
   New-Item -ItemType Directory -Force -Path (Join-Path $stageDir 'Public') | Out-Null
   Copy-Item -Path (Join-Path $appOutDir '*') -Destination (Join-Path $stageDir 'app') -Recurse -Force
+  # Legacy upstream build input is normalized only in the disposable stage.
+  if ($launcherExe -eq 'ORBIT.exe') { Rename-Item -LiteralPath (Join-Path $stageDir 'app\ORBIT.exe') -NewName 'MT3KLauncher.exe' }
   Copy-Item -Path (Join-Path $repoRoot 'build\appx\*') -Destination (Join-Path $stageDir 'assets') -Recurse -Force
   Copy-Item -LiteralPath (Join-Path $repoRoot 'build\xbox\AppxManifest.xml') -Destination (Join-Path $stageDir 'AppxManifest.xml') -Force
   Copy-Item -LiteralPath (Join-Path $repoRoot 'build\xbox\CustomCapability.SCCD') -Destination (Join-Path $stageDir 'CustomCapability.SCCD') -Force
@@ -161,7 +163,7 @@ try {
   $manifestNamespace.AddNamespace('f', 'http://schemas.microsoft.com/appx/manifest/foundation/windows10')
   $manifestNamespace.AddNamespace('uap', 'http://schemas.microsoft.com/appx/manifest/uap/windows10')
   $manifestNamespace.AddNamespace('uap3', 'http://schemas.microsoft.com/appx/manifest/uap/windows10/3')
-  $stagedManifest.SelectSingleNode('/f:Package/f:Applications/f:Application', $manifestNamespace).SetAttribute('Executable', "app\$launcherExe")
+  $stagedManifest.SelectSingleNode('/f:Package/f:Applications/f:Application', $manifestNamespace).SetAttribute('Executable', 'app\MT3KLauncher.exe')
   $stagedIdentity = $stagedManifest.SelectSingleNode('/f:Package/f:Identity', $manifestNamespace)
   if (!$stagedIdentity) { throw 'The staged Xbox manifest has no package identity.' }
   $stagedIdentity.SetAttribute('Version', $xboxPackageVersion.ToString())

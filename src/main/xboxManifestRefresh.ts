@@ -16,7 +16,7 @@ export async function refreshLegacyXboxManifest(): Promise<boolean> {
   try {
     try {
       await access(join(root, 'app', 'manifest-refresh.failed'))
-      console.warn('[migration] Previous Xbox refresh failed; keeping stub until an install/update replaces this build')
+      console.warn('[migration] Previous Xbox refresh failed; retry requires an install/update to replace this build')
       return false
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
     const manifest = await readFile(manifestPath, 'utf8')
@@ -47,7 +47,7 @@ export async function refreshLegacyXboxManifest(): Promise<boolean> {
     )
     return true
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.warn('[migration] Xbox manifest refresh failed; stub remains usable', error)
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.warn('[migration] Xbox manifest refresh failed; continuing current launcher', error)
     return false
   }
 }

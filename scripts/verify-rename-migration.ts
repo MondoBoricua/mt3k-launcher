@@ -1,7 +1,6 @@
 import { launchXboxManifestRefresh } from '../src/main/xboxManifestRefreshPolicy.ts'
 import { getOrbitBackgroundServiceLoginItemInstallation } from '../src/main/orbitBackgroundServiceLoginItem.ts'
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
 import * as fs from 'node:fs/promises'
 import * as syncFs from 'node:fs'
 import { existsSync } from 'node:fs'
@@ -53,16 +52,6 @@ assert.equal(startupLoginItemsNeedingMigration([{ ...expected, enabled: true }],
 
 const root = await fs.mkdtemp(join(tmpdir(), 'mt3k-rename-'))
 try {
-  const hook = createRequire(import.meta.url)('../scripts/mt3k/include-legacy-stub.cjs')
-  const appOutDir = join(root, 'packaged')
-  await fs.mkdir(appOutDir)
-  const context = { appOutDir, electronPlatformName: 'win32', packager: { projectDir: root } }
-  await hook(context)
-  assert.equal(existsSync(join(appOutDir, 'ORBIT.exe')), false, 'local packaging skips absent stub')
-  await fs.mkdir(join(root, 'build', 'mt3k-compat'), { recursive: true })
-  await fs.writeFile(join(root, 'build', 'mt3k-compat', 'ORBIT.exe'), 'stub fixture')
-  await hook(context)
-  assert.equal(await fs.readFile(join(appOutDir, 'ORBIT.exe'), 'utf8'), 'stub fixture', 'CI stub goes beside main executable')
   const documents = join(root, 'OneDrive Documents José Игры')
   const userData = join(root, 'MT3K Launcher')
   const source = join(documents, 'ORBIT')
@@ -354,6 +343,8 @@ const updater = await fs.readFile(new URL('../src/main/appUpdateService.ts', imp
 assert.ok(updater.includes("@('MT3KLauncher.exe', 'ORBIT.exe')"))
 assert.ok(updater.includes('Resolve-LauncherExe $newRoot'))
 assert.ok(updater.includes('-OnlyIfRegistered -RefreshManifestOnly'))
+assert.ok(updater.includes("SetAttribute('Executable', 'app\\MT3KLauncher.exe')"))
+assert.ok(updater.includes("MT3KLauncher.exe is required for Xbox Mode registration"))
 console.log('Rename migration: prefixes, JSON, decision table, failures, resume, idempotence, text limits, startup and archive preference passed')
 
 const unrelatedService = { ...expected, name: 'ORBIT Background Service', path: 'C:\\Old\\ORBIT.exe', enabled: true, args: ['orbit-background-agent'] }
@@ -393,7 +384,9 @@ assert.ok(installer.includes('GetAssemblyName($$env:MT3K_SHUTDOWN_EXE)'))
 assert.ok(installer.includes('StrCmp $0 10 orbit_background_shutdown_done'))
 assert.ok(installer.includes('StrCmp $0 0 orbit_background_shutdown_start orbit_background_shutdown_failed'))
 const workflow = await fs.readFile(new URL('../.github/workflows/build-windows.yml', import.meta.url), 'utf8')
-assert.ok(workflow.includes(String.raw`/out:build\mt3k-compat\ORBIT.exe scripts\mt3k\LegacyLauncher.cs`))
+assert.doesNotMatch(workflow, /LegacyLauncher|mt3k-compat/)
+assert.match(workflow, /if \(Test-Path "release\/win-unpacked\/ORBIT\.exe"\) \{ throw/)
+assert.match(installer, /!macro customInstall\s+;[^\n]+\s+Delete "\$INSTDIR\\ORBIT\.exe"/)
 for (const gate of ['run verify:rename-migration', 'pwsh -NoProfile -File scripts/windows/Verify-Mt3kRenameScripts.ps1']) {
   assert.ok(workflow.indexOf(gate) > 0 && workflow.indexOf(gate) < workflow.indexOf('Package unsigned NSIS installer'))
 }
@@ -432,11 +425,14 @@ try {
 } finally { await fs.rm(recoveryRoot, { recursive: true, force: true }) }
 console.log('Round 4: package guard and private-profile recovery decisions passed')
 
-const currentManifest = optOut.replace('app\\ORBIT.exe', 'app\\MT3KLauncher.exe')
+const currentManifest = optOut
+const legacyManifest = optOut.replace('app\\MT3KLauncher.exe', 'app\\ORBIT.exe')
+assert.notEqual(legacyManifest, currentManifest)
 assert.equal(needsXboxManifestRefresh(currentManifest, 'MT3KLauncher.exe'), false)
 assert.equal(needsXboxManifestRefresh(currentManifest.replace('unvirtualizedResources', 'other'), 'MT3KLauncher.exe'), true)
-assert.equal(needsXboxManifestRefresh(optOut, 'MT3KLauncher.exe'), true)
+assert.equal(needsXboxManifestRefresh(legacyManifest, 'MT3KLauncher.exe'), true)
 const builder = await fs.readFile(new URL('../electron-builder.mt3k.yml', import.meta.url), 'utf8')
+assert.doesNotMatch(builder, /afterPack:.*include-legacy-stub/)
 assert.match(builder, /from: build\/xbox\/AppxManifest.xml\s+to: xbox-mode\/AppxManifest.xml/)
 const entry = await fs.readFile(new URL('../src/main/index.ts', import.meta.url), 'utf8')
 assert.match(entry, /if \(profileMigrationAllowed\) await migrateDocuments/)
