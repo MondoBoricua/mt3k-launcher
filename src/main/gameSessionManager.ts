@@ -1,5 +1,6 @@
 import { highestOwnedRoot, launchInputReady, ownsSessionRoot, PROVIDER_WAIT_MS } from '../shared/consoleSessionPolicy'
 import { diagnosticLog } from './diagnosticLogStartup'
+import { WIN32_QUERY_FALLBACK } from '../shared/windowsWmi'
 import { isRestoreInProgress } from './saveRestoreService'
 import { t } from './i18n'
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
@@ -252,6 +253,7 @@ const GAME_NAME_STOP_WORDS = new Set([
 ])
 
 const PROCESS_SNAPSHOT_SCRIPT = `
+${WIN32_QUERY_FALLBACK}
 $ErrorActionPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $metadata = @{}
@@ -317,7 +319,8 @@ while ($true) {
   $newIds = @($newEntries | ForEach-Object { [int]$_.Id })
   if ($newIds.Count -gt 0) {
     $filter = ($newIds | ForEach-Object { "ProcessId = $_" }) -join ' OR '
-    foreach ($cim in @(Get-CimInstance Win32_Process -Filter $filter)) {
+    $rows = @(Get-Mt3kWin32Rows Win32_Process -Filter $filter)
+    foreach ($cim in $rows) {
       $metadata[[int]$cim.ProcessId] = [pscustomobject]@{
         ParentProcessId = [int]$cim.ParentProcessId
         Name = [string]$cim.Name

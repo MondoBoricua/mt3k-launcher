@@ -1,3 +1,4 @@
+import { WIN32_QUERY_FALLBACK } from '../shared/windowsWmi'
 import { t } from './i18n'
 import { languageLocale, normalizeLanguage } from '@shared/language'
 import { app, BrowserWindow, screen, type Rectangle, type WebContents } from 'electron'
@@ -732,8 +733,9 @@ class NetflixMediaService {
     if (!profileDirectory || process.platform !== 'win32') return Promise.resolve()
     const encodedProfile = Buffer.from(profileDirectory, 'utf8').toString('base64')
     const script = [
+      WIN32_QUERY_FALLBACK,
       `$target = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encodedProfile}'))`,
-      `$processes = @(Get-CimInstance Win32_Process -Filter \"name = 'msedge.exe'\" | Where-Object { ([string]$_.CommandLine).IndexOf($target, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 })`,
+      `$processes = @(Get-Mt3kWin32Rows Win32_Process -Filter \"name = 'msedge.exe'\" | Where-Object { ([string]$_.CommandLine).IndexOf($target, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 })`,
       `foreach ($process in $processes) { Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue }`
     ].join('\n')
     const encodedCommand = Buffer.from(script, 'utf16le').toString('base64')

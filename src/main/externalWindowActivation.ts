@@ -1,3 +1,4 @@
+import { WIN32_QUERY_FALLBACK } from '../shared/windowsWmi'
 import { execFile } from 'node:child_process'
 import { win32 as path } from 'node:path'
 
@@ -28,6 +29,7 @@ export function activateExternalProcessWindow(
 
   const safeTimeoutMs = Math.min(Math.max(Math.trunc(timeoutMs), 500), 15_000)
   const script = `
+${WIN32_QUERY_FALLBACK}
 $ErrorActionPreference = 'SilentlyContinue'
 $rootProcessId = ${rootProcessId}
 $deadline = [DateTime]::UtcNow.AddMilliseconds(${safeTimeoutMs})
@@ -79,7 +81,7 @@ public static class OrbitExternalWindowActivation {
 function Find-OrbitExternalWindow([int]$rootId) {
   $ids = New-Object 'System.Collections.Generic.HashSet[int]'
   $null = $ids.Add($rootId)
-  $rows = @(Get-CimInstance Win32_Process)
+  $rows = @(Get-Mt3kWin32Rows Win32_Process)
   $changed = $true
   while ($changed) {
     $changed = $false

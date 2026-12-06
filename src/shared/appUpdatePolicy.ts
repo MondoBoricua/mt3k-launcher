@@ -261,7 +261,7 @@ export function communityPackageHelperCommandLine(input: {
 /** PowerShell one-liner that asks WMI to create `commandLine` and prints the new process id. */
 export function wmiCreateProcessScript(commandLine: string): string {
   const escaped = commandLine.replace(/'/gu, "''")
-  return `$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${escaped}' }; if ($r.ReturnValue -ne 0) { exit (100 + [int]$r.ReturnValue) }; [Console]::Out.Write([string]$r.ProcessId); exit 0`
+  return `$ErrorActionPreference = 'Stop'; $command = '${escaped}'; try { $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $command } -ErrorAction Stop } catch { $r = ([wmiclass]'Win32_Process').Create($command) }; if ($r.ReturnValue -ne 0) { exit (100 + [int]$r.ReturnValue) }; [Console]::Out.Write([string]$r.ProcessId); exit 0`
 }
 
 /** Community builds default to the manifest value (false: the prompt asks first) until the user flips the toggle. */

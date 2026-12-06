@@ -1,3 +1,4 @@
+import { WIN32_QUERY_FALLBACK } from '../shared/windowsWmi'
 import { t } from './i18n'
 import { acceptLanguages } from '@shared/language'
 import { app, BrowserWindow, dialog, shell } from 'electron'
@@ -80,6 +81,7 @@ const YOUTUBE_TV_USER_AGENT =
   'Mozilla/5.0 (SMART-TV; LINUX; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) 94.0.4606.31/7.0 TV Safari/537.36'
 const GRAPHICS_ENVIRONMENT_MARKER = 'ORBIT_GRAPHICS_ENVIRONMENT:'
 const GRAPHICS_ENVIRONMENT_SCRIPT = String.raw`
+${WIN32_QUERY_FALLBACK}
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $result = [ordered]@{
   detectionAvailable = $false
@@ -88,7 +90,7 @@ $result = [ordered]@{
 }
 
 try {
-  $result.adapters = @(Get-CimInstance -ClassName Win32_VideoController | ForEach-Object {
+  $result.adapters = @(Get-Mt3kWin32Rows -ClassName Win32_VideoController | ForEach-Object {
     [ordered]@{
       name = [string]$_.Name
       manufacturer = [string]$_.AdapterCompatibility

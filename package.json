@@ -7,6 +7,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "verify:cim-fallback": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-cim-fallback.ts",
     "verify:diagnostic-log": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-diagnostic-log.ts",
     "verify:launch-profiles": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-launch-profiles.ts",
     "verify:perf-profiles": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-perf-profiles.ts",

@@ -40,7 +40,10 @@ function Write-Step([string]$Message) {
 function Stop-StagedOrbit {
   if (!(Test-Path -LiteralPath $Stage)) { return }
   $prefix = [System.IO.Path]::GetFullPath($Stage).TrimEnd('\') + '\'
-  Get-CimInstance Win32_Process -Filter "Name = 'ORBIT.exe' OR Name = 'MT3KLauncher.exe'" |
+  $filter = "Name = 'ORBIT.exe' OR Name = 'MT3KLauncher.exe'"
+  try { $rows = @(Get-CimInstance Win32_Process -Filter $filter -ErrorAction Stop) }
+  catch { $rows = @(Get-WmiObject Win32_Process -Filter $filter -ErrorAction Stop) }
+  $rows |
     Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase) } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 }

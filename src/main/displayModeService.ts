@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { win32 as winPath } from 'node:path'
 import koffi from 'koffi'
 import { diagnosticLog } from './diagnosticLogStartup'
+import { WIN32_QUERY_FALLBACK } from '@shared/windowsWmi'
 import {
   isProfile,
   type DisplaySnapshot,
@@ -20,7 +21,8 @@ const WINDOWS_POWERSHELL_PATH = winPath.join(
 const VIDEO_ADAPTERS_SCRIPT = `
 $ErrorActionPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-$gpus = @(Get-CimInstance Win32_VideoController | ForEach-Object {
+${WIN32_QUERY_FALLBACK}
+$gpus = @(Get-Mt3kWin32Rows -ClassName Win32_VideoController | ForEach-Object {
   $pnp = [string]$_.PNPDeviceID
   $bus = ''
   if ($pnp) {
