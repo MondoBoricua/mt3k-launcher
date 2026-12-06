@@ -147,6 +147,9 @@ const LAUNCH_SHIELD_TIMEOUT_MS = PROVIDER_WAIT_MS
 const RETURN_SPLASH_MS = 520
 const BACKUP_RESULT_SPLASH_MS = 1_400
 const FOCUS_GUARD_POLL_MS = 250
+const RETURN_FOCUS_ABORT_YIELD = 'yield'
+const RETURN_FOCUS_ABORT_EXTERNAL_OPEN = 'external-open'
+const RETURN_FOCUS_ABORT_SESSION = 'session'
 const ERROR_SPLASH_MS = 5_000
 const PROVIDER_PRESENCE_POLL_MS = 750
 const PROVIDER_PRESENCE_EXIT_GRACE_MS = 1_500
@@ -976,8 +979,8 @@ function powerShellUtf8Literal(value: string): string {
  * Conditional activation for the post-session guard. The helper re-reads the
  * foreground immediately before each attempt and activates ORBIT only while the
  * sampled window (same HWND, owner PID and class) still holds it; ORBIT's window
- * is not touched before that check. The topmost bracket is native and is undone
- * unless ORBIT was already topmost. `signal` cancels a pending helper.
+ * is not touched before that check. The helper never changes the native z-order
+ * style (no TOPMOST), so killing it can leave nothing behind. `signal` cancels a pending helper.
  */
 export function activateOrbitWindowIfForeground(
   window: BrowserWindow, expected: ForegroundProcess, signal?: AbortSignal
@@ -1001,14 +1004,6 @@ public static class OrbitGuardedActivation {
   [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr hWnd);
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr hWnd);
-  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hWnd, int index);
-  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
-
-  const int GWL_EXSTYLE = -20;
-  const int WS_EX_TOPMOST = 0x8;
-  const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOACTIVATE = 0x10;
-  static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
-  static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
 
   // 1: ORBIT is already in front; 0: the sampled window still holds the foreground; -1: anything else.
   public static int Check(IntPtr target, IntPtr expectedWindow, uint expectedOwner, string expectedClass) {
@@ -1029,20 +1024,17 @@ public static class OrbitGuardedActivation {
     uint ignored;
     uint foregroundThread = GetWindowThreadProcessId(foreground, out ignored);
     uint targetThread = GetWindowThreadProcessId(target, out ignored);
-    bool wasTopmost = (GetWindowLong(target, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
     bool foregroundAttached = foregroundThread != 0 && foregroundThread != currentThread &&
       AttachThreadInput(currentThread, foregroundThread, true);
     bool targetAttached = targetThread != 0 && targetThread != currentThread &&
       AttachThreadInput(currentThread, targetThread, true);
     try {
-      SetWindowPos(target, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
       ShowWindowAsync(target, 9);
       BringWindowToTop(target);
       SetForegroundWindow(target);
       SetFocus(target);
       return GetForegroundWindow() == target;
     } finally {
-      if (!wasTopmost) SetWindowPos(target, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
       if (targetAttached) AttachThreadInput(currentThread, targetThread, false);
       if (foregroundAttached) AttachThreadInput(currentThread, foregroundThread, false);
     }
@@ -2482,10 +2474,14 @@ try {
    */
   yieldReturnFocus(reason: string): void {
     const guard = this.returnFocusGuard
-    if (!guard || guard.outcome) return
+    if (guard) this.yieldGuard(guard, reason)
+  }
+
+  private yieldGuard(guard: ReturnFocusGuard, reason: string): void {
+    if (guard.outcome || this.returnFocusGuard !== guard) return
     guard.outcome = 'yielded'
     guard.lastForeground = `requested:${reason}`
-    guard.activation?.abort()
+    guard.activation?.abort(RETURN_FOCUS_ABORT_YIELD)
     if (guard.token === this.activeToken) this.releaseLaunchShield(false)
   }
 
@@ -2496,10 +2492,14 @@ try {
    * failed action keeps the protection.
    */
   async runExternalOpen<T>(reason: string, open: () => T | Promise<T>): Promise<T> {
+    // Scope the action to the guard that was live when it started: an old action never yields a newer guard.
+    const guard = this.returnFocusGuard && !this.returnFocusGuard.outcome ? this.returnFocusGuard : undefined
     this.externalOpensInFlight++
+    // Stop a pending native activation now, not when the open settles; the attempt is refunded.
+    guard?.activation?.abort(RETURN_FOCUS_ABORT_EXTERNAL_OPEN)
     try {
       const result = await open()
-      if (result !== false) this.yieldReturnFocus(reason)
+      if (guard && result !== false) this.yieldGuard(guard, reason)
       return result
     } finally {
       this.externalOpensInFlight--
@@ -2507,7 +2507,7 @@ try {
   }
 
   private cancelReturnFocusActivation(): void {
-    this.returnFocusGuard?.activation?.abort()
+    this.returnFocusGuard?.activation?.abort(RETURN_FOCUS_ABORT_SESSION)
   }
 
   private async runReturnFocusGuard(guard: ReturnFocusGuard): Promise<void> {
@@ -2543,7 +2543,8 @@ try {
   private returnFocusGuardLive(guard: ReturnFocusGuard): boolean {
     if (guard.outcome) return false
     const facts = this.returnFocusFacts(guard)
-    return !facts.sessionActive && facts.windowAvailable && facts.elapsedMs < RETURN_FOCUS_GUARD_MS
+    return !facts.sessionActive && facts.windowAvailable && facts.elapsedMs < RETURN_FOCUS_GUARD_MS &&
+      this.externalOpensInFlight === 0
   }
 
   private async returnFocusStep(guard: ReturnFocusGuard): Promise<ReturnFocusDecision> {
@@ -2564,8 +2565,9 @@ try {
   /**
    * Conditional reclaim: ORBIT's window is not touched until the native helper
    * confirms the sampled window still holds the foreground and has activated
-   * ORBIT. A rejection, an error or a guard that went stale meanwhile means no
-   * further show/focus.
+   * ORBIT. That native activation is the only focus: no Electron show/focus
+   * follows it, and the shield goes up only if ORBIT still holds the foreground.
+   * A rejection, an error, an abort or a guard that went stale means no effect.
    */
   private async reclaimForeground(guard: ReturnFocusGuard, owner: ForegroundProcess): Promise<void> {
     guard.reclaims++
@@ -2579,7 +2581,9 @@ try {
       if (guard.activation === activation) guard.activation = undefined
     }
     if (activation.signal.aborted) {
-      this.trace('launcher-reclaim-aborted', detail)
+      // An explicit open interrupted the attempt: it does not count against the reclaim budget.
+      if (activation.signal.reason === RETURN_FOCUS_ABORT_EXTERNAL_OPEN) guard.reclaims--
+      this.trace('launcher-reclaim-aborted', `${detail} cause=${String(activation.signal.reason)}`)
       return
     }
     if (result !== 'activated') {
@@ -2590,14 +2594,9 @@ try {
       this.trace('launcher-reclaim-aborted', detail)
       return
     }
-    // ORBIT already holds the foreground natively: keep it above the launcher for the rest of the guard.
-    if (this.mainWindow.isMinimized()) this.mainWindow.restore()
-    this.mainWindow.setAlwaysOnTop(true, 'screen-saver')
-    this.mainWindow.setFullScreen(true)
-    this.mainWindow.show()
-    this.mainWindow.moveTop()
-    this.mainWindow.focus()
-    const focused = this.mainWindow.isFocused()
+    const focused = this.mainWindow.isFocused() && !this.mainWindow.isMinimized()
+    // Keep ORBIT above the launcher for the rest of the guard, but only while it really holds the foreground.
+    if (focused) this.mainWindow.setAlwaysOnTop(true, 'screen-saver')
     this.trace('launcher-reclaimed', `${detail} focused=${focused}`, !focused)
   }
 

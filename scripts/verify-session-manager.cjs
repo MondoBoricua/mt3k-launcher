@@ -203,7 +203,7 @@ function createVirtualClock(start) {
 // A main window whose foreground can be taken by another process at a scripted time.
 function createForegroundWindow(clock) {
   const state = { focused: true, visible: true, minimized: false, alwaysOnTop: false,
-    foreground: 'orbit', thief: null, steals: 0, focusCalls: 0, topmostCalls: 0, nativeActivations: 0,
+    foreground: 'orbit', thief: null, steals: 0, focusCalls: 0, topmostCalls: 0, nativeActivations: 0, nativeTopmost: false,
     nativeHandle: Buffer.from([1, 0, 0, 0, 0, 0, 0, 0]) }
   const takeForegroundIfDue = () => {
     const thief = state.thief
@@ -248,7 +248,7 @@ async function verifyExitFocusGuard({ load, mocks, logs }) {
     name: 'Gunslinger', metadata: {} }
 
   async function scenario({ thief, path = 'process-exited', at = [], provider = 'steam', probeDelay = 0,
-    helperDelay = 0, helperResult }) {
+    helperDelay = 0, helperResult, loseFocusAfterActivation = false }) {
     const clock = createVirtualClock(1_700_000_000_000)
     const { win, state, arm } = createForegroundWindow(clock)
     Object.assign(probe, { state, clock, delay: probeDelay })
@@ -266,6 +266,9 @@ async function verifyExitFocusGuard({ load, mocks, logs }) {
       const expectedPid = Number(/\$expectedPid = (\d+)/.exec(script)?.[1])
       const expectedWindow = /\$expectedWindow = \[IntPtr\]::new\(\[Int64\](\d+)\)/.exec(script)?.[1]
       const expectedClass = Buffer.from(/FromBase64String\('([^']*)'\)/.exec(script)?.[1] ?? '', 'base64').toString('utf8')
+      // Model a native TOPMOST bracket: set when the helper starts, cleared only if it runs to completion.
+      const bracketsTopmost = /SetWindowPos\(target, HWND_TOPMOST/.test(script)
+      if (bracketsTopmost) state.nativeTopmost = true
       let settled = false
       options?.signal?.addEventListener('abort', () => {
         if (settled) return
@@ -287,8 +290,13 @@ async function verifyExitFocusGuard({ load, mocks, logs }) {
             state.foreground = 'orbit'
             state.nativeActivations++
             output = 'ORBIT_ACTIVATED'
+            if (loseFocusAfterActivation) {
+              state.focused = false
+              state.foreground = { pid: 501, name: 'chrome.exe', className: 'Chrome_WidgetWin_1', windowHandle: '7001' }
+            }
           }
         }
+        if (bracketsTopmost) state.nativeTopmost = false
         done(null, output, '')
       }, helperDelay)
       return { kill() {} }
@@ -448,6 +456,59 @@ async function verifyExitFocusGuard({ load, mocks, logs }) {
   assert.equal(slowOpen.reclaims.length, 0, 'reclaims pause while an explicit open runs, then the guard yields')
   assert.ok(slowOpen.lines.some(line => line.includes('reason=yielded') && line.includes('requested:game:install')))
   console.log('Exit focus guard: native owner validation (HWND+PID+class), rejection/error without focus, cancellation on yield, immediate shield release and success-only external yields passed.')
+
+  // Round 4: an open that starts while the native activation is pending stops it at once.
+  const openStarts = (outcome, finishAfter = 1_000) => (manager, state) => {
+    void manager.runExternalOpen('game:install', () => new Promise((resolve, reject) => probe.clock.setTimeout(() => {
+      if (outcome === 'fail') return reject(new Error('Game is not available'))
+      resolve(undefined)
+    }, finishAfter))).catch(() => {})
+    openSnapshot.push({ focusCalls: state.focusCalls, topmostCalls: state.topmostCalls })
+  }
+  let openSnapshot = []
+  const midOpen = []
+  const openDuringHelper = await scenario({ helperDelay: 1_000, thief: { ...steam, after: 3_000 },
+    at: [[3_400, openStarts('success')], [4_300, (_manager, state) => midOpen.push({ ...state, foreground: state.foreground })]] })
+  assert.equal(openDuringHelper.helper.aborted, 1, 'an open started during the helper aborts it at once')
+  assert.equal(openDuringHelper.state.nativeActivations, 0)
+  assert.equal(openDuringHelper.state.focusCalls, 0, 'zero focus effects while and after a successful open')
+  assert.equal(openDuringHelper.state.topmostCalls, 0)
+  assert.ok(openDuringHelper.lines.some(line => line.includes('reason=yielded') && line.includes('requested:game:install')))
+
+  openSnapshot = []
+  const failedDuringHelper = await scenario({ helperDelay: 1_000, thief: { ...steam, after: 3_000 },
+    at: [[3_400, openStarts('fail')], [4_300, (_manager, state) => midOpen.push({ nativeActivations: state.nativeActivations, focused: state.focused })]] })
+  assert.deepEqual(midOpen.at(-1), { nativeActivations: 0, focused: false }, 'no activation while the open is pending')
+  assert.equal(failedDuringHelper.state.focused, true, 'a failed open resumes the guard')
+  assert.ok(failedDuringHelper.reclaims.some(line => line.includes('attempt=1/')), 'the aborted attempt is not consumed')
+  assert.ok(!failedDuringHelper.lines.some(line => line.includes('attempt=2/')))
+
+  const staleOpen = await scenario({ thief: { ...steam, after: 3_000 }, at: [
+    [1_000, openStarts('success')],
+    [1_500, manager => {
+      manager.activeToken++
+      manager.status = { phase: 'idle' }
+      manager.armReturnFocusGuard(manager.activeToken)
+    }]
+  ] })
+  assert.equal(staleOpen.reclaims.length, 1, 'an open that began under an older guard never yields a newer one')
+
+  const lostAfterActivation = await scenario({ loseFocusAfterActivation: true, thief: { ...steam, after: 3_000 } })
+  assert.equal(lostAfterActivation.state.nativeActivations, 1)
+  assert.equal(lostAfterActivation.state.focusCalls, 0, 'no second focus from Electron after a native activation')
+  assert.equal(lostAfterActivation.state.topmostCalls, 0, 'no shield when ORBIT already lost the foreground')
+  const kept = await scenario({ thief: { ...steam, after: 3_000 } })
+  assert.equal(kept.state.focusCalls, 0, 'activated means ORBIT is in front: Electron does not focus again')
+  assert.equal(kept.state.topmostCalls, 1, 'the shield goes up only while ORBIT holds the foreground')
+
+  const abortedBracket = await scenario({ helperDelay: 1_000, thief: { ...steam, after: 3_000 },
+    at: [[3_500, manager => manager.yieldReturnFocus('open-folder')]] })
+  assert.equal(abortedBracket.helper.aborted, 1)
+  assert.equal(abortedBracket.state.nativeTopmost, false, 'a killed helper never leaves a native TOPMOST behind')
+  assert.equal(abortedBracket.state.alwaysOnTop, false)
+  assert.ok(!abortedBracket.helperScripts.some(script => script.includes('OrbitGuardedActivation') && /HWND_TOPMOST|SetWindowPos/.test(script)),
+    'the guarded helper does not change the native z-order style')
+  console.log('Exit focus guard: open during a pending activation, failed open resumes without a consumed attempt, stale open scoping, single native focus and no residual TOPMOST passed.')
 
   const userWindow = await scenario({ thief: { name: 'chrome.exe', after: 3_000 } })
   assert.equal(userWindow.reclaims.length, 0, 'a non-launcher foreground window belongs to the user')
