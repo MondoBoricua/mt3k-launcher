@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import ts from 'typescript'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -259,7 +261,62 @@ assert.deepEqual(
   reconciledPure.remoteOnly.map((rom) => rom.id),
   [103, 104]
 )
-assert.equal(rommRemoteProviderGameId(103), 'romm:103')
+// Distinct editions must survive a local match even with an identical title.
+const variantLocal = [{ providerGameId: 'local-chrono', systemId: 'snes' as const,
+  romPath: '/ROMs/snes/Chrono Trigger (USA).sfc', fallbackName: 'Chrono Trigger',
+  retroAchievementsHash: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }]
+const variant = { ...sampleRemoteRoms[0], id: 105, md5Hash: 'cccccccccccccccccccccccccccccccc',
+  fsName: 'Chrono Trigger (Japan).sfc', fsNameNoExt: 'Chrono Trigger (Japan)' }
+const variants = reconcileLocalAndRommRoms(variantLocal, [sampleRemoteRoms[0], variant])
+if (!process.argv.includes('--race-only') && !process.argv.includes('--server-only')) {
+  assert.deepEqual(variants.remoteOnly.map((rom) => rom.id), [105])
+}
+const sameNameVariant = { ...variant, fsName: sampleRemoteRoms[0].fsName }
+if (!process.argv.includes('--race-only') && !process.argv.includes('--server-only')) {
+  const unknownHash = variantLocal.map((rom) => ({ ...rom, retroAchievementsHash: undefined }))
+  assert.equal(reconcileLocalAndRommRoms(unknownHash, [sampleRemoteRoms[0], sameNameVariant]).deduplicatedCount, 0)
+  assert.deepEqual(reconcileLocalAndRommRoms(variantLocal, [sameNameVariant, sampleRemoteRoms[0]]).remoteOnly.map((rom) => rom.id), [105])
+}
+// Exercise the real refresh coordinator without importing Electron dependencies.
+const source = readFileSync(new URL('../src/main/retro/retroLibrary.ts', import.meta.url), 'utf8')
+const refreshSource = source.slice(source.indexOf('export class RetroLibraryService'), source.indexOf('export const retroLibraryService'))
+const compiled = ts.transpileModule(refreshSource.replace('export class', 'class'), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None }
+}).outputText
+const RefreshService = new Function(compiled + '\nreturn RetroLibraryService')()
+const service = new RefreshService()
+let release!: () => void
+let runs = 0
+service.doRefresh = async () => {
+  runs++
+  if (runs === 1) await new Promise<void>((resolve) => { release = resolve })
+  return runs
+}
+if (!process.argv.includes('--server-only')) {
+  const pending = service.refresh()
+  const invalidated = service.refresh(true)
+  release()
+  await Promise.all([pending, invalidated])
+  assert.equal(runs, 2, 'invalidated refresh must run again')
+  const retry = new RefreshService()
+  let reject!: (error: Error) => void
+  let retryRuns = 0
+  retry.doRefresh = async () => {
+    retryRuns++
+    if (retryRuns === 1) await new Promise<void>((_, fail) => { reject = fail })
+    return retryRuns
+  }
+  const old = retry.refresh()
+  const replacement = retry.refresh(true)
+  reject(new Error('old scan failed'))
+  await Promise.all([old, replacement])
+  assert.equal(retryRuns, 2)
+}
+if (!process.argv.includes('--race-only')) {
+  const serverId = rommRemoteProviderGameId as (id: number, server: string) => string
+  assert.notEqual(serverId(103, 'https://server-a.example'), serverId(103, 'https://server-b.example'))
+}
+assert.equal(rommRemoteProviderGameId(103, 'server-a'), 'romm:server-a:103')
 assert.equal(
   isRommRemoteGame({
     provider: 'retro',

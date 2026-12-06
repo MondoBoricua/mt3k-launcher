@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type {
   LibraryGame,
   RommConnectionTestInput,
@@ -54,6 +55,8 @@ export class RommService {
   private lastSyncedAt: number | undefined
   private lastError: string | undefined
   private lastErrorCode: RommErrorCode | undefined
+  private catalogController: AbortController | undefined
+  private connectionGeneration = 0
   private readonly activeDownloads = new Map<string, AbortController>()
 
   isEnabled(): boolean {
@@ -63,6 +66,20 @@ export class RommService {
   getValidatedServerUrl(): { url: string; origin: string } | null {
     const validated = validateRommServerUrl(settingsStore.store.rommServerUrl)
     return validated.ok ? { url: validated.url, origin: validated.origin } : null
+  }
+
+  getServerIdentity(): string | undefined {
+    const url = this.getValidatedServerUrl()?.url
+    return url ? createHash('sha256').update(url).digest('hex') : undefined
+  }
+
+  invalidateConnection(): void {
+    this.connectionGeneration++
+    this.catalogController?.abort()
+    for (const controller of this.activeDownloads.values()) controller.abort()
+    this.resetDisabledState()
+    this.serverVersion = undefined
+    this.lastSyncedAt = undefined
   }
 
   getCredentialStatus(): RommCredentialStatus {
@@ -223,11 +240,13 @@ export class RommService {
       }
     }
 
+    const generation = this.connectionGeneration
     try {
       const check = await client.testConnection({
         serverUrl: validatedUrl.url,
         credentials
       })
+      if (generation !== this.connectionGeneration) return { ok: false, errorCode: 'cancelled', message: 'RomM connection changed' }
       this.serverVersion = check.serverVersion
       this.platformCount = check.platforms.length
       this.mappedPlatformCount = check.mappedPlatformCount
@@ -247,6 +266,7 @@ export class RommService {
         romCount: check.romCount
       }
     } catch (error) {
+      if (generation !== this.connectionGeneration) return { ok: false, errorCode: 'cancelled', message: 'RomM connection changed' }
       const code: RommErrorCode = error instanceof RommClientError ? error.code : 'unreachable'
       const message = sanitizeErrorForLog(error)
       this.lastError = message
@@ -295,11 +315,15 @@ export class RommService {
     }
 
     this.state = 'syncing'
+    const controller = new AbortController()
+    this.catalogController = controller
+    const stale = (): boolean => controller.signal.aborted
     try {
       const { platforms, roms } = await client.listAllMappedRoms({
         serverUrl: server.url,
         credentials
-      })
+      }, { signal: controller.signal })
+      if (stale()) return { ok: false, platforms: [], roms: [], errorCode: 'cancelled' }
       const mapped = platforms.filter((platform) => Boolean(platform.mappedSystemId))
       this.platformCount = platforms.length
       this.mappedPlatformCount = mapped.length
@@ -314,6 +338,7 @@ export class RommService {
       )
       return { ok: true, platforms, roms }
     } catch (error) {
+      if (stale()) return { ok: false, platforms: [], roms: [], errorCode: 'cancelled' }
       const code: RommErrorCode = error instanceof RommClientError ? error.code : 'unreachable'
       const message = sanitizeErrorForLog(error)
       this.state = 'error'
@@ -324,6 +349,8 @@ export class RommService {
         `[romm] Catalog sync failed (${server.origin}, code=${code}): ${message}`
       )
       return { ok: false, platforms: [], roms: [], errorCode: code, error: message }
+    } finally {
+      if (this.catalogController === controller) this.catalogController = undefined
     }
   }
 
@@ -343,6 +370,9 @@ export class RommService {
     if (!server) {
       throw new RommClientError('invalid-url', 'RomM server URL is not configured or invalid')
     }
+    if (romm.serverIdentity !== this.getServerIdentity() || !romm.serverIdentity) {
+      throw new RommClientError('download-failed', 'RomM catalog must be refreshed')
+    }
     const credentials = rommCredentials.getCredentials()
     if (!credentials) {
       throw new RommClientError('missing-credentials', 'RomM credentials are not configured')
@@ -353,9 +383,9 @@ export class RommService {
 
     const controller = new AbortController()
     this.activeDownloads.set(game.id, controller)
-    const systemDir = await retroSetupService.ensureSystemDirectory(retro.systemId)
-
     try {
+      const systemDir = await retroSetupService.ensureSystemDirectory(retro.systemId)
+      if (controller.signal.aborted) throw new RommClientError('cancelled', 'RomM download cancelled')
       const result = await client.downloadRomToDirectory(
         { serverUrl: server.url, credentials },
         {

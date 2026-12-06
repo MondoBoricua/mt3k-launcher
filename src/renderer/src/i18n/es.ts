@@ -2356,6 +2356,7 @@ export const spanish = {
   "settings.romm.error.forbidden": "Acceso denegado. Asegúrate de que tu cuenta o token tenga permisos platforms.read y roms.read.",
   "settings.romm.error.timeout": "El servidor RomM no respondió antes del tiempo límite.",
   "settings.romm.error.unreachable": "No se pudo conectar con el servidor RomM. Revisa la URL, la red y si RomM está activo.",
+  "settings.romm.error.syncFailed": "No se pudo sincronizar RomM. Inténtalo de nuevo.",
   "settings.romm.error.generic": "La petición a RomM falló: {detail}",
   "library.romm.onRomm": "En RomM",
   "details.romm.download": "Descargar de RomM",

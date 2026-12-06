@@ -1,3 +1,5 @@
+import { ROMM_SOURCE_DIRECTORY } from '@shared/rommPolicy'
+import { diagnosticLog } from '../diagnosticLogStartup'
 import { EventEmitter } from 'node:events'
 import type { BrowserWindow } from 'electron'
 import Store from 'electron-store'
@@ -474,11 +476,22 @@ export class UnifiedLibraryService extends EventEmitter {
     return retroLibraryService.getStatus()
   }
 
-  async refreshRetroLibrary(): Promise<RetroLibraryResult> {
-    const status = await retroLibraryService.refresh()
-    artworkService.syncProvider(gameRepository.getGamesByProvider('retro'), 'retro')
-    this.emitSnapshot()
-    return { snapshot: this.getSnapshot(), status }
+  async refreshRetroLibrary(invalidateRomm = false): Promise<RetroLibraryResult> {
+    try {
+      if (invalidateRomm) {
+        rommService.invalidateConnection()
+        gameRepository.removeRetroSource(ROMM_SOURCE_DIRECTORY)
+      }
+      const pending = retroLibraryService.refresh(invalidateRomm)
+      if (invalidateRomm) this.emitSnapshot()
+      const status = await pending
+      artworkService.syncProvider(gameRepository.getGamesByProvider('retro'), 'retro')
+      this.emitSnapshot()
+      return { snapshot: this.getSnapshot(), status }
+    } catch (error) {
+      void diagnosticLog.write('warn', '[retro] Library refresh failed unexpectedly')
+      throw error
+    }
   }
 
   async addRetroLibraryDirectory(mainWindow: BrowserWindow): Promise<RetroLibraryResult | null> {

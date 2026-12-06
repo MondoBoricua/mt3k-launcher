@@ -2549,6 +2549,7 @@ export const english = {
     'settings.romm.error.forbidden': 'Access denied. Make sure your account or token has platforms.read and roms.read permissions.',
     'settings.romm.error.timeout': 'The RomM server did not respond before the timeout.',
     'settings.romm.error.unreachable': 'Could not reach the RomM server. Check the URL, network, and whether RomM is running.',
+    'settings.romm.error.syncFailed': 'Could not synchronize RomM. Try again.',
     'settings.romm.error.generic': 'RomM request failed: {detail}',
     'library.romm.onRomm': 'On RomM',
     'details.romm.download': 'Download from RomM',

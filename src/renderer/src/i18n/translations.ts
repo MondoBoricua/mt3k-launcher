@@ -2565,6 +2565,7 @@ export const translations = {
     'settings.romm.error.forbidden': 'Zugriff verweigert. Stelle sicher, dass dein Konto oder Token die Rechte platforms.read und roms.read hat.',
     'settings.romm.error.timeout': 'Der RomM-Server hat vor Zeitablauf nicht geantwortet.',
     'settings.romm.error.unreachable': 'Der RomM-Server ist nicht erreichbar. Prüfe URL, Netzwerk und ob RomM läuft.',
+    'settings.romm.error.syncFailed': 'RomM konnte nicht synchronisiert werden. Versuche es erneut.',
     'settings.romm.error.generic': 'RomM-Anfrage fehlgeschlagen: {detail}',
     'library.romm.onRomm': 'Auf RomM',
     'details.romm.download': 'Von RomM herunterladen',

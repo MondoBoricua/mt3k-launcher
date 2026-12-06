@@ -1300,21 +1300,17 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     const languageChanged = partial.language !== undefined && partial.language !== settingsStore.get('language')
     const retroPauseTurningOff =
       partial.retroPauseMenuEnabled === false && settingsStore.get('retroPauseMenuEnabled') === true
-    const rommTurningOff =
-      partial.rommEnabled === false && settingsStore.get('rommEnabled') === true
-    const rommTurningOn =
-      partial.rommEnabled === true && settingsStore.get('rommEnabled') !== true
+    const rommConnectionChanged =
+      ('rommEnabled' in partial && partial.rommEnabled !== settingsStore.get('rommEnabled')) ||
+      ('rommServerUrl' in partial && partial.rommServerUrl !== settingsStore.get('rommServerUrl'))
     const next = { ...publicSettingsSnapshot(), ...partial }
     settingsStore.set(next)
     if ('launchProfilesEnabled' in partial) launchProfileService.preferencesChanged()
     if (Object.keys(partial).some((key) => key.startsWith('losslessScaling'))) losslessScalingService.invalidateDiscovery()
     if (partial.fsr4LiteEnabled === true) fsr4LiteService.onFeatureEnabled()
     if (retroPauseTurningOff) void restoreRetroArchNetworkCommandsOnDisable()
-    if (rommTurningOff) {
-      rommService.resetDisabledState()
-      void libraryService.refreshRetroLibrary().catch(() => undefined)
-    } else if (rommTurningOn) {
-      void libraryService.refreshRetroLibrary().catch(() => undefined)
+    if (rommConnectionChanged) {
+      void libraryService.refreshRetroLibrary(true).catch(() => undefined)
     }
     if (languageChanged) {
       geForceNowCatalogService.refreshIfStale()
@@ -1386,12 +1382,14 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   ipcMain.handle(IPC.rommCredentialsGet, () => rommService.getCredentialStatus())
   ipcMain.handle(IPC.rommCredentialsSet, (_e, input: unknown) => {
     guestModeService.assertActionAllowed('change-settings')
-    return rommService.setCredentials(input)
+    const status = rommService.setCredentials(input)
+    void libraryService.refreshRetroLibrary(true).catch(() => undefined)
+    return status
   })
   ipcMain.handle(IPC.rommCredentialsClear, () => {
     guestModeService.assertActionAllowed('change-settings')
     const status = rommService.clearCredentials()
-    void libraryService.refreshRetroLibrary().catch(() => undefined)
+    void libraryService.refreshRetroLibrary(true).catch(() => undefined)
     return status
   })
   ipcMain.handle(IPC.rommTestConnection, (_e, input: unknown) => {

@@ -2356,6 +2356,7 @@ export const russian = {
   "settings.romm.error.forbidden": "Доступ запрещён. Убедитесь, что у аккаунта или токена есть права platforms.read и roms.read.",
   "settings.romm.error.timeout": "Сервер RomM не ответил за отведённое время.",
   "settings.romm.error.unreachable": "Не удалось связаться с сервером RomM. Проверьте URL, сеть и работу RomM.",
+  "settings.romm.error.syncFailed": "Не удалось синхронизировать RomM. Повторите попытку.",
   "settings.romm.error.generic": "Ошибка запроса к RomM: {detail}",
   "library.romm.onRomm": "В RomM",
   "details.romm.download": "Скачать из RomM",

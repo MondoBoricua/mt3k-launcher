@@ -1387,6 +1387,7 @@ export type RetroAchievementMatch =
   | 'unsupported'
 
 export interface RetroRommInfo {
+  serverIdentity?: string
   romId: number
   platformId: number
   platformSlug: string

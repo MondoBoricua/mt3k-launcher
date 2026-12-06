@@ -79,6 +79,7 @@ export function RommSection({
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<RommConnectionTestResult | null>(null)
   const [syncing, setSyncing] = useState(false)
+  const [syncError, setSyncError] = useState(false)
 
   const enabled = settings?.rommEnabled === true
 
@@ -136,6 +137,8 @@ export function RommSection({
     }
     setUrlSaveState('saving')
     setUrlError(null)
+    setTestResult(null)
+    setSyncError(false)
     try {
       const updated = await window.api.settings.set({ rommServerUrl: trimmed || undefined })
       onSettings(updated)
@@ -226,12 +229,16 @@ export function RommSection({
   const handleSyncNow = async (): Promise<void> => {
     if (syncing) return
     setSyncing(true)
+    setSyncError(false)
+    setTestResult(null)
     try {
       const result = await window.api.library.retro.refresh()
       if (result?.snapshot) {
         useLibraryStore.getState().applySnapshot(result.snapshot)
       }
       await refreshStatus()
+    } catch {
+      setSyncError(true)
     } finally {
       setSyncing(false)
     }
@@ -490,6 +497,7 @@ export function RommSection({
               </FocusableButton>
             </div>
 
+            {syncError && <p role="alert" className="text-amber-200">{t('settings.romm.error.syncFailed')}</p>}
             {testResult && (
               <div
                 role={testResult.ok ? 'status' : 'alert'}

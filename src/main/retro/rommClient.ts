@@ -302,6 +302,7 @@ export class RommClient {
       }, timeoutMs)
       const onExternalAbort = (): void => controller.abort()
       options.signal?.addEventListener('abort', onExternalAbort, { once: true })
+      if (options.signal?.aborted) controller.abort()
 
       try {
         const headers: Record<string, string> = {}
@@ -676,6 +677,7 @@ export class RommClient {
         )
       }
 
+      if (options?.signal?.aborted) throw new RommClientError('cancelled', 'RomM download cancelled')
       await commitFileWithoutOverwrite(tempPath, destinationPath)
       options?.onProgress?.({
         phase: 'completed',

@@ -327,6 +327,7 @@ function sanitizeRetroRommInfo(value: unknown): RetroRommInfo | undefined {
     return undefined
   }
   return {
+    serverIdentity: optionalText(candidate.serverIdentity, 64),
     romId,
     platformId,
     platformSlug,

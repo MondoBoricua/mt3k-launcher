@@ -1,5 +1,4 @@
 import type { RetroGameConfig, RetroSystemId } from './ipc'
-import { cleanRetroGameName } from './retroSystems'
 
 export type RommAuthMode = 'token' | 'basic'
 
@@ -413,8 +412,8 @@ export function isDestinationWithinDirectory(directory: string, destinationPath:
   return Boolean(relative) && !relative.includes('/') && relative !== '.' && relative !== '..'
 }
 
-export function rommRemoteProviderGameId(romId: number): string {
-  return `romm:${romId}`
+export function rommRemoteProviderGameId(romId: number, serverIdentity: string): string {
+  return `romm:${serverIdentity}:${romId}`
 }
 
 export function isRommRemoteGame(game: {
@@ -428,20 +427,6 @@ export function isRommRemoteGame(game: {
 function fileBasename(filePath: string): string {
   const normalized = filePath.replace(/\\/g, '/')
   return normalized.slice(normalized.lastIndexOf('/') + 1)
-}
-
-function fileStem(fileName: string): string {
-  const dot = fileName.lastIndexOf('.')
-  return (dot > 0 ? fileName.slice(0, dot) : fileName).toLocaleLowerCase('en-US').trim()
-}
-
-function normalizeTitleKey(value: string): string {
-  return value
-    .normalize('NFKC')
-    .toLocaleLowerCase('en-US')
-    .replace(/['’`]/gu, '')
-    .replace(/[^a-z0-9\p{L}\p{N}]+/gu, ' ')
-    .trim()
 }
 
 function normalizeHash(value: string | undefined): string | undefined {
@@ -471,6 +456,20 @@ export function reconcileLocalAndRommRoms(
   const remoteOnly: RommRemoteRom[] = []
   let deduplicatedCount = 0
 
+  // Count remote identities as well as local ones before applying weak matches.
+  const remoteNames = new Map<string, number>()
+  for (const remote of rommRoms) {
+    if (!remote.hasFileOnDisk) continue
+    const names = new Set([
+      fileBasename(remote.fsName).toLocaleLowerCase('en-US'),
+      rommDownloadFileName(remote).toLocaleLowerCase('en-US')
+    ])
+    for (const name of names) {
+      const key = `${remote.systemId}:${name}`
+      remoteNames.set(key, (remoteNames.get(key) ?? 0) + 1)
+    }
+  }
+
   for (const remote of rommRoms) {
     if (!remote.hasFileOnDisk) continue
     const candidates = localBySystem.get(remote.systemId) ?? []
@@ -481,44 +480,31 @@ export function reconcileLocalAndRommRoms(
     )
     const remoteBaseName = fileBasename(remote.fsName).toLocaleLowerCase('en-US')
     const remoteDownloadName = rommDownloadFileName(remote).toLocaleLowerCase('en-US')
-    const remoteStem = fileStem(remoteBaseName)
-    const remoteDownloadStem = fileStem(remoteDownloadName)
-    const remoteTitles = new Set(
-      [
-        normalizeTitleKey(remote.name),
-        normalizeTitleKey(cleanRetroGameName(remote.fsName))
-      ].filter(Boolean)
-    )
-
+    // A conflicting known hash must never fall back to a filename. Restrict
+    // weaker matches to unique, unclaimed candidates; cleaned titles discard
+    // region/version information and are not reliable ROM identity.
+    const eligible = candidates.filter((local) => {
+      if (localEnrichments.has(local.providerGameId)) return false
+      const localHash = normalizeHash(local.retroAchievementsHash)
+      return !localHash || remoteHashes.size === 0 || remoteHashes.has(localHash)
+    })
+    const unique = (predicate: (local: RommLocalMatchCandidate) => boolean) => {
+      const matches = eligible.filter(predicate)
+      return matches.length === 1 ? matches[0] : undefined
+    }
     const match =
-      // 1. Exact hash match (strongest identity)
-      (remoteHashes.size > 0
-        ? candidates.find((local) => {
-            const localHash = normalizeHash(local.retroAchievementsHash)
-            return Boolean(localHash && remoteHashes.has(localHash))
-          })
-        : undefined) ??
-      // 2. Exact filename match (original or downloaded filename)
-      candidates.find((local) => {
+      unique((local) => {
+        const hash = normalizeHash(local.retroAchievementsHash)
+        return Boolean(hash && remoteHashes.has(hash))
+      }) ??
+      unique((local) => {
         const localName = fileBasename(local.romPath).toLocaleLowerCase('en-US')
-        return localName === remoteBaseName || localName === remoteDownloadName
-      }) ??
-      // 3. Exact filename stem match within same system
-      candidates.find((local) => {
-        const localStem = fileStem(fileBasename(local.romPath))
-        return Boolean(localStem) && (localStem === remoteStem || localStem === remoteDownloadStem)
-      }) ??
-      // 4. Cleaned title match within same system
-      candidates.find((local) => {
-        const localTitle = normalizeTitleKey(local.fallbackName)
-        return Boolean(localTitle) && remoteTitles.has(localTitle)
+        return (localName === remoteBaseName || localName === remoteDownloadName) &&
+          remoteNames.get(`${remote.systemId}:${localName}`) === 1
       })
-
     if (match) {
       deduplicatedCount += 1
-      if (!localEnrichments.has(match.providerGameId)) {
-        localEnrichments.set(match.providerGameId, remote)
-      }
+      localEnrichments.set(match.providerGameId, remote)
       continue
     }
 
