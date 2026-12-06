@@ -34,6 +34,7 @@ export interface DisplayTransactionDependencies {
   apply: (snapshot: DisplaySnapshot) => void
   applyPowerOverlay?: (guid: string) => void
   restoreRtss?: (entry: RtssRestoreEntry) => void
+  cleanupRtssBackup?: (entry: RtssRestoreEntry) => void
   onLog?: (level: 'info' | 'warn', message: string) => void
   emit: (event: LaunchProfileEvent) => void
   schedule: (callback: () => void) => () => void
@@ -264,6 +265,10 @@ export class LaunchProfileTransaction {
     return Boolean(this.journal?.previous && this.journal?.applied)
   }
 
+  canPrepareRtss(): boolean {
+    return !this.pending && !this.journal?.performance?.rtss
+  }
+
   hasPerformanceJournal(): boolean {
     return Boolean(this.journal?.performance?.powerOverlay || this.journal?.performance?.rtss)
   }
@@ -323,6 +328,7 @@ export class LaunchProfileTransaction {
       }
     }
 
+    let restoredRtss: RtssRestoreEntry | undefined
     if (scope === 'all' || scope === 'performance') {
       if (remainingPower) {
         try {
@@ -340,6 +346,7 @@ export class LaunchProfileTransaction {
         try {
           if (!this.deps.restoreRtss) throw new Error('RTSS restore unavailable')
           this.deps.restoreRtss(remainingRtss)
+          restoredRtss = remainingRtss
           remainingRtss = undefined
           mutatedState = true
         } catch (error) {
@@ -371,6 +378,14 @@ export class LaunchProfileTransaction {
     } catch (error) {
       this.log('warn', 'Could not update restore journal on disk', error)
       requestedOk = false
+    }
+
+    if (restoredRtss && !this.journal?.performance?.rtss) {
+      try {
+        this.deps.cleanupRtssBackup?.(restoredRtss)
+      } catch (error) {
+        this.log('warn', 'Could not clean up restored RTSS backup', error)
+      }
     }
 
     if (pending) {

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { app, screen } from 'electron'
 import Store from 'electron-store'
 import { join } from 'node:path'
@@ -19,8 +19,10 @@ import {
   reloadRtssProfilesSync,
   resolveRtssExecutableForGame,
   restoreRtssProfileFile,
+  removeRtssBackup,
   type RtssReloadResult
 } from './rtssProfileService'
+import { RtssReloadJournal, type RtssReloadDebt } from './rtssReloadJournal'
 import { clearRestoreJournal, readRestoreJournal, writeRestoreJournal } from './launchProfileJournal'
 import {
   LaunchProfileTransaction,
@@ -106,51 +108,43 @@ function pendingRtssReloadFile(): string {
   return join(app.getPath('userData'), 'launch-profile-rtss-reload.json')
 }
 
-function recordPendingRtssReload(rtssDir: string): void {
-  try {
-    writeFileSync(pendingRtssReloadFile(), JSON.stringify({ rtssDir }), { mode: 0o600, flush: true })
-  } catch (error) {
-    logDiag('warn', `Could not record pending RTSS reload marker: ${error instanceof Error ? error.message : String(error)}`)
-  }
+function reloadJournal(): RtssReloadJournal {
+  return new RtssReloadJournal(pendingRtssReloadFile())
 }
 
-function clearPendingRtssReload(): void {
-  try {
-    const file = pendingRtssReloadFile()
-    if (existsSync(file)) unlinkSync(file)
-  } catch {
-    // Non-fatal cleanup.
-  }
-}
-
-function handleRestoreRtssReloadResult(rtssDir: string, result: RtssReloadResult, mode: 'sync' | 'async'): void {
-  logDiag('info', `RTSS UpdateProfiles (${mode} restore): ${result}`)
+function handleRestoreRtssReloadResult(debt: RtssReloadDebt, result: RtssReloadResult): void {
+  logDiag('info', `RTSS UpdateProfiles (restore): ${result}`)
   if (result === 'ok') {
-    clearPendingRtssReload()
-  } else if (result === 'failed') {
-    recordPendingRtssReload(rtssDir)
-    logDiag('warn', `RTSS UpdateProfiles failed during ${mode} restore; will retry on next startup`)
-    emit({ kind: 'perf-warning', reason: 'rtss-reload-failed' })
+    try {
+      reloadJournal().complete(debt)
+      return
+    } catch (error) {
+      logDiag('warn', `Could not clear RTSS reload marker: ${String(error)}`)
+    }
+  }
+  logDiag('warn', `RTSS reload remains pending (${result}); will retry on next startup`)
+  emit({ kind: 'perf-warning', reason: 'rtss-reload-failed' })
+}
+
+function reloadDebt(debt: RtssReloadDebt, sync: boolean): void {
+  if (sync) {
+    handleRestoreRtssReloadResult(debt, reloadRtssProfilesSync(debt.rtssDir))
+  } else {
+    void reloadRtssProfilesAsync(debt.rtssDir).then(
+      (result) => handleRestoreRtssReloadResult(debt, result),
+      () => handleRestoreRtssReloadResult(debt, 'failed')
+    )
   }
 }
 
-function retryPendingRtssReload(): void {
+function retryPendingRtssReload(sync = false): void {
   if (process.platform !== 'win32') return
-  const file = pendingRtssReloadFile()
-  if (!existsSync(file)) return
   try {
-    const parsed = JSON.parse(readFileSync(file, 'utf8')) as { rtssDir?: unknown }
-    const rtssDir = typeof parsed?.rtssDir === 'string' && parsed.rtssDir.trim() ? parsed.rtssDir : null
-    if (!rtssDir) {
-      clearPendingRtssReload()
-      return
-    }
-    void reloadRtssProfilesAsync(rtssDir).then((result) => {
-      logDiag('info', `RTSS UpdateProfiles (startup retry): ${result}`)
-      if (result === 'ok' || result === 'missing-dll') clearPendingRtssReload()
-    })
-  } catch {
-    clearPendingRtssReload()
+    for (const debt of reloadJournal().read()) reloadDebt(debt, sync)
+  } catch (error) {
+    // Preserve unreadable markers for diagnosis rather than silently discarding debt.
+    logDiag('warn', `Could not retry pending RTSS reload: ${String(error)}`)
+    emit({ kind: 'perf-warning', reason: 'rtss-reload-failed' })
   }
 }
 
@@ -166,16 +160,14 @@ function controller(): LaunchProfileTransaction {
       logDiag('info', `Restored Windows power overlay to ${guid}`)
     },
     restoreRtss: (entry) => {
-      restoreRtssProfileFile(entry)
+      // Persist the obligation before touching the cfg. If recording fails, keep
+      // the existing restore journal/backup so recovery can safely retry.
+      const debt = reloadJournal().record(entry.rtssDir)
+      restoreRtssProfileFile(entry, true)
       logDiag('info', `Restored RTSS profile for ${entry.exeName} (existed=${entry.existed})`)
-      if (restoreSyncMode) {
-        handleRestoreRtssReloadResult(entry.rtssDir, reloadRtssProfilesSync(entry.rtssDir), 'sync')
-      } else {
-        void reloadRtssProfilesAsync(entry.rtssDir).then((result) => {
-          handleRestoreRtssReloadResult(entry.rtssDir, result, 'async')
-        })
-      }
+      reloadDebt(debt, restoreSyncMode)
     },
+    cleanupRtssBackup: removeRtssBackup,
     onLog: (level, message) => {
       void diagnosticLog.write(level, `[launch-profiles] ${message}`)
     },
@@ -298,6 +290,7 @@ async function applyPerformanceForLaunch(game: LibraryGame): Promise<void> {
       profile.fpsLimit !== null ? detectRtssInstallation(false) : Promise.resolve(null)
     ])
 
+    if (!performanceEnabled()) return
     const plan: PerformanceApplyPlan = {}
     let targetPowerGuid: string | null = null
     let appliedRtssDir: string | null = null
@@ -340,9 +333,13 @@ async function applyPerformanceForLaunch(game: LibraryGame): Promise<void> {
         emit({ kind: 'perf-warning', reason: 'rtss-missing' })
       } else {
         const exeName = await resolveRtssExecutableForGame(game)
+        if (!performanceEnabled()) return
         if (!exeName) {
           logDiag('warn', `Could not resolve executable name for ${game.id}; skipping RTSS FPS limit`)
           emit({ kind: 'perf-warning', reason: 'rtss-no-exe' })
+        } else if (!controller().canPrepareRtss()) {
+          logDiag('warn', `Skipping RTSS profile for ${exeName}: previous restore or confirmation pending`)
+          emit({ kind: 'perf-warning', reason: 'rtss-apply-failed' })
         } else {
           try {
             const prepared = prepareRtssBackupAndPatch({
@@ -364,7 +361,7 @@ async function applyPerformanceForLaunch(game: LibraryGame): Promise<void> {
       }
     }
 
-    if (!plan.powerOverlay && !plan.rtss) return
+    if (!performanceEnabled() || (!plan.powerOverlay && !plan.rtss)) return
 
     const result = controller().applyPerformance(plan)
 
@@ -397,7 +394,7 @@ async function applyPerformanceForLaunch(game: LibraryGame): Promise<void> {
           'info',
           `RTSS profile written for ${exeName} (Limit=${appliedLimit}); UpdateProfiles=${reloadResult}`
         )
-        if (reloadResult === 'failed') {
+        if (reloadResult !== 'ok') {
           logDiag('warn', `RTSS UpdateProfiles failed after applying ${exeName} limit`)
           emit({ kind: 'perf-warning', reason: 'rtss-reload-failed' })
         }
@@ -423,6 +420,8 @@ export const launchProfileService = {
     if (transaction?.hasJournal()) {
       this.restore({ sync: true })
     }
+    // A previous async reload may still be outstanding even without a restore journal.
+    retryPendingRtssReload(true)
     if (!displayListenersBound) return
     screen.removeListener('display-added', onDisplayAdded)
     screen.removeListener('display-metrics-changed', onDisplayMetricsChanged)

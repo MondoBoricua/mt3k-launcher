@@ -37,10 +37,12 @@ import {
   readRestoreJournal,
   writeRestoreJournal
 } from '../src/main/launchProfileJournal.ts'
+import { RtssReloadJournal } from '../src/main/rtssReloadJournal.ts'
 import { LaunchProfileTransaction } from '../src/main/launchProfileTransaction.ts'
 import {
   prepareRtssBackupAndPatch,
   restoreRtssProfileFile,
+  removeRtssBackup,
   standardRtssDirectories
 } from '../src/main/rtssProfileService.ts'
 
@@ -600,6 +602,115 @@ assert.equal(stackedRtss.disk()?.performance?.rtss?.exeName, 'Game.exe')
 assert.ok(stackedRtss.events.some((e) => e.kind === 'perf-warning' && e.reason === 'rtss-apply-failed'))
 assert.equal(stackedRtss.tx.restore('all'), true)
 assert.equal(stackedRtss.disk(), null)
+
+// 6g-R3. Real backup preparation for the same executable after failed restore.
+const repeatDir = mkdtempSync(join(tmpdir(), 'orbit-rtss-repeat-'))
+try {
+  const rtssDir = join(repeatDir, 'rtss')
+  mkdirSync(join(rtssDir, 'Profiles'), { recursive: true })
+  const cfg = join(rtssDir, 'Profiles', 'game.exe.cfg')
+  const original = '[Framerate]\nLimit=0\n'
+  writeFileSync(cfg, original)
+  const journal = join(repeatDir, 'journal.json')
+  let locked = true
+  const tx = new LaunchProfileTransaction({
+    read: () => readRestoreJournal(journal),
+    write: (value) => writeRestoreJournal(journal, value),
+    clear: () => clearRestoreJournal(journal),
+    apply: () => undefined,
+    restoreRtss: (entry) => {
+      if (locked) throw new Error('temporary lock')
+      restoreRtssProfileFile(entry)
+    },
+    emit: () => undefined,
+    now: Date.now,
+    schedule: () => () => undefined
+  })
+  const prepare = (limit: number) => prepareRtssBackupAndPatch({
+    rtssDir, exeName: 'game.exe', limit, backupDir: join(repeatDir, 'backups')
+  })
+  assert.equal(tx.applyPerformance({ rtss: prepare(45) }).appliedRtss, true)
+  assert.equal(tx.restore('all'), false)
+  const retained = readRestoreJournal(journal)?.performance?.rtss?.backupPath
+  assert.ok(retained)
+  assert.equal(readFileSync(retained, 'utf8'), original)
+  assert.equal(tx.applyPerformance({ rtss: prepare(60) }).appliedRtss, false)
+  assert.equal(readRestoreJournal(journal)?.performance?.rtss?.backupPath, retained)
+  locked = false
+  assert.equal(tx.restore('all'), true)
+  assert.equal(readFileSync(cfg, 'utf8'), original, 'same-exe rejected launch must preserve original FPS')
+} finally {
+  rmSync(repeatDir, { recursive: true, force: true })
+}
+
+// R3. Durable reload debt survives a restart and only its generation can clear it.
+const reloadDir = mkdtempSync(join(tmpdir(), 'orbit-rtss-reload-'))
+try {
+  const marker = join(reloadDir, 'reload.json')
+  const rtssDir = join(reloadDir, 'rtss')
+  const debts = new RtssReloadJournal(marker)
+  const first = debts.record(rtssDir)
+  assert.deepEqual(new RtssReloadJournal(marker).read(), [first])
+  const second = debts.record(rtssDir)
+  const other = debts.record('another-install')
+  debts.complete(first) // delayed successful callback from startup
+  assert.deepEqual(debts.read(), [second, other])
+  debts.complete(second)
+  assert.deepEqual(debts.read(), [other])
+  debts.complete(other)
+  assert.equal(existsSync(marker), false)
+  writeFileSync(marker, JSON.stringify({ rtssDir }))
+  assert.deepEqual(debts.read(), [{ rtssDir, generation: 'legacy' }])
+  writeFileSync(marker, 'invalid')
+  assert.throws(() => debts.read())
+  assert.equal(readFileSync(marker, 'utf8'), 'invalid')
+  rmSync(marker)
+
+  // Simulate death after cfg restoration but before journal clear/async reload.
+  mkdirSync(join(rtssDir, 'Profiles'), { recursive: true })
+  const cfg = join(rtssDir, 'Profiles', 'game.exe.cfg')
+  writeFileSync(cfg, '[Framerate]\nLimit=0\n')
+  const prepared = prepareRtssBackupAndPatch({
+    rtssDir, exeName: 'game.exe', limit: 45, backupDir: join(reloadDir, 'backups')
+  })
+  const journal = join(reloadDir, 'restore.json')
+  let failClear = true
+  const createTx = () => new LaunchProfileTransaction({
+    read: () => readRestoreJournal(journal),
+    write: (value) => writeRestoreJournal(journal, value),
+    clear: () => {
+      if (failClear) throw new Error('simulated interruption before journal clear')
+      clearRestoreJournal(journal)
+    },
+    apply: () => undefined,
+    restoreRtss: (entry) => {
+      debts.record(entry.rtssDir)
+      restoreRtssProfileFile(entry, true)
+    },
+    cleanupRtssBackup: removeRtssBackup,
+    emit: () => undefined,
+    now: Date.now,
+    schedule: () => () => undefined
+  })
+  const tx = createTx()
+  assert.equal(tx.applyPerformance({ rtss: prepared }).appliedRtss, true)
+  assert.equal(tx.canPrepareRtss(), false)
+  assert.equal(tx.restore('all'), false)
+  assert.equal(readFileSync(cfg, 'utf8'), '[Framerate]\nLimit=0\n')
+  assert.ok(existsSync(prepared.entry.backupPath!))
+  const outstanding = new RtssReloadJournal(marker).read()[0]
+  assert.equal(outstanding.rtssDir, rtssDir)
+  failClear = false
+  assert.equal(createTx().recover(), true)
+  assert.equal(existsSync(journal), false)
+  assert.equal(existsSync(prepared.entry.backupPath!), false)
+  debts.complete(outstanding)
+  assert.equal(debts.read().length, 1, 'old reload cannot clear recovery debt')
+  debts.complete(debts.read()[0])
+  assert.equal(existsSync(marker), false)
+} finally {
+  rmSync(reloadDir, { recursive: true, force: true })
+}
 
 // 6h. BAJO-7: applyPerformance during pending display confirmation emits warning instead of silent skip
 const duringConfirm = perfHarness()

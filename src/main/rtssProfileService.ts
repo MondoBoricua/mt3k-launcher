@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { execFile, execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
@@ -169,8 +170,8 @@ export function prepareRtssBackupAndPatch(input: {
     // latin1 preserves every raw byte 0x00..0xFF losslessly for Windows-1252/ANSI .cfg files.
     originalContent = raw.toString('latin1')
     mkdirSync(input.backupDir, { recursive: true })
-    backupPath = join(input.backupDir, `${safeExe}.cfg.bak`)
-    writeFileSync(backupPath, raw, { mode: 0o600, flush: true })
+    backupPath = join(input.backupDir, `${randomUUID()}.cfg.bak`)
+    writeFileSync(backupPath, raw, { mode: 0o600, flush: true, flag: 'wx' })
   }
 
   const patched = patchRtssProfileLimit(originalContent, input.limit)
@@ -203,7 +204,7 @@ export function prepareRtssBackupAndPatch(input: {
 }
 
 /** Restore an RTSS profile file from its journal entry (restore backup or delete created file). */
-export function restoreRtssProfileFile(entry: RtssRestoreEntry): void {
+export function restoreRtssProfileFile(entry: RtssRestoreEntry, keepBackup = false): void {
   if (entry.existed) {
     if (!entry.backupPath || !existsSync(entry.backupPath)) {
       throw new Error(`RTSS profile backup missing: ${entry.backupPath ?? 'none'}`)
@@ -221,14 +222,15 @@ export function restoreRtssProfileFile(entry: RtssRestoreEntry): void {
       }
       writeFileSync(entry.profilePath, original, { flush: true })
     }
-    try {
-      unlinkSync(entry.backupPath)
-    } catch {
-      // Non-fatal: the profile itself is already restored.
-    }
+    if (!keepBackup) removeRtssBackup(entry)
   } else if (existsSync(entry.profilePath)) {
     unlinkSync(entry.profilePath)
   }
+}
+
+/** Remove the backup only after the journal no longer references it. */
+export function removeRtssBackup(entry: RtssRestoreEntry): void {
+  if (entry.backupPath && existsSync(entry.backupPath)) unlinkSync(entry.backupPath)
 }
 
 /**
