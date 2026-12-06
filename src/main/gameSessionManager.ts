@@ -4,6 +4,7 @@ import {
   type ReturnFocusOwner
 } from '../shared/consoleSessionPolicy'
 import { readForegroundProcess, type ForegroundProcess } from './foregroundWindowProbe'
+import { OrphanForegroundWatch } from './orphanForegroundWatch'
 import { diagnosticLog } from './diagnosticLogStartup'
 import { WIN32_QUERY_FALLBACK } from '../shared/windowsWmi'
 import { isRestoreInProgress } from './saveRestoreService'
@@ -1111,6 +1112,7 @@ export class GameSessionManager extends EventEmitter {
   private activeToken = 0
   private returnFocusGuard: ReturnFocusGuard | null = null
   private externalOpensInFlight = 0
+  private readonly orphanForegroundWatch: OrphanForegroundWatch
   private sampler: WindowsProcessSampler | null = null
   private launchTargetRevealed = false
   private pendingLaunchDelay: PendingLaunchDelay | null = null
@@ -1147,6 +1149,18 @@ export class GameSessionManager extends EventEmitter {
     private readonly callbacks: GameSessionCallbacks = {}
   ) {
     super()
+    this.orphanForegroundWatch = new OrphanForegroundWatch({
+      window: mainWindow,
+      sessionIdle: () => this.status.phase === 'idle',
+      busy: () => this.externalOpensInFlight > 0 ||
+        Boolean(this.returnFocusGuard && !this.returnFocusGuard.outcome && this.returnFocusGuard.token === this.activeToken),
+      readForeground: readForegroundProcess,
+      activate: (owner, signal) => activateOrbitWindowIfForeground(this.mainWindow, owner, signal),
+      trace: (event, detail, failed) => this.trace(event, detail, failed),
+      orbitProcessId: process.pid
+    })
+    // Windows only: an invisible vendor dialog can keep the foreground after boot (measured on the Ally).
+    if (process.platform === 'win32') this.orphanForegroundWatch.start()
     if (callbacks.getLibraryGames) {
       this.ensureProviderPresenceSampler()
       this.scheduleProviderPresencePoll()
@@ -1967,6 +1981,7 @@ try {
     if (status.phase !== 'idle') this.trace('session-ended', 'reason=shutdown')
     this.activeToken++
     this.cancelReturnFocusActivation()
+    this.orphanForegroundWatch.dispose()
     this.providerPresenceDisposed = true
     if (this.providerPresenceTimer) clearTimeout(this.providerPresenceTimer)
     this.providerPresenceTimer = null
@@ -2553,6 +2568,7 @@ try {
     this.externalOpensInFlight++
     // Stop a pending native activation now, not when the open settles; the attempt is refunded.
     guard?.activation?.abort(RETURN_FOCUS_ABORT_EXTERNAL_OPEN)
+    this.orphanForegroundWatch.cancel()
     try {
       const result = await open()
       if (guard && result !== false) this.yieldGuard(guard, reason)
@@ -2564,6 +2580,7 @@ try {
 
   private cancelReturnFocusActivation(): void {
     this.returnFocusGuard?.activation?.abort(RETURN_FOCUS_ABORT_SESSION)
+    this.orphanForegroundWatch.cancel()
   }
 
   private async runReturnFocusGuard(guard: ReturnFocusGuard): Promise<void> {
