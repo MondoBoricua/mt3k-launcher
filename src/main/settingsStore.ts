@@ -37,6 +37,7 @@ const defaults: OrbitSettings = {
   oledCareMode: 'black',
   captureShelfEnabled: false,
   launchProfilesEnabled: false,
+  performanceProfilesEnabled: false,
   losslessScalingEnabled: false,
   losslessScalingDefaultForGames: false,
   losslessScalingCloseOnExit: true,
@@ -135,6 +136,9 @@ export function publicSettingsSnapshot(): OrbitSettings {
   snapshot.oledCareIdleMinutes = normalizeOledCareIdleMinutes(snapshot.oledCareIdleMinutes)
   snapshot.oledCareMode = normalizeOledCareMode(snapshot.oledCareMode)
   snapshot.captureShelfEnabled = snapshot.captureShelfEnabled === true
+  // Per-game performance profiles are Windows-only: elsewhere the toggle reads as off.
+  snapshot.performanceProfilesEnabled =
+    process.platform === 'win32' && snapshot.performanceProfilesEnabled === true
   // Lossless Scaling is Windows-only: elsewhere the feature reads as off everywhere.
   snapshot.losslessScalingEnabled =
     process.platform === 'win32' && snapshot.losslessScalingEnabled === true

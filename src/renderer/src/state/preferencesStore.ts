@@ -95,6 +95,8 @@ interface PreferencesState {
   ) => Promise<void>
   launchProfilesEnabled: boolean
   /** Windows-only; the main process reports false elsewhere. */
+  performanceProfilesEnabled: boolean
+  /** Windows-only; the main process reports false elsewhere. */
   losslessScalingEnabled: boolean
   losslessScalingDefaultForGames: boolean
   /** Windows-only. Apagado: la ficha del juego no muestra FSR 4.1 Lite. */
@@ -569,6 +571,7 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
   notificationPosition: 'top-right',
   notificationMotion: 'slide',
   launchProfilesEnabled: false,
+  performanceProfilesEnabled: false,
   losslessScalingEnabled: false,
   losslessScalingDefaultForGames: false,
   fsr4LiteEnabled: false,
@@ -729,6 +732,7 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
       notificationPosition: settings.notificationPosition ?? 'top-right',
       notificationMotion: settings.notificationMotion ?? 'slide',
       launchProfilesEnabled: settings.launchProfilesEnabled === true,
+      performanceProfilesEnabled: settings.performanceProfilesEnabled === true,
       losslessScalingEnabled: settings.losslessScalingEnabled === true,
       losslessScalingDefaultForGames: settings.losslessScalingDefaultForGames === true,
       fsr4LiteEnabled: settings.fsr4LiteEnabled === true,

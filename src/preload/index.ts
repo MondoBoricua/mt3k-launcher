@@ -1,5 +1,17 @@
 import type { CaptureItem } from '../shared/capturePolicy'
-import type { DisplayModeList, DisplayMode, LaunchProfile, LaunchProfileEntry, LaunchProfileEvent, LaunchProfileDiscardResult } from '@shared/launchProfilePolicy'
+import type {
+  DisplayModeList,
+  DisplayMode,
+  LaunchProfile,
+  LaunchProfileEntry,
+  LaunchProfileEvent,
+  LaunchProfileDiscardResult,
+  PerformanceContext,
+  PerformanceGameView,
+  PerformanceProfile,
+  PerformanceProfileEntry,
+  PerformanceSystemStatus
+} from '@shared/launchProfilePolicy'
 import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 import {
@@ -142,6 +154,18 @@ const orbitApi = {
       ipcRenderer.on(IPC.launchProfilesEvent, listener)
       return () => ipcRenderer.removeListener(IPC.launchProfilesEvent, listener)
     }
+  },
+  performanceProfiles: {
+    status: (forceRefresh = false): Promise<PerformanceSystemStatus> =>
+      ipcRenderer.invoke(IPC.performanceProfilesStatus, forceRefresh),
+    get: (gameId: string, forceRefresh = false): Promise<PerformanceGameView> =>
+      ipcRenderer.invoke(IPC.performanceProfilesGet, gameId, forceRefresh),
+    save: (
+      gameId: string,
+      context: PerformanceContext,
+      profile: PerformanceProfile | null
+    ): Promise<PerformanceProfileEntry> =>
+      ipcRenderer.invoke(IPC.performanceProfilesSave, gameId, context, profile)
   },
   losslessScaling: {
     status: (): Promise<LosslessScalingStatus> => ipcRenderer.invoke(IPC.losslessScalingStatus),
