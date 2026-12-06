@@ -226,6 +226,8 @@ async function resolve(
   if (!candidates) {
     candidates = await searchCandidates(game, language)
     storeCandidates(key, game.name, candidates)
+  } else if (candidates.length) {
+    storeCandidates(key, game.name, candidates)
   }
   if (!candidates.length) return undefined
 

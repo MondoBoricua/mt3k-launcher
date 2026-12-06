@@ -930,6 +930,7 @@ export class GameSessionManager extends EventEmitter {
   private recoveryOpen = false
   // A delayed provider handoff can generate play history without taking the foreground session.
   private readonly dismissedHandoffs = new Map<string, {
+    game: LibraryGame
     dispatchedAt: number
     detectedAt?: number
     missingSince?: number
@@ -1159,7 +1160,7 @@ try {
   cancelPendingLaunch(): boolean {
     if (this.status.phase === 'launching' && this.status.providerWait && !this.runningGamePid) {
       if (this.activeGame) this.dismissedHandoffs.set(this.activeGame.id, {
-        dispatchedAt: this.status.startedAt ?? Date.now(), pids: []
+        game: this.activeGame, dispatchedAt: this.status.startedAt ?? Date.now(), pids: []
       })
       this.trace('launch-wait-dismissed')
       ++this.activeToken
@@ -2044,9 +2045,10 @@ try {
     }
 
     const pollToken = this.activeToken
-    const library = this.callbacks.getLibraryGames?.() ?? []
     const passiveOnly = !this.providerAttachedGameId && this.status.phase !== 'idle'
-    const libraryGames = passiveOnly ? library.filter(game => this.dismissedHandoffs.has(game.id)) : library
+    const libraryGames = passiveOnly
+      ? Array.from(this.dismissedHandoffs.values(), handoff => handoff.game)
+      : this.callbacks.getLibraryGames?.() ?? []
     const [activeSteamGames, sample] = await Promise.all([
       passiveOnly && !libraryGames.some(game => game.provider === 'steam') ? [] : this.steamActivityReader.getActiveGames(),
       this.sampler ? this.sampler.getLatest() : this.getProviderPresenceSnapshot()
@@ -2055,7 +2057,8 @@ try {
     const processSnapshot = sample && Date.now() - sample.capturedAt <= PROVIDER_PRESENCE_STALL_TIMEOUT_MS
       ? sample : undefined
     const providerActivities = new Map<string, ProviderReportedGameActivity>()
-    const processes = livingProcessRecords(processSnapshot?.processes ?? [])
+    const rows = processSnapshot?.processes ?? []
+    const processes = passiveOnly ? rows.slice() : livingProcessRecords(rows)
     const knownProcessIds = new Set(processes.map((candidate) => processId(candidate)))
     for (const activity of activeSteamGames) {
       const game = libraryGames.find(
