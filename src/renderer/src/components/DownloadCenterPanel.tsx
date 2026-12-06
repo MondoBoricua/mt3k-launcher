@@ -99,6 +99,7 @@ function providerLabel(provider: ManagedGameInstallProvider): string {
   if (provider === 'xbox') return 'Xbox'
   if (provider === 'epic') return 'Epic Games'
   if (provider === 'ubisoft') return 'Ubisoft'
+  if (provider === 'amazon') return 'Amazon Games'
   return 'Steam'
 }
 

@@ -26,6 +26,11 @@ import {
   requestXboxProductInstall
 } from './xbox/xboxInstallRequest'
 import { uninstallXboxPackage } from './xbox/xboxUninstall'
+import {
+  amazonGameId,
+  amazonGamesInstallUri,
+  amazonGamesPlayUri
+} from './amazon/amazonGamesPolicy'
 
 const WINDOWS_POWERSHELL_PATH = path.join(
   process.env.SystemRoot ?? 'C:\\Windows',
@@ -291,6 +296,15 @@ export async function requestGameInstall(
     return 'provider-opened'
   }
 
+  if (game.provider === 'amazon') {
+    const id = amazonGameId(game.providerGameId)
+    if (!id) throw new Error('Invalid Amazon game identifier')
+    // Opens the Amazon Games app on the game's install flow. The download
+    // itself stays inside the Amazon app by design.
+    await shell.openExternal(amazonGamesInstallUri(id))
+    return 'provider-opened'
+  }
+
   const id = providerId(game.providerGameId, 'Ubisoft')
   await shell.openExternal(`uplay://install/${encodeURIComponent(id)}`)
   return 'provider-opened'
@@ -424,6 +438,13 @@ export async function launchGame(game: LibraryGame): Promise<GameLaunchReceipt> 
     const id = providerId(game.providerGameId, 'Ubisoft')
     const action = game.installed ? `launch/${encodeURIComponent(id)}/0` : `install/${encodeURIComponent(id)}`
     await shell.openExternal(`uplay://${action}`)
+    return {}
+  }
+
+  if (game.provider === 'amazon') {
+    const id = amazonGameId(game.providerGameId)
+    if (!id) throw new Error('Invalid Amazon game identifier')
+    await shell.openExternal(amazonGamesPlayUri(id))
     return {}
   }
 

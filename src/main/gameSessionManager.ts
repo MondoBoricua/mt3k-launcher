@@ -141,6 +141,7 @@ type LauncherFamily =
   | 'rockstar'
   | '2k'
   | 'xbox'
+  | 'amazon'
 
 const EXPECTED_LAUNCHER_FAMILIES: Record<GameProvider, ReadonlySet<LauncherFamily>> = {
   local: new Set<LauncherFamily>(),
@@ -151,7 +152,8 @@ const EXPECTED_LAUNCHER_FAMILIES: Record<GameProvider, ReadonlySet<LauncherFamil
   playstation: new Set<LauncherFamily>(),
   retro: new Set<LauncherFamily>(),
   ea: new Set(['ea']),
-  ubisoft: new Set(['ubisoft'])
+  ubisoft: new Set(['ubisoft']),
+  amazon: new Set(['amazon'])
 }
 
 const LAUNCHER_PROCESS_FAMILIES = new Map<string, LauncherFamily>([
@@ -169,6 +171,9 @@ const LAUNCHER_PROCESS_FAMILIES = new Map<string, LauncherFamily>([
   ['upc.exe', 'ubisoft'],
   ['uplay.exe', 'ubisoft'],
   ['uplaywebcore.exe', 'ubisoft'],
+  ['amazon games.exe', 'amazon'],
+  ['amazon games ui.exe', 'amazon'],
+  ['amazon games services.exe', 'amazon'],
   ['galaxyclient.exe', 'gog'],
   ['galaxyclientservice.exe', 'gog'],
   ['galaxycommunication.exe', 'gog'],
@@ -196,7 +201,8 @@ const LAUNCHER_ROOT_PROCESSES = new Set([
   'rockstar-games-launcher.exe',
   '2klauncher.exe',
   'xboxpcapp.exe',
-  'gamingapp.exe'
+  'gamingapp.exe',
+  'amazon games.exe'
 ])
 
 const SYSTEM_PROCESSES = new Set([

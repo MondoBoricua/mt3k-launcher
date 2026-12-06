@@ -522,6 +522,7 @@ export function LibraryView(): JSX.Element {
       playstation: visibleProviderGames.filter((game) => game.provider === 'playstation').length,
       ea: visibleProviderGames.filter((game) => game.provider === 'ea').length,
       ubisoft: visibleProviderGames.filter((game) => game.provider === 'ubisoft').length,
+      amazon: visibleProviderGames.filter((game) => game.provider === 'amazon').length,
       retro: visibleProviderGames.filter((game) => game.provider === 'retro').length,
       local: visibleProviderGames.filter((game) => game.provider === 'local').length
     }),
@@ -768,6 +769,7 @@ export function LibraryView(): JSX.Element {
     if (value === 'playstation') return t('library.source.playstation')
     if (value === 'ea') return t('library.source.ea')
     if (value === 'ubisoft') return t('library.source.ubisoft')
+    if (value === 'amazon') return t('library.source.amazon')
     if (value === 'retro') return t('library.source.retro')
     if (value === 'local') return t('library.source.local')
     return t('library.source.all')

@@ -30,6 +30,7 @@ const PROVIDER_LABEL_KEYS = {
   retro: 'library.source.retro',
   ea: 'library.source.ea',
   ubisoft: 'library.source.ubisoft',
+  amazon: 'library.source.amazon',
   local: 'library.source.local'
 } satisfies Record<GameProvider, TranslationKey>
 

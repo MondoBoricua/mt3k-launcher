@@ -41,6 +41,8 @@ const defaults: OrbitSettings = {
   losslessScalingDefaultForGames: false,
   losslessScalingCloseOnExit: true,
   fsr4LiteEnabled: false,
+  // La biblioteca de Amazon Games nace apagada: se activa en Ajustes y solo Windows.
+  amazonLibraryEnabled: false,
   fsr4LiteAutoUpdate: true,
   fsr4LiteOverlayDefault: false,
   fsr4LiteRenderScaleDefault: 'game',
@@ -142,6 +144,9 @@ export function publicSettingsSnapshot(): OrbitSettings {
   snapshot.losslessScalingCloseOnExit = snapshot.losslessScalingCloseOnExit !== false
   // FSR 4.1 Lite es solo Windows: en otro sistema el interruptor se lee apagado.
   snapshot.fsr4LiteEnabled = process.platform === 'win32' && snapshot.fsr4LiteEnabled === true
+  // La biblioteca de Amazon Games también: solo lectura de una base local de Windows.
+  snapshot.amazonLibraryEnabled =
+    process.platform === 'win32' && snapshot.amazonLibraryEnabled === true
   snapshot.fsr4LiteAutoUpdate = snapshot.fsr4LiteAutoUpdate !== false
   snapshot.fsr4LiteOverlayDefault = snapshot.fsr4LiteOverlayDefault === true
   snapshot.fsr4LiteRenderScaleDefault = isFsr4RenderScale(snapshot.fsr4LiteRenderScaleDefault)

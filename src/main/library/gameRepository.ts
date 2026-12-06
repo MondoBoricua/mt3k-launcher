@@ -55,6 +55,7 @@ const KNOWN_PROVIDERS = new Set<GameProvider>([
   'retro',
   'ea',
   'ubisoft',
+  'amazon',
   'local'
 ])
 

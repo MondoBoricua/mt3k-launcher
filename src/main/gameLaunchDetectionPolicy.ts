@@ -14,6 +14,7 @@ const NO_EVIDENCE_TIMEOUT_MS: Record<GameProvider, number> = {
   retro: 20_000,
   ea: 90_000,
   ubisoft: 90_000,
+  amazon: 90_000,
   gog: 60_000
 }
 
@@ -26,6 +27,7 @@ const PROVISIONAL_HANDOFF_GRACE_MS: Record<GameProvider, number> = {
   retro: 8_000,
   ea: 15_000,
   ubisoft: 15_000,
+  amazon: 15_000,
   gog: 12_000
 }
 

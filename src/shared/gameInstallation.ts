@@ -2,7 +2,7 @@ import type { LibraryGame } from './ipc'
 
 export type ManagedGameInstallProvider = Extract<
   LibraryGame['provider'],
-  'steam' | 'epic' | 'xbox' | 'ubisoft'
+  'steam' | 'epic' | 'xbox' | 'ubisoft' | 'amazon'
 >
 
 export type ManagedGameUninstallProvider = Extract<
@@ -49,6 +49,13 @@ export const PROVIDER_INSTALLATION_CAPABILITIES: readonly ProviderInstallationCa
     progress: 'unavailable',
     controls: 'provider',
     uninstall: 'unavailable'
+  },
+  {
+    provider: 'amazon',
+    install: 'provider',
+    progress: 'unavailable',
+    controls: 'provider',
+    uninstall: 'unavailable'
   }
 ]
 
@@ -77,7 +84,7 @@ export function canRequestGameInstall(game: LibraryGame): boolean {
     )
   }
   return (
-    (game.provider === 'epic' || game.provider === 'ubisoft') &&
+    (game.provider === 'epic' || game.provider === 'ubisoft' || game.provider === 'amazon') &&
     Boolean(game.providerGameId.trim())
   )
 }

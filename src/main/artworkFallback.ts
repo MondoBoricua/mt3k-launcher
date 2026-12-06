@@ -22,6 +22,7 @@ const STORE_FALLBACK_PROVIDERS = new Set<GameProvider>([
   'playstation',
   'ea',
   'ubisoft',
+  'amazon',
   'local'
 ])
 

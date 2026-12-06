@@ -6,6 +6,7 @@ import { OLED_CARE_IDLE_MINUTES, OLED_CARE_MODES } from '@shared/oledCarePolicy'
 import { launchProfileService } from './launchProfileService'
 import { losslessScalingService } from './losslessScalingService'
 import { fsr4LiteService } from './fsr4LiteService'
+import { amazonLibraryService } from './amazon/amazonLibrary'
 import { isLosslessScalingEligibleGame } from '@shared/losslessScalingPolicy'
 import { Fsr4LiteFailure, isFsr4RenderScale } from '@shared/fsr4LitePolicy'
 import { restoreRetroArchNetworkCommandsOnDisable } from './retro/retroArchNetworkConfig'
@@ -418,6 +419,12 @@ function validateSettingsPartial(value: unknown): asserts value is Partial<Orbit
   }
   if (partial.fsr4LiteEnabled === true && process.platform !== 'win32') {
     throw new Error('FSR 4.1 Lite is only available on Windows')
+  }
+  if ('amazonLibraryEnabled' in partial && typeof partial.amazonLibraryEnabled !== 'boolean') {
+    throw new Error('Invalid amazonLibraryEnabled')
+  }
+  if (partial.amazonLibraryEnabled === true && process.platform !== 'win32') {
+    throw new Error('The Amazon Games library is only available on Windows')
   }
   if ('retroRomDirectories' in partial) {
     if (
@@ -1288,6 +1295,15 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     if ('launchProfilesEnabled' in partial) launchProfileService.preferencesChanged()
     if (Object.keys(partial).some((key) => key.startsWith('losslessScaling'))) losslessScalingService.invalidateDiscovery()
     if (partial.fsr4LiteEnabled === true) fsr4LiteService.onFeatureEnabled()
+    if ('amazonLibraryEnabled' in partial) {
+      if (partial.amazonLibraryEnabled === true) {
+        void libraryService
+          .refreshInstalledProviders([{ provider: 'amazon' }])
+          .catch(() => undefined)
+      } else {
+        amazonLibraryService.reportDisabled()
+      }
+    }
     if (retroPauseTurningOff) void restoreRetroArchNetworkCommandsOnDisable()
     if (languageChanged) {
       geForceNowCatalogService.refreshIfStale()

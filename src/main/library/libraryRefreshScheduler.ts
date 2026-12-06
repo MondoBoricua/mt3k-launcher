@@ -5,7 +5,7 @@ const EXTERNAL_ACTIVITY_REFRESH_THRESHOLD_MS = 15_000
 
 export type InstalledLibraryProvider = Extract<
   GameProvider,
-  'steam' | 'epic' | 'gog' | 'xbox' | 'ea' | 'ubisoft'
+  'steam' | 'epic' | 'gog' | 'xbox' | 'ea' | 'ubisoft' | 'amazon'
 >
 
 export interface InstalledLibraryRefreshTarget {
@@ -19,13 +19,15 @@ const LAUNCHER_PROVIDERS = new Map<string, InstalledLibraryProvider>([
   ['launcher:gog', 'gog'],
   ['launcher:xbox', 'xbox'],
   ['launcher:ea', 'ea'],
-  ['launcher:ubisoft', 'ubisoft']
+  ['launcher:ubisoft', 'ubisoft'],
+  ['launcher:amazon', 'amazon']
 ])
 
 const PASSIVE_LOCAL_REFRESH_TARGETS: readonly InstalledLibraryRefreshTarget[] = [
   { provider: 'gog' },
   { provider: 'ea' },
-  { provider: 'ubisoft' }
+  { provider: 'ubisoft' },
+  { provider: 'amazon' }
 ]
 
 export function launcherProviderForApplicationId(

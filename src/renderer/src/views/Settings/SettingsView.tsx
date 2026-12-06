@@ -858,6 +858,13 @@ export function SettingsView(): JSX.Element {
     'ubisoft',
     'automatic'
   )
+  const amazonLibraryEnabled = usePreferencesStore((s) => s.amazonLibraryEnabled)
+  const amazonLibraryStatus = providerStatusOrFallback(
+    librarySnapshot.providerStatuses,
+    librarySnapshot.providerGames,
+    'amazon',
+    amazonLibraryEnabled ? 'automatic' : 'not-connected'
+  )
   const retroLibraryStatus = providerStatusOrFallback(
     librarySnapshot.providerStatuses,
     librarySnapshot.providerGames,
@@ -872,8 +879,24 @@ export function SettingsView(): JSX.Element {
     playStationLibraryStatus,
     eaLibraryStatus,
     ubisoftLibraryStatus,
+    amazonLibraryStatus,
     retroLibraryStatus
   ].filter((status) => status.state === 'ready').length
+
+  /** Activates or deactivates the Amazon Games library (off by default, Windows only). */
+  const setAmazonLibraryPreference = async (enabled: boolean): Promise<void> => {
+    try {
+      const next = await window.api.settings.set({ amazonLibraryEnabled: enabled })
+      setSettings(next)
+      usePreferencesStore.setState({ amazonLibraryEnabled: next.amazonLibraryEnabled === true })
+    } catch {
+      notify({
+        tone: 'error',
+        titleKey: 'settings.account.title',
+        messageKey: 'settings.libraryStatus.amazonEnableError'
+      })
+    }
+  }
   const accountSignature = `${account?.steamId ?? ''}:${epicAccount?.accountId ?? ''}:${playStationAccount?.accountId ?? ''}:${xboxAccount?.xuid ?? ''}`
   const previousAccountSignature = useRef(accountSignature)
   const [version, setVersion] = useState('')
@@ -3228,6 +3251,28 @@ export function SettingsView(): JSX.Element {
                       error={ubisoftLibraryStatus.state === 'error'}
                       connectLabel=""
                       signOutLabel=""
+                      language={language}
+                      t={t}
+                    />
+                    <LibraryProviderCard
+                      trackingProvider="amazon"
+                      store="Amazon Games"
+                      badge="a"
+                      badgeClass="bg-[#232f3e]"
+                      status={amazonLibraryStatus}
+                      description={
+                        amazonLibraryEnabled
+                          ? t('settings.libraryStatus.amazonEnabledDescription')
+                          : t('settings.libraryStatus.amazonDisabledDescription')
+                      }
+                      connected={amazonLibraryEnabled}
+                      automatic={amazonLibraryEnabled}
+                      waiting={false}
+                      error={amazonLibraryStatus.state === 'error'}
+                      connectLabel={t('settings.libraryStatus.amazonEnable')}
+                      signOutLabel={t('settings.libraryStatus.amazonDisable')}
+                      onConnect={() => void setAmazonLibraryPreference(true)}
+                      onLogout={() => void setAmazonLibraryPreference(false)}
                       language={language}
                       t={t}
                     />
