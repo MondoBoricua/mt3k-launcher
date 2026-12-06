@@ -1,4 +1,4 @@
-import { launchInputReady, ownsSessionRoot, PROVIDER_WAIT_MS } from '../shared/consoleSessionPolicy'
+import { highestOwnedRoot, launchInputReady, ownsSessionRoot, PROVIDER_WAIT_MS } from '../shared/consoleSessionPolicy'
 import { diagnosticLog } from './diagnosticLogStartup'
 import { isRestoreInProgress } from './saveRestoreService'
 import { t } from './i18n'
@@ -741,41 +741,44 @@ class WindowsProcessSampler extends EventEmitter {
 
 function closeLauncherProcesses(
   processes: WindowsProcess[],
-  ownedFamilies: ReadonlySet<LauncherFamily>
+  ownedFamilies: ReadonlySet<LauncherFamily>,
+  startedAt: number
 ): Promise<void> {
   if (process.platform !== 'win32' || ownedFamilies.size === 0) return Promise.resolve()
-  const processIds = processes
-    .filter(
-      (candidate) =>
-        isLauncherRootProcess(candidate) &&
-        ownedFamilies.has(launcherFamily(candidate) as LauncherFamily)
-    )
-    .map(processId)
-    .filter((pid) => pid > 0 && pid !== process.pid)
-  if (processIds.length === 0) return Promise.resolve()
-
-  const ids = processIds.join(',')
+  const targets = processes.filter(candidate =>
+    isLauncherRootProcess(candidate) && ownedFamilies.has(launcherFamily(candidate) as LauncherFamily) &&
+    Number.isSafeInteger(candidate.StartedAt) && candidate.StartedAt! >= startedAt &&
+    Number.isSafeInteger(processId(candidate)) && processId(candidate) > 0 && processId(candidate) !== process.pid
+  )
+  if (targets.length === 0) return Promise.resolve()
+  const identities = targets.map(row => `@{ Id=${processId(row)}; Created=${row.StartedAt} }`).join(',')
   const script = `
-$ids = @(${ids})
-foreach ($id in $ids) {
-  $client = Get-Process -Id $id -ErrorAction SilentlyContinue
-  if ($null -ne $client -and $client.MainWindowHandle -ne 0) {
-    $null = $client.CloseMainWindow()
+$ErrorActionPreference = 'Stop'
+$pinned = @()
+try {
+  foreach ($target in @(${identities})) {
+    $client = Get-Process -Id $target.Id -ErrorAction SilentlyContinue
+    if ($null -eq $client) { continue }
+    try {
+      $null = $client.Handle
+      if ([DateTimeOffset]::new($client.StartTime).ToUnixTimeMilliseconds() -ne $target.Created) { continue }
+      $pinned += $client
+      if ($client.MainWindowHandle -ne 0) { $null = $client.CloseMainWindow() }
+    } finally { if ($client -notin $pinned) { $client.Dispose() } }
   }
-}
-Start-Sleep -Milliseconds 1200
-foreach ($id in $ids) {
-  if (Get-Process -Id $id -ErrorAction SilentlyContinue) {
-    Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
-  }
-}`
+  Start-Sleep -Milliseconds 1200
+  foreach ($client in $pinned) { if (-not $client.HasExited) { $client.Kill() } }
+} finally { foreach ($client in $pinned) { $client.Dispose() } }`
 
   return new Promise((resolve) => {
     execFile(
       WINDOWS_POWERSHELL_PATH,
       ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encodedPowerShell(script)],
-      { windowsHide: true, encoding: 'utf8' },
-      () => resolve()
+      { windowsHide: true, encoding: 'utf8', timeout: 6000 },
+      (error) => {
+        if (error) console.warn('[session] launcher-cleanup-failed')
+        resolve()
+      }
     )
   })
 }
@@ -919,6 +922,8 @@ export class GameSessionManager extends EventEmitter {
   private status: GameLaunchStatus = { phase: 'idle' }
   private closeRoot?: { pid: number; created: number }
   private recoveryOpen = false
+  private waitDismissed = false
+  private closeInFlight = false
   private closeRequested = false
 
   private trace(event: string, detail = '', failed = false): void {
@@ -977,6 +982,7 @@ export class GameSessionManager extends EventEmitter {
     const game = this.activeGame
     return {
       ...this.status,
+      waitDismissed: this.waitDismissed,
       waitingForWindow: this.status.phase === 'running' && Boolean(this.sampler) && !this.runningGamePid,
       recoveryId: this.recoveryOpen ? this.activeToken : undefined,
       canCloseGame: this.recoveryOpen && Boolean(this.closeRoot),
@@ -1056,21 +1062,21 @@ export class GameSessionManager extends EventEmitter {
     this.scheduleProviderPresencePoll(0)
   }
 
-  openRecovery(): boolean {
+  openRecovery(focused = true): boolean {
     if (process.platform !== 'win32' || !settingsStore.store.consoleRecoveryEnabled ||
       !['launching', 'running'].includes(this.status.phase)) return false
     this.recoveryOpen = true
-    this.trace('launcher-restored', 'method=controller')
+    this.trace(focused ? 'launcher-restored' : 'recovery-pending-focus', 'method=controller', !focused)
     this.update(this.status)
     return true
   }
 
   async closeOwnedGame(recoveryId: number): Promise<boolean> {
     const root = this.closeRoot
-    if (!root || this.closeRequested || !this.recoveryOpen || recoveryId !== this.activeToken ||
+    if (!root || this.closeInFlight || !this.recoveryOpen || recoveryId !== this.activeToken ||
         this.status.phase !== 'running' || process.platform !== 'win32' ||
         !settingsStore.store.consoleRecoveryEnabled) return false
-    this.closeRequested = true
+    this.closeInFlight = true
     const script = `
 $ErrorActionPreference = 'Stop'
 $p = Get-Process -Id ${root.pid}
@@ -1078,13 +1084,15 @@ try {
   $null = $p.Handle
   if ([DateTimeOffset]::new($p.StartTime).ToUnixTimeMilliseconds() -ne ${root.created} -or $p.HasExited) { exit 1 }
   & "$env:SystemRoot\\System32\\taskkill.exe" /PID ${root.pid} /T /F
-  exit $LASTEXITCODE
+  if ($LASTEXITCODE -ne 0 -or -not $p.WaitForExit(1500)) { exit 1 }
+  exit 0
 } finally { $p.Dispose() }`
     const ok = await new Promise<boolean>(resolve => execFile(WINDOWS_POWERSHELL_PATH,
       ['-NoProfile', '-NonInteractive', '-EncodedCommand', encodedPowerShell(script)],
       { windowsHide: true, timeout: 6000 }, error => resolve(!error)))
     if (recoveryId !== this.activeToken) return ok
-    if (!ok) this.closeRequested = false
+    this.closeInFlight = false
+    if (ok) this.closeRequested = true
     this.trace(ok ? 'close-requested' : 'close-failed', `pid=${root.pid}`, !ok)
     return ok
   }
@@ -1138,12 +1146,12 @@ try {
 
   cancelPendingLaunch(): boolean {
     if (this.status.phase === 'launching' && this.status.providerWait && !this.runningGamePid) {
-      if (this.activeGame) this.suppressedProviderGameIds.add(this.activeGame.id)
-      this.sampler?.stop()
-      this.sampler = null
+      // The provider already accepted the game. Hide the curtain without losing its monitor.
+      this.waitDismissed = true
+      this.recoveryOpen = false
       this.releaseLaunchShield(false)
-      this.update({ phase: 'idle' })
-      this.activeToken++
+      this.trace('launch-wait-dismissed')
+      this.update(this.status)
       return true
     }
     const pending = this.pendingLaunchDelay
@@ -1236,8 +1244,7 @@ try {
     const token = ++this.activeToken
     this.activeGame = game
     if (isRestoreInProgress(game.id)) {
-      this.update({ phase: 'launching', gameId: game.id, gameName: game.name, provider: game.provider, requestedAt: Date.now() })
-      await this.fail(token, t('saveRestoreLaunchBlocked'), 'restore-in-progress')
+      await this.fail(token, t('saveRestoreLaunchBlocked'), 'restore-in-progress', game)
       return
     }
     const requestedAt = Date.now()
@@ -1453,7 +1460,8 @@ try {
         for (const candidate of lastProcesses) {
           if (!isLauncherRootProcess(candidate)) continue
           const family = launcherFamily(candidate)
-          if (family && !baselineLauncherFamilies.has(family)) ownedLauncherFamilies.add(family)
+          if (family && EXPECTED_LAUNCHER_FAMILIES[game.provider].has(family) &&
+              !baselineLauncherFamilies.has(family)) ownedLauncherFamilies.add(family)
         }
 
         const candidates = lastProcesses
@@ -1593,21 +1601,24 @@ try {
         }
 
         const previousRoot = this.closeRoot
-        if (previousRoot && processesByPid.get(previousRoot.pid)?.StartedAt !== previousRoot.created) {
-          this.closeRoot = undefined
-        }
-        if (!this.closeRoot) {
-          const owned = activePrimary.find(candidate => ownsSessionRoot({
-            pid: candidate.pid, created: candidate.process.StartedAt ?? 0, dispatch: startedAt,
-            inBaseline: baselineInstance(candidate.process, baselineByPid),
-            direct: directlySpawnedGamePids.has(candidate.pid),
-            providerReported: providerReportedGamePids.has(candidate.pid),
-            exactPath: Boolean(candidate.process.ExecutablePath) &&
-              normalizedPath(candidate.process.ExecutablePath) === expectedExecutablePath(game)
-          }))
-          if (owned) this.closeRoot = { pid: owned.pid, created: owned.process.StartedAt! }
-        }
-        if (this.recoveryOpen && previousRoot !== this.closeRoot) this.update(this.status)
+        // A provider may report both the game and its child; the scorer may pin the child first.
+        const potentialRoots = new Map(candidates.map(candidate => [candidate.pid, candidate]))
+        for (const candidate of activePrimary) potentialRoots.set(candidate.pid, candidate)
+        const owned = [...potentialRoots.values()].filter(candidate => {
+          const created = candidate.process.StartedAt ?? 0
+          return (candidate.pid === previousRoot?.pid && created === previousRoot.created) ||
+            ownsSessionRoot({
+              pid: candidate.pid, created, dispatch: startedAt,
+              inBaseline: baselineInstance(candidate.process, baselineByPid),
+              direct: directlySpawnedGamePids.has(candidate.pid),
+              providerReported: providerReportedGamePids.has(candidate.pid),
+              exactPath: Boolean(candidate.process.ExecutablePath) &&
+                normalizedPath(candidate.process.ExecutablePath) === expectedExecutablePath(game)
+            })
+        }).map(candidate => ({ pid: candidate.pid, created: candidate.process.StartedAt! }))
+        this.closeRoot = highestOwnedRoot(owned, processesByPid, previousRoot)
+        if (this.recoveryOpen && (previousRoot?.pid !== this.closeRoot?.pid ||
+            previousRoot?.created !== this.closeRoot?.created)) this.update(this.status)
 
         if (activePrimary.length > 0) {
           if (!gameFocusHandedOff) {
@@ -1790,7 +1801,8 @@ try {
       // Playtime persistence failure must not trap the user outside ORBIT.
     }
     if (this.status.trackingMethod !== 'geforce-now-window' && settingsStore.store.closeLaunchersAfterGame) {
-      void closeLauncherProcesses(processes, ownedLauncherFamilies)
+      await closeLauncherProcesses(processes, ownedLauncherFamilies, startedAt)
+      if (token !== this.activeToken) return
     }
     if (shouldBackup && this.callbacks.onGameEnded) {
       let result: LocalGameBackupResult
@@ -1815,12 +1827,15 @@ try {
   private async fail(
     token: number,
     message: string,
-    failureReason: GameLaunchFailureReason
+    failureReason: GameLaunchFailureReason,
+    rejectedGame?: LibraryGame
   ): Promise<void> {
     if (token !== this.activeToken) return
     const waitingInLauncher = this.launchTargetRevealed && !this.runningGamePid
     this.update({
       ...this.status,
+      ...(rejectedGame && { gameId: rejectedGame.id, gameName: rejectedGame.name,
+        provider: rejectedGame.provider, requestedAt: Date.now() }),
       phase: 'error',
       cancelableUntil: undefined,
       failureReason,
@@ -2218,7 +2233,7 @@ try {
   }
 
   private maintainLaunchShield(token: number): void {
-    if (token !== this.activeToken || this.launchTargetRevealed || this.mainWindow.isDestroyed()) {
+    if (token !== this.activeToken || this.waitDismissed || this.launchTargetRevealed || this.mainWindow.isDestroyed()) {
       return
     }
     if (this.mainWindow.isMinimized()) this.mainWindow.restore()
@@ -2277,7 +2292,11 @@ try {
       this.trace('session-ended', previous.trackingMethod === 'geforce-now-window' && previous.startedAt
         ? 'reason=cloud-handoff' : 'reason=launch-dismissed')
     }
-    if (status.phase === 'idle') this.closeRequested = false
+    if (status.phase === 'idle') {
+      this.closeRequested = false
+      this.closeInFlight = false
+      this.waitDismissed = false
+    }
     if (status.phase === 'idle' || status.phase === 'error' || status.phase === 'returning') {
       this.runningGamePid = undefined
       this.closeRoot = undefined

@@ -1443,7 +1443,7 @@ export const spanish = {
     "launch.resume": "Volver al juego",
     "launch.actionFailed": "La acción falló. Inténtalo de nuevo.",
     "launch.recovery": "Recuperación con mando",
-    "launch.recoveryBody": "Mantén pulsado el atajo de mando configurado para volver a MT3K, abrir el teclado o cerrar el juego que iniciaste.",
+    "launch.recoveryBody": "Activa el atajo de mando y elige su botón en los ajustes de mando. Mantenlo pulsado durante el juego para abrir la recuperación.",
   "launch.showLauncher": "Mostrar lanzador",
   "launch.stopTracking": "Detener seguimiento",
   "launch.stopTrackingHold": "Mantén {seconds} s · Detener seguimiento",

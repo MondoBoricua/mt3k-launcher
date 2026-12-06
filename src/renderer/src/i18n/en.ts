@@ -1540,7 +1540,7 @@ export const english = {
     "launch.resume": "Return to game",
     "launch.actionFailed": "The action failed. Try again.",
     "launch.recovery": "Controller recovery",
-    "launch.recoveryBody": "Hold the configured hardware shortcut to return to MT3K, open the system keyboard or close a game you launched.",
+    "launch.recoveryBody": "Enable the hardware shortcut and choose its button in Controller settings. Hold it during a game to open recovery.",
     'launch.showLauncher': 'Show launcher',
     'launch.stopTracking': 'Stop tracking',
     'launch.stopTrackingHold': 'Hold {seconds} sec. · Stop tracking',

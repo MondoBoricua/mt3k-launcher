@@ -1550,7 +1550,7 @@ export const translations = {
     "launch.resume": "Zurück zum Spiel",
     "launch.actionFailed": "Aktion fehlgeschlagen. Versuche es erneut.",
     "launch.recovery": "Rückkehr per Controller",
-    "launch.recoveryBody": "Halte die konfigurierte Controller-Taste gedrückt, um zu MT3K zurückzukehren, die Tastatur zu öffnen oder das gestartete Spiel zu beenden.",
+    "launch.recoveryBody": "Aktiviere das Hardware-Kürzel in den Controller-Einstellungen und wähle eine Taste. Halte sie im Spiel gedrückt, um die Wiederherstellung zu öffnen.",
     'launch.showLauncher': 'Launcher anzeigen',
     'launch.stopTracking': 'Tracking beenden',
     'launch.stopTrackingHold': '{seconds} Sek. halten · Tracking beenden',

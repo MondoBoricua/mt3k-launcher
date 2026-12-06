@@ -1034,7 +1034,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   const backgroundServiceManager = new OrbitBackgroundMode(mainWindow, {
     // El atajo de hardware solo abre el menú si el toggle está prendido
     // y la sesión que corre es RetroArch, no un emulador suelto.
-    onRecovery: () => gameSessionManager.openRecovery(),
+    onRecovery: (focused) => gameSessionManager.openRecovery(focused),
     retroArchPauseEligible: () =>
       settingsStore.store.retroPauseMenuEnabled === true &&
       gameSessionManager.isRetroArchSession()

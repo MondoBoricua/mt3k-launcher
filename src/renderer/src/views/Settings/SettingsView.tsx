@@ -2839,7 +2839,7 @@ export function SettingsView(): JSX.Element {
                       <SettingsToggle
                         id="consoleRecoveryEnabled"
                         active={settings?.consoleRecoveryEnabled === true}
-                        disabled={!navigator.userAgent.includes('Windows')}
+                        disabled={window.electron?.process.platform !== 'win32'}
                         title={t('launch.recovery')}
                         description={t('launch.recoveryBody')}
                         defaultInactive

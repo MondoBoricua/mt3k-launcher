@@ -78,6 +78,35 @@ function responseHeaders(mimeType: string): HeadersInit {
   }
 }
 
+export function clearMusicFailure(key: string): void {
+  failures.delete(key)
+}
+
+export function musicCoolingDown(key: string): boolean {
+  return (failures.get(key)?.until ?? 0) > Date.now()
+}
+
+export function recordMusicFailure(key: string, phase: 'prepare' | 'stream' | 'resolve'): void {
+  const count = (failures.get(key)?.count ?? 0) + 1
+  const delay = musicRetryDelay(count)
+  failures.delete(key)
+  failures.set(key, { count, until: Date.now() + delay })
+  if (failures.size > MAX_STREAMS) failures.delete(failures.keys().next().value!)
+  console.warn(`[title-music] ${phase} failed; cooldownMs=${delay}`)
+}
+
+export async function prepareWithMusicBackoff<T>(videoId: string, prepare: (id: string) => Promise<T>): Promise<T | null> {
+  const signal = titleMusicPlaybackSignal()
+  if (signal.aborted || musicCoolingDown(videoId)) return null
+  try {
+    const source = await prepare(videoId)
+    return signal.aborted ? null : source
+  } catch {
+    if (!signal.aborted) recordMusicFailure(videoId, 'prepare')
+    return null
+  }
+}
+
 export function handleTitleMusicMediaRequest(request: Request): Promise<Response> | undefined {
   const source = streamForRequest(request.url)
   if (!source) return undefined
@@ -87,18 +116,12 @@ export function handleTitleMusicMediaRequest(request: Request): Promise<Response
   if (request.method !== 'GET') {
     return Promise.resolve(new Response(null, { status: 405, headers: { allow: 'GET, HEAD' } }))
   }
-  const previous = failures.get(source.videoId)
-  if (request.signal.aborted || playback.signal.aborted || (previous && previous.until > Date.now())) {
+  if (request.signal.aborted || playback.signal.aborted || musicCoolingDown(source.videoId)) {
     return Promise.resolve(new Response(null, { status: 503 }))
   }
   const signal = AbortSignal.any([playback.signal, request.signal])
   const recordFailure = (): void => {
-    if (signal.aborted) return
-    const count = (failures.get(source.videoId)?.count ?? 0) + 1
-    failures.delete(source.videoId)
-    failures.set(source.videoId, { count, until: Date.now() + musicRetryDelay(count) })
-    if (failures.size > MAX_STREAMS) failures.delete(failures.keys().next().value!)
-    console.warn(`[title-music] Stream failed; cooldownMs=${musicRetryDelay(count)}`)
+    if (!signal.aborted) recordMusicFailure(source.videoId, 'stream')
   }
   return source.open().then(({ abort, mimeType, stream }) => {
     const reader = stream.getReader()
@@ -121,7 +144,7 @@ export function handleTitleMusicMediaRequest(request: Request): Promise<Response
           const { done, value } = await reader.read()
           if (done) {
             cleanup()
-            if (!signal.aborted) failures.delete(source.videoId)
+            if (!signal.aborted) clearMusicFailure(source.videoId)
             controller.close()
           } else {
             controller.enqueue(value)

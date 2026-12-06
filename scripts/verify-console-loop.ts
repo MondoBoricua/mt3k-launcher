@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { launchInputReady, ownsSessionRoot, musicRetryDelay } from '../src/shared/consoleSessionPolicy.ts'
 import {
-  handleTitleMusicMediaRequest, registerTitleMusicStream, setTitleMusicSessionActive
+  handleTitleMusicMediaRequest, prepareWithMusicBackoff, registerTitleMusicStream, setTitleMusicSessionActive
 } from '../src/main/titleMusic/titleMusicProtocol.ts'
 
 assert.equal(launchInputReady(100, 1599), false)
@@ -40,3 +40,26 @@ assert.equal((await handleTitleMusicMediaRequest(new Request(broken)))?.status, 
 assert.equal((await handleTitleMusicMediaRequest(request))?.status, 503)
 assert.equal(opened, 1)
 console.log('Console loop: input guard, process ownership, retry bounds, stream cancellation and per-video cooldown passed.')
+
+const { default: verifySessionManager } = await import('./verify-session-manager.cjs')
+await verifySessionManager(await import('../src/shared/consoleSessionPolicy.ts'))
+const { highestOwnedRoot } = await import('../src/shared/consoleSessionPolicy.ts')
+const child = { pid: 34, created: 120 }, parent = { pid: 32, created: 100 }
+const rows = new Map([[34, { ParentProcessId: 33, StartedAt: 120 }],
+  [33, { ParentProcessId: 32, StartedAt: 110 }], [32, { ParentProcessId: 1, StartedAt: 100 }]])
+assert.equal(highestOwnedRoot([child, parent], rows, child), parent)
+assert.equal(highestOwnedRoot([child], rows), child)
+rows.set(33, { ParentProcessId: 32, StartedAt: 140 })
+assert.equal(highestOwnedRoot([child, parent], rows), child)
+console.log('Manager close retry, concurrent exclusion and highest owned root passed.')
+
+let prepares = 0
+const failPreparation = async () => { prepares++; throw new Error('unavailable') }
+assert.equal(await prepareWithMusicBackoff('audio-1', failPreparation), null)
+assert.equal(await prepareWithMusicBackoff('audio-1', failPreparation), null)
+assert.equal(prepares, 1, 'preparation uses the same per-video cooldown as playback')
+setTitleMusicSessionActive(true)
+assert.equal(await prepareWithMusicBackoff('audio-2', failPreparation), null)
+assert.equal(prepares, 1)
+setTitleMusicSessionActive(false)
+console.log('Title music: preparation failure cooldown and session suspension passed.')
