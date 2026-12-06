@@ -98,7 +98,7 @@ assert.doesNotMatch(webService, /cookies\.get|executeJavaScript|localStorage|Bro
 assert.match(externalWindowActivation, /\$\{WIN32_QUERY_FALLBACK\}/u)
 assert.match(externalWindowActivation, /\$rows = @\(Get-Mt3kWin32Rows Win32_Process\)/u)
 assert.match(WIN32_QUERY_FALLBACK, /\$query = @\{ ClassName = \$ClassName; ErrorAction = 'Stop' \}/u)
-assert.match(WIN32_QUERY_FALLBACK, /try \{ \$rows = @\(Get-CimInstance @query\) \}\s*catch \{\s*\$query\.Remove\('ClassName'\)\s*\$query\.Class = \$ClassName\s*\$rows = @\(Get-WmiObject @query\)/u)
+assert.match(WIN32_QUERY_FALLBACK, /try \{ \$rows = @\(Get-CimInstance @query\) \}\s*catch \{\s*\$query\.Remove\('ClassName'\)\s*\$query\.Class = \$ClassName\s*\$query\.ErrorAction = \$ErrorActionPreference\s*try \{ \$rows = @\(Get-WmiObject @query\) \}/u)
 assert.match(externalWindowActivation, /AttachThreadInput/u)
 assert.match(externalWindowActivation, /SetForegroundWindow/u)
 assert.match(externalWindowActivation, /candidate\.MainWindowHandle/u)

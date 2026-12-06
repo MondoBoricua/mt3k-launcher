@@ -76,7 +76,7 @@ export function windowsProcessIdentity(
   const script = [
     WIN32_QUERY_FALLBACK,
     WIN32_DATE_CONVERSION,
-    `$candidate=Get-Mt3kWin32Rows Win32_Process -Filter 'ProcessId = ${processId}'`,
+    `$candidate=Get-Mt3kWin32Rows Win32_Process -Filter 'ProcessId = ${processId}' -ErrorAction SilentlyContinue`,
     "if($candidate){$created=if($candidate.CreationDate){(Convert-Mt3kWin32Date $candidate.CreationDate).ToUniversalTime().ToString('o')}else{$null};[Console]::Out.Write(([pscustomobject]@{executablePath=$candidate.ExecutablePath;commandLine=$candidate.CommandLine;createdAt=$created}|ConvertTo-Json -Compress))}"
   ].join(';')
   return new Promise((resolve) => {

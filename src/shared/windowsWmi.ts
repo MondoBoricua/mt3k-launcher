@@ -1,6 +1,7 @@
 // Windows PowerShell 5.1: CIM can fail to initialize even when legacy WMI works.
 export const WIN32_QUERY_FALLBACK = String.raw`
 function Get-Mt3kWin32Rows {
+  [CmdletBinding()]
   param([string]$ClassName, [string]$Filter)
   $query = @{ ClassName = $ClassName; ErrorAction = 'Stop' }
   if ($PSBoundParameters.ContainsKey('Filter')) { $query.Filter = $Filter }
@@ -8,7 +9,13 @@ function Get-Mt3kWin32Rows {
   catch {
     $query.Remove('ClassName')
     $query.Class = $ClassName
-    $rows = @(Get-WmiObject @query)
+    $query.ErrorAction = $ErrorActionPreference
+    try { $rows = @(Get-WmiObject @query) }
+    catch {
+      # Terminating exceptions can escape even when a provider is called silently.
+      if ($ErrorActionPreference -eq 'SilentlyContinue' -or $ErrorActionPreference -eq 'Ignore') { return }
+      throw
+    }
   }
   $rows
 }

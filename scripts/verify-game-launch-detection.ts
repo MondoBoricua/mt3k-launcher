@@ -134,7 +134,7 @@ const sessionManagerSource = readFileSync(
 )
 const fastBaselineIndex = sessionManagerSource.indexOf("Kind = 'snapshot'")
 const targetedWmiIndex = sessionManagerSource.indexOf(
-  'Get-CimInstance Win32_Process -Filter $filter'
+  'Get-Mt3kWin32Rows Win32_Process -Filter $filter'
 )
 assert.ok(fastBaselineIndex >= 0 && targetedWmiIndex > fastBaselineIndex)
 assert.equal(sessionManagerSource.includes('[Console]::In.ReadLineAsync()'), false)

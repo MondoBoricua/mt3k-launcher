@@ -38,6 +38,15 @@ for (const [name, script] of Object.entries(scripts)) {
   assert.match(script, /Get-WmiObject/, name)
   assert.match(script, /ErrorAction\s*=?\s*'?Stop/, name)
 }
+assert.match(scripts.gameSessionManager, /\$ErrorActionPreference = 'SilentlyContinue'/)
+assert.match(scripts.gameSessionManager, /\$rows = @\(Get-Mt3kWin32Rows Win32_Process -Filter \$filter\)/)
+assert.match(scripts.externalWindowActivation, /\$ErrorActionPreference = 'SilentlyContinue'/)
+assert.match(scripts.externalWindowActivation, /\$rows = @\(Get-Mt3kWin32Rows Win32_Process\)/)
+assert.match(scripts.systemStatusService, /\$ErrorActionPreference = 'Stop'/)
+assert.match(scripts.systemStatusService, /Get-Mt3kWin32Rows Win32_IP4RouteTable -Filter "Destination='0.0.0.0'" -ErrorAction SilentlyContinue/)
+assert.match(scripts.windowsProcess, /Get-Mt3kWin32Rows Win32_Process -Filter 'ProcessId = 1234' -ErrorAction SilentlyContinue/)
+assert.match(scripts.orbitBackgroundServiceWatchdog, /\$ErrorActionPreference='Stop'/)
+assert.match(scripts.RegisterMt3kLauncherXboxMode, /\$ErrorActionPreference = 'Stop'/)
 const create = wmiCreateProcessScript('"C:\\O\'Neil\\example.exe" --help')
 assert.match(create, /O''Neil/)
 assert.match(create, /try \{ \$r = Invoke-CimMethod.*-ErrorAction Stop \} catch \{ \$r = \(\[wmiclass\]'Win32_Process'\)\.Create\(\$command\) \}/)
@@ -83,6 +92,42 @@ try {
     assert.ifError(parse.error)
     console.log(parse.stdout)
     assert.equal(parse.status, 0, parse.stderr)
+    const mocks = String.raw`
+function Get-CimInstance {
+  [CmdletBinding()]
+  param([string]$ClassName, [string]$Filter)
+  if ($ClassName -ne 'Win32_Process' -or $Filter -ne 'ProcessId = 1234' -or $ErrorActionPreference -ne 'Stop') { throw 'CIM arguments changed' }
+  [Console]::Out.WriteLine('CIM attempted')
+  throw 'mock CIM failed'
+}
+function Get-WmiObject {
+  [CmdletBinding()]
+  param([string]$Class, [string]$Filter)
+  if ($Class -ne 'Win32_Process' -or $Filter -ne 'ProcessId = 1234') { throw 'WMI arguments changed' }
+  [Console]::Out.WriteLine('WMI preference: ' + $ErrorActionPreference)
+  throw 'mock WMI failed'
+}
+`
+    for (const [preference, override, expected] of [
+      ['SilentlyContinue', '', 'SilentlyContinue'],
+      ['Stop', '', 'Stop'],
+      ['Stop', ' -ErrorAction SilentlyContinue', 'SilentlyContinue'],
+      ['SilentlyContinue', ' -ErrorAction Stop', 'Stop']
+    ]) {
+      const mockScript = WIN32_QUERY_FALLBACK + mocks +
+        "\n$ErrorActionPreference = '" + preference + "'\n" +
+        "$rows = @(Get-Mt3kWin32Rows Win32_Process -Filter 'ProcessId = 1234'" + override + ")\n" +
+        "if ($rows.Count -ne 0) { throw 'Expected no rows' }; [Console]::Out.WriteLine('continued with no rows')"
+      const result = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', mockScript], { encoding: 'utf8' })
+      assert.ifError(result.error)
+      const expectedOutput = ['CIM attempted', 'WMI preference: ' + expected]
+      if (expected === 'SilentlyContinue') expectedOutput.push('continued with no rows')
+      assert.equal(result.stdout.trim(), expectedOutput.join('\n'), result.stderr)
+      assert.equal(result.status, expected === 'Stop' ? 1 : 0, result.stderr)
+      if (expected === 'Stop') assert.match(result.stderr, /mock WMI failed/)
+      console.log('Mocked double failure:', preference + override, '=>', expected, 'exit', result.status)
+    }
+
   }
 } finally {
   if (!process.env.CIM_SAMPLE_DIR) rmSync(output, { recursive: true, force: true })

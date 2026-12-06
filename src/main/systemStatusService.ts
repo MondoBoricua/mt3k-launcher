@@ -49,7 +49,7 @@ try {
 try {
   $adapters = @(Get-Mt3kWin32Rows -ClassName Win32_NetworkAdapter -Filter "NetEnabled=True" |
     Where-Object { $_.PhysicalAdapter -and -not [string]::IsNullOrWhiteSpace([string]$_.MACAddress) })
-  $defaultRoute = Get-Mt3kWin32Rows Win32_IP4RouteTable -Filter "Destination='0.0.0.0'" |
+  $defaultRoute = Get-Mt3kWin32Rows Win32_IP4RouteTable -Filter "Destination='0.0.0.0'" -ErrorAction SilentlyContinue |
     Sort-Object Metric1 |
     Select-Object -First 1
   $adapter = if ($null -ne $defaultRoute) {
