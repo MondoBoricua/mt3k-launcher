@@ -17,7 +17,8 @@ import { prepareRetroFullscreen } from './retro/retroLaunchPreparation'
 import { ensureRetroArchNetworkCommands } from './retro/retroArchNetworkConfig'
 import { playStationRemotePlayService } from './playstation/remotePlay'
 import { moonlightService } from './moonlight/moonlightService'
-import { getSteamAppsDirectories, getSteamInstallPath } from './steam/steamInstall'
+import { getSteamAppsDirectories } from './steam/steamInstall'
+import { findSteamClientExecutable, steamLaunchArguments } from './steam/steamClient'
 import {
   steamDirectInstallArguments,
   waitForSteamInstallStart
@@ -88,7 +89,7 @@ function launchWindowsApplication(applicationId: string): Promise<number> {
   return launchDetached('explorer.exe', [`shell:AppsFolder\\${applicationId}`], undefined, true)
 }
 
-function launchDetached(
+export function launchDetached(
   executable: string,
   args: readonly string[],
   cwd?: string,
@@ -225,25 +226,7 @@ function installedProviderExecutable(game: LibraryGame): { executable: string; c
 }
 
 function steamExecutable(game: LibraryGame): string | undefined {
-  const candidates: string[] = []
-  const installDir = game.installDir?.trim()
-  if (installDir) {
-    const normalized = installDir.replace(/\//g, '\\')
-    const marker = '\\steamapps\\common\\'
-    const markerIndex = normalized.toLowerCase().indexOf(marker)
-    if (markerIndex > 0) candidates.push(path.join(normalized.slice(0, markerIndex), 'steam.exe'))
-  }
-
-  const steamPath = getSteamInstallPath()
-  if (steamPath) candidates.push(path.join(steamPath, 'steam.exe'))
-
-  const programFilesX86 = process.env['ProgramFiles(x86)']
-  const programFiles = process.env.ProgramFiles
-  if (programFilesX86) candidates.push(path.join(programFilesX86, 'Steam', 'steam.exe'))
-  if (programFiles) candidates.push(path.join(programFiles, 'Steam', 'steam.exe'))
-  candidates.push('C:\\Program Files (x86)\\Steam\\steam.exe')
-
-  return candidates.find((candidate, index) => candidates.indexOf(candidate) === index && existsSync(candidate))
+  return findSteamClientExecutable(game.installDir)
 }
 
 async function installSteamGame(game: LibraryGame): Promise<GameInstallRequestState> {
@@ -366,7 +349,7 @@ export async function launchGame(game: LibraryGame, awaitingConsent?: () => void
     if (game.installed) {
       const executable = steamExecutable(game)
       if (executable) {
-        await launchDetached(executable, ['-silent', '-applaunch', String(game.appId)], undefined, true)
+        await launchDetached(executable, await steamLaunchArguments(game.appId), undefined, true)
         return {}
       }
     } else {

@@ -343,6 +343,11 @@ async function startOrbitUi(): Promise<void> {
   const closeCommandServer = await startOrbitAppCommandServer(mainWindow)
   app.once('before-quit', () => void closeCommandServer())
 
+  // Deferred and fire-and-forget: Steam warms up well after the launcher is usable.
+  const { scheduleSteamWarmup } = await import('./steam/steamWarmup')
+  const cancelSteamWarmup = scheduleSteamWarmup({ startedInBackground: startInBackground })
+  app.once('before-quit', cancelSteamWarmup)
+
   app.on('second-instance', (_event, argv) => {
     if (argv.includes('--orbit-background') || hasOrbitProcessArgument(argv, ORBIT_AGENT_ARGUMENT)) return
     const window = BrowserWindow.getAllWindows()[0]

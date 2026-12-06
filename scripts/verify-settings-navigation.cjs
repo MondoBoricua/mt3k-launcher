@@ -1505,6 +1505,13 @@ async function main() {
   await js('settingsQA.setPage("experience"); settingsQA.setLanguage("en")')
   await settle()
   await waitFor('settingsQA.state().headers.includes("lossless-scaling")')
+  // Steam client options live with the other launch-behavior switches.
+  await click('launch-behavior')
+  const launchToggles = await js('[...document.querySelectorAll("#settings-launch-behavior-panel [data-setting-toggle]")].map(e => e.dataset.settingToggle)')
+  assert.deepEqual(launchToggles.slice(-2), ['steamWarmupEnabled', 'steamDesktopModeEnabled'], 'Steam warm-up and desktop mode follow the launcher switches')
+  assert.match(await js('document.getElementById("settings-launch-behavior-panel").textContent'), /Warm up Steam in the background/)
+  assert.match(await js('document.getElementById("settings-launch-behavior-panel").textContent'), /Open Steam in desktop mode/)
+  await key('Escape')
   await click('lossless-scaling')
   const losslessToggles = () => js('[...document.querySelectorAll("#settings-lossless-scaling-panel [data-setting-toggle]")].map(e => e.dataset.settingToggle)')
   assert.deepEqual(await losslessToggles(), ['losslessScalingEnabled'], 'Only the main switch while Lossless Scaling is off')

@@ -9,6 +9,7 @@ import { validateRommServerUrl } from '@shared/rommPolicy'
 import { DEFAULT_LANGUAGE, normalizeLanguage } from '@shared/language'
 import Store from 'electron-store'
 import { normalizeGeForceNowLaunchMode } from '@shared/geforceNow'
+import { isSteamDesktopModeEnabled, isSteamWarmupEnabled } from './steam/steamClientLaunchPolicy'
 import { isMoonlightSupportedPlatform, normalizeMoonlightHosts } from '@shared/moonlight'
 import { normalizeTextScale, TEXT_SCALE_DEFAULT } from '@shared/textScale'
 import {
@@ -99,6 +100,10 @@ const defaults: OrbitSettings = {
   moonlightEnabled: false,
   moonlightHosts: [],
   closeLaunchersAfterGame: false,
+  // Windows only: start Steam minimized after launch so the first Steam game skips its cold start.
+  steamWarmupEnabled: true,
+  // Windows only: steam.exe started by MT3K gets -nobigpicture; the user's StartupMode is untouched.
+  steamDesktopModeEnabled: true,
   inGameLightweightMode: IN_GAME_LIGHTWEIGHT_MODE_DEFAULT,
   notificationsEnabled: true,
   notificationPosition: 'top-right',
@@ -175,6 +180,8 @@ export function publicSettingsSnapshot(): OrbitSettings {
   snapshot.amazonLibraryEnabled =
     process.platform === 'win32' && snapshot.amazonLibraryEnabled === true
   snapshot.fsr4LiteAutoUpdate = snapshot.fsr4LiteAutoUpdate !== false
+  snapshot.steamWarmupEnabled = isSteamWarmupEnabled(process.platform, snapshot.steamWarmupEnabled)
+  snapshot.steamDesktopModeEnabled = isSteamDesktopModeEnabled(process.platform, snapshot.steamDesktopModeEnabled)
   snapshot.fsr4LiteOverlayDefault = snapshot.fsr4LiteOverlayDefault === true
   snapshot.fsr4LiteRenderScaleDefault = isFsr4RenderScale(snapshot.fsr4LiteRenderScaleDefault)
     ? snapshot.fsr4LiteRenderScaleDefault

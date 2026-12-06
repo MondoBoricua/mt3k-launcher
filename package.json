@@ -34,6 +34,7 @@
     "verify:metadata-search": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-metadata-store-search.ts",
     "verify:ui-audio": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-ui-audio.ts",
     "verify:ui-audio:storage": "electron scripts/verify-ui-audio-storage.cjs",
+    "verify:steam-warmup": "node --experimental-strip-types scripts/verify-steam-warmup.ts",
     "verify:steam-install": "node --experimental-strip-types scripts/verify-steam-install-request.ts",
     "verify:xbox-install": "node --experimental-strip-types scripts/verify-xbox-install-request.ts",
     "verify:xbox-library": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-xbox-library-reconciliation.ts",
