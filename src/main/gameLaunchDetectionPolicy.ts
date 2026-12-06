@@ -34,6 +34,11 @@ const PROVISIONAL_HANDOFF_GRACE_MS: Record<GameProvider, number> = {
 }
 
 export const GAME_PROCESS_CANDIDATE_STABILITY_MS = 650
+/** Provider progress newer than this keeps the startup wait open. */
+export const PROVIDER_PROGRESS_FRESH_MS = 60_000
+/** No amount of provider progress waits longer than this after the hand-off. */
+export const PROVIDER_PROGRESS_MAX_WAIT_MS = 10 * 60_000
+const ABSOLUTE_DEADLINE_SLACK_MS = 5_000
 const PROCESS_SAMPLE_GRACE_MS = 1_500
 const MAX_PROVIDER_SESSION_LOOKBACK_MS = 30 * 24 * 60 * 60 * 1_000
 
@@ -205,13 +210,40 @@ export class LaunchStartupTracker {
   readonly deadline: number
   readonly absoluteDeadline: number
   private readonly handoffGraceMs: number
+  private readonly progressCap: number
   private sawCandidate = false
   private provisionalMissingSince: number | undefined
+  private progressDeadline: number | undefined
 
   constructor(startedAt: number, provider: GameProvider) {
     this.deadline = startedAt + launchNoEvidenceTimeoutMs(provider)
     this.handoffGraceMs = provisionalHandoffGraceMs(provider)
-    this.absoluteDeadline = this.deadline + this.handoffGraceMs + 5_000
+    this.absoluteDeadline = this.deadline + this.handoffGraceMs + ABSOLUTE_DEADLINE_SLACK_MS
+    this.progressCap = startedAt + PROVIDER_PROGRESS_MAX_WAIT_MS
+  }
+
+  /**
+   * Records provider-reported launch progress (e.g. Steam updating the game or
+   * running its install script). Fresh progress keeps the no-evidence window
+   * open up to a fixed cap; it never shortens the provider's original window.
+   */
+  noteProviderProgress(at: number): void {
+    if (!Number.isFinite(at)) return
+    const extended = Math.min(at + PROVIDER_PROGRESS_FRESH_MS, this.progressCap)
+    this.progressDeadline = Math.max(this.progressDeadline ?? extended, extended)
+  }
+
+  private effectiveDeadline(): number {
+    return Math.max(this.deadline, this.progressDeadline ?? this.deadline)
+  }
+
+  private effectiveAbsoluteDeadline(): number {
+    return this.progressDeadline === undefined
+      ? this.absoluteDeadline
+      : Math.max(
+          this.absoluteDeadline,
+          this.progressDeadline + this.handoffGraceMs + ABSOLUTE_DEADLINE_SLACK_MS
+        )
   }
 
   noteCandidateSeen(): void {
@@ -237,9 +269,10 @@ export class LaunchStartupTracker {
     // window. Slow anti-cheat and store hand-offs therefore retain at least the
     // full no-evidence timeout, while a late helper can still receive its small
     // bounded replacement grace.
+    const deadline = this.effectiveDeadline()
     const evidenceDeadline = this.provisionalMissingSince
-      ? Math.max(this.deadline, this.provisionalMissingSince + this.handoffGraceMs)
-      : this.deadline
+      ? Math.max(deadline, this.provisionalMissingSince + this.handoffGraceMs)
+      : deadline
     const candidateCanStillStabilize =
       candidateSeenAt !== undefined &&
       candidateSeenAt <= evidenceDeadline + PROCESS_SAMPLE_GRACE_MS &&
@@ -251,12 +284,12 @@ export class LaunchStartupTracker {
       return now >= evidenceDeadline ? 'startup-ended' : undefined
     }
 
-    if (now < this.deadline) return undefined
+    if (now < deadline) return undefined
     return this.sawCandidate ? 'startup-ended' : 'not-started'
   }
 
   absoluteFailureReason(now: number): GameLaunchFailureReason | undefined {
-    if (now < this.absoluteDeadline) return undefined
+    if (now < this.effectiveAbsoluteDeadline()) return undefined
     return this.sawCandidate ? 'startup-ended' : 'not-started'
   }
 }

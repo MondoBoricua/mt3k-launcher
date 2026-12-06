@@ -4,7 +4,8 @@ import { AlertTriangle, ExternalLink, X } from 'lucide-react'
 import {
   GAME_LAUNCH_CANCEL_WINDOW_MS,
   GAME_TRACKING_STOP_HOLD_MS,
-  type GameLaunchStatus
+  type GameLaunchStatus,
+  type SteamLaunchStage
 } from '@shared/ipc'
 import { launchInputReady } from '@shared/consoleSessionPolicy'
 import { isGuestModeActive, useGuestModeStore } from '@renderer/state/guestModeStore'
@@ -19,6 +20,15 @@ import { subscribeBackInput } from '@renderer/lib/backHandlerStack'
 interface Props {
   status: GameLaunchStatus
 }
+
+const STEAM_STAGE_TITLE_KEYS = {
+  starting: 'launch.steam.starting',
+  updating: 'launch.steam.updating',
+  'installing-components': 'launch.steam.installingComponents',
+  'cloud-sync': 'launch.steam.cloudSync',
+  'waiting-user': 'launch.steam.waitingUser',
+  launching: 'launch.steam.launching'
+} as const satisfies Record<SteamLaunchStage, string>
 
 function elapsedLabel(startedAt?: number): string | null {
   if (!startedAt) return null
@@ -264,7 +274,7 @@ export function GameLaunchSplash({ status }: Props): JSX.Element {
   const title = canCancel
     ? t('launch.countdown', { seconds: countdownSeconds })
     : status.phase === 'launching'
-      ? t('launch.starting')
+      ? t(status.steamStage ? STEAM_STAGE_TITLE_KEYS[status.steamStage] : 'launch.starting')
       : status.phase === 'running'
         ? stopTrackingInFlight
           ? t('launch.stoppingTracking')
@@ -428,7 +438,8 @@ export function GameLaunchSplash({ status }: Props): JSX.Element {
                   ? t('launch.stopTrackingReleaseHint')
                   : t('launch.sessionActive')
                 : status.phase === 'launching'
-                  ? status.providerWait ? t('launch.slow') : t('launch.waitingForGame')
+                  ? status.steamStage === 'waiting-user' ? t('launch.steam.waitingUserHint')
+                    : status.providerWait ? t('launch.slow') : t('launch.waitingForGame')
                   : t('launch.automaticReturn')}
         </p>
         {elapsed && <p className="mt-2 font-mono text-xs tracking-wider text-white/45">{elapsed}</p>}
