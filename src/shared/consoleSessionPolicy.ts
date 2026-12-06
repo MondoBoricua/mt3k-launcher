@@ -24,7 +24,7 @@ export function ownsSessionRoot(input: {
 export const RETURN_FOCUS_GUARD_MS = 8_000
 /** Upper bound of foreground reclaims per guard; a launcher that keeps winning is left alone. */
 export const RETURN_FOCUS_MAX_RECLAIMS = 3
-/** When the foreground owner cannot be read, reclaim only in this early window (the previous behaviour). */
+/** When the foreground owner cannot be read, keep watching this long before giving up (never reclaim blind). */
 export const RETURN_FOCUS_UNKNOWN_OWNER_MS = 1_800
 
 /**
@@ -51,7 +51,8 @@ export function returnFocusDecision(input: ReturnFocusInput): ReturnFocusDecisio
   if (input.elapsedMs >= RETURN_FOCUS_GUARD_MS) return 'expired'
   if (input.foreground === 'orbit' || input.foreground === 'input') return 'hold'
   if (input.foreground === 'other') return 'yielded'
-  if (input.foreground === 'unknown' && input.elapsedMs >= RETURN_FOCUS_UNKNOWN_OWNER_MS) return 'yielded'
+  // An unreadable owner is never reclaimed blind: keep watching briefly, then give up.
+  if (input.foreground === 'unknown') return input.elapsedMs >= RETURN_FOCUS_UNKNOWN_OWNER_MS ? 'yielded' : 'hold'
   if (input.reclaims >= RETURN_FOCUS_MAX_RECLAIMS) return 'exhausted'
   return 'reclaim'
 }

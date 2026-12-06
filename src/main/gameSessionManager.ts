@@ -76,6 +76,8 @@ interface ReturnFocusGuard {
   reclaims: number
   lastForeground?: string
   outcome?: ReturnFocusDecision
+  /** Pending conditional native activation; aborted on yield, new launch or shutdown. */
+  activation?: AbortController
 }
 
 interface ProcessSnapshot {
@@ -904,15 +906,9 @@ function nativeWindowHandle(window: BrowserWindow): bigint | null {
   return null
 }
 
-/**
- * `expectedForegroundPid`: when set, activate only while that process still owns the
- * foreground (the owner sampled by the return guard), never over a window the user chose since.
- */
-export function activateOrbitWindow(window: BrowserWindow, expectedForegroundPid?: number): Promise<void> {
+export function activateOrbitWindow(window: BrowserWindow): Promise<void> {
   const handle = nativeWindowHandle(window)
   if (handle === null || handle <= 0n) return Promise.resolve()
-  const expectedOwner = expectedForegroundPid && Number.isSafeInteger(expectedForegroundPid) &&
-    expectedForegroundPid > 0 ? expectedForegroundPid : 0
 
   // BrowserWindow.focus() alone is best-effort on Windows. In particular,
   // Steam can remain the foreground owner after its game child exits. Attach
@@ -932,17 +928,9 @@ public static class OrbitWindowActivation {
   [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr hWnd);
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr hWnd);
-  [DllImport("user32.dll", EntryPoint = "GetWindowThreadProcessId")]
-  static extern uint GetWindowOwnerProcess(IntPtr hWnd, out uint processId);
 
-  public static bool Activate(IntPtr target, uint expectedOwner) {
+  public static bool Activate(IntPtr target) {
     IntPtr foreground = GetForegroundWindow();
-    if (expectedOwner != 0) {
-      if (foreground == target) return true;
-      uint owner;
-      GetWindowOwnerProcess(foreground, out owner);
-      if (owner != expectedOwner) return false;
-    }
     uint currentThread = GetCurrentThreadId();
     uint foregroundThread = GetWindowThreadProcessId(foreground, IntPtr.Zero);
     uint targetThread = GetWindowThreadProcessId(target, IntPtr.Zero);
@@ -966,9 +954,8 @@ public static class OrbitWindowActivation {
 '@
 
 $target = [IntPtr]::new([Int64]${handle.toString()})
-$expectedOwner = ${expectedOwner}
 for ($attempt = 0; $attempt -lt 3; $attempt++) {
-  if ([OrbitWindowActivation]::Activate($target, [uint32]$expectedOwner)) { break }
+  if ([OrbitWindowActivation]::Activate($target)) { break }
   Start-Sleep -Milliseconds 120
 }
 `
@@ -979,6 +966,123 @@ for ($attempt = 0; $attempt -lt 3; $attempt++) {
       ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encodedPowerShell(script)],
       { windowsHide: true, encoding: 'utf8', timeout: 2_000 },
       () => resolve()
+    )
+  })
+}
+
+
+export type GuardedActivationResult = 'activated' | 'rejected' | 'error'
+
+function powerShellUtf8Literal(value: string): string {
+  return `[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(value, 'utf8').toString('base64')}'))`
+}
+
+/**
+ * Conditional activation for the post-session guard. The helper re-reads the
+ * foreground immediately before each attempt and activates ORBIT only while the
+ * sampled window (same HWND, owner PID and class) still holds it; ORBIT's window
+ * is not touched before that check. The topmost bracket is native and is undone
+ * unless ORBIT was already topmost. `signal` cancels a pending helper.
+ */
+export function activateOrbitWindowIfForeground(
+  window: BrowserWindow, expected: ForegroundProcess, signal?: AbortSignal
+): Promise<GuardedActivationResult> {
+  const handle = nativeWindowHandle(window)
+  if (handle === null || handle <= 0n || !/^\d+$/.test(expected.windowHandle) ||
+    !Number.isSafeInteger(expected.pid) || expected.pid <= 0) return Promise.resolve('rejected')
+  const script = `
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class OrbitGuardedActivation {
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hWnd, StringBuilder name, int capacity);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint attach, uint attachTo, bool value);
+  [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr hWnd, int command);
+  [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr hWnd);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr hWnd);
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hWnd, int index);
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
+  const int GWL_EXSTYLE = -20;
+  const int WS_EX_TOPMOST = 0x8;
+  const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOACTIVATE = 0x10;
+  static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+  static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
+
+  // 1: ORBIT is already in front; 0: the sampled window still holds the foreground; -1: anything else.
+  public static int Check(IntPtr target, IntPtr expectedWindow, uint expectedOwner, string expectedClass) {
+    IntPtr foreground = GetForegroundWindow();
+    if (foreground == target) return 1;
+    if (foreground == IntPtr.Zero || foreground != expectedWindow) return -1;
+    uint owner;
+    GetWindowThreadProcessId(foreground, out owner);
+    if (owner != expectedOwner) return -1;
+    StringBuilder name = new StringBuilder(256);
+    GetClassName(foreground, name, name.Capacity);
+    return name.ToString() == expectedClass ? 0 : -1;
+  }
+
+  public static bool Activate(IntPtr target) {
+    IntPtr foreground = GetForegroundWindow();
+    uint currentThread = GetCurrentThreadId();
+    uint ignored;
+    uint foregroundThread = GetWindowThreadProcessId(foreground, out ignored);
+    uint targetThread = GetWindowThreadProcessId(target, out ignored);
+    bool wasTopmost = (GetWindowLong(target, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+    bool foregroundAttached = foregroundThread != 0 && foregroundThread != currentThread &&
+      AttachThreadInput(currentThread, foregroundThread, true);
+    bool targetAttached = targetThread != 0 && targetThread != currentThread &&
+      AttachThreadInput(currentThread, targetThread, true);
+    try {
+      SetWindowPos(target, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+      ShowWindowAsync(target, 9);
+      BringWindowToTop(target);
+      SetForegroundWindow(target);
+      SetFocus(target);
+      return GetForegroundWindow() == target;
+    } finally {
+      if (!wasTopmost) SetWindowPos(target, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+      if (targetAttached) AttachThreadInput(currentThread, targetThread, false);
+      if (foregroundAttached) AttachThreadInput(currentThread, foregroundThread, false);
+    }
+  }
+}
+'@
+
+$target = [IntPtr]::new([Int64]${handle.toString()})
+$expectedWindow = [IntPtr]::new([Int64]${expected.windowHandle})
+$expectedPid = ${expected.pid}
+$expectedClass = ${powerShellUtf8Literal(expected.className)}
+for ($attempt = 0; $attempt -lt 3; $attempt++) {
+  $state = [OrbitGuardedActivation]::Check($target, $expectedWindow, [uint32]$expectedPid, $expectedClass)
+  if ($state -eq 1) { [Console]::Out.Write('ORBIT_ACTIVATED'); exit 0 }
+  if ($state -lt 0) { [Console]::Out.Write('ORBIT_REJECTED'); exit 0 }
+  if ([OrbitGuardedActivation]::Activate($target)) { [Console]::Out.Write('ORBIT_ACTIVATED'); exit 0 }
+  Start-Sleep -Milliseconds 120
+}
+[Console]::Out.Write('ORBIT_FAILED')
+`
+
+  return new Promise((resolve) => {
+    execFile(
+      WINDOWS_POWERSHELL_PATH,
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encodedPowerShell(script)],
+      { windowsHide: true, encoding: 'utf8', timeout: 2_000, maxBuffer: 1_024, signal },
+      (error, stdout) => {
+        if (error) {
+          if (error.name !== 'AbortError') console.warn('[return-guard] native activation failed:', error.message)
+          resolve('error')
+          return
+        }
+        const output = String(stdout)
+        resolve(output.includes('ORBIT_ACTIVATED') ? 'activated' : output.includes('ORBIT_REJECTED') ? 'rejected' : 'error')
+      }
     )
   })
 }
@@ -1014,6 +1118,7 @@ export class GameSessionManager extends EventEmitter {
 
   private activeToken = 0
   private returnFocusGuard: ReturnFocusGuard | null = null
+  private externalOpensInFlight = 0
   private sampler: WindowsProcessSampler | null = null
   private launchTargetRevealed = false
   private pendingLaunchDelay: PendingLaunchDelay | null = null
@@ -1864,6 +1969,7 @@ try {
     const token = this.activeToken
     if (status.phase !== 'idle') this.trace('session-ended', 'reason=shutdown')
     this.activeToken++
+    this.cancelReturnFocusActivation()
     this.providerPresenceDisposed = true
     if (this.providerPresenceTimer) clearTimeout(this.providerPresenceTimer)
     this.providerPresenceTimer = null
@@ -2368,14 +2474,8 @@ try {
     this.trace(focused ? 'launcher-restored' : 'foreground-failed', 'method=native-activation', !focused)
   }
 
-  /**
-   * Forces ORBIT to the foreground. Resolves undefined when the request went stale during the
-   * native activation (token changed or `stillWanted` says no), so callers never act on it.
-   */
-  private async activateOrbit(
-    token: number,
-    options: { expectedForegroundPid?: number; stillWanted?: () => boolean } = {}
-  ): Promise<boolean | undefined> {
+  /** Forces ORBIT to the foreground. Resolves undefined when the session token went stale meanwhile. */
+  private async activateOrbit(token: number): Promise<boolean | undefined> {
     if (this.mainWindow.isMinimized()) this.mainWindow.restore()
     // Keep ORBIT above a launcher until the OS-level activation has completed.
     // Dropping this flag first creates a race in which Steam wins the z-order.
@@ -2384,9 +2484,8 @@ try {
     this.mainWindow.setFullScreen(true)
     this.mainWindow.moveTop()
     this.mainWindow.focus()
-    await activateOrbitWindow(this.mainWindow, options.expectedForegroundPid)
+    await activateOrbitWindow(this.mainWindow)
     if (token !== this.activeToken || this.mainWindow.isDestroyed()) return undefined
-    if (options.stillWanted && !options.stillWanted()) return undefined
     this.mainWindow.show()
     this.mainWindow.moveTop()
     this.mainWindow.focus()
@@ -2427,12 +2526,39 @@ try {
     void this.runReturnFocusGuard(guard)
   }
 
-  /** The user deliberately opened another window from ORBIT: stop guarding the foreground for this session. */
+  /**
+   * The user deliberately opened another window from ORBIT: stop guarding the
+   * foreground for this session, cancel a pending native activation and drop
+   * the guard's z-order shield right away so the new window is not covered.
+   */
   yieldReturnFocus(reason: string): void {
     const guard = this.returnFocusGuard
     if (!guard || guard.outcome) return
     guard.outcome = 'yielded'
     guard.lastForeground = `requested:${reason}`
+    guard.activation?.abort()
+    if (guard.token === this.activeToken) this.releaseLaunchShield(false)
+  }
+
+  /**
+   * Runs an explicit external open requested from the UI (link, store, folder,
+   * launcher). Reclaims pause while it runs; the guard yields only when the
+   * action succeeded (resolved and did not report `false`), so a rejected or
+   * failed action keeps the protection.
+   */
+  async runExternalOpen<T>(reason: string, open: () => T | Promise<T>): Promise<T> {
+    this.externalOpensInFlight++
+    try {
+      const result = await open()
+      if (result !== false) this.yieldReturnFocus(reason)
+      return result
+    } finally {
+      this.externalOpensInFlight--
+    }
+  }
+
+  private cancelReturnFocusActivation(): void {
+    this.returnFocusGuard?.activation?.abort()
   }
 
   private async runReturnFocusGuard(guard: ReturnFocusGuard): Promise<void> {
@@ -2474,27 +2600,55 @@ try {
   private async returnFocusStep(guard: ReturnFocusGuard): Promise<ReturnFocusDecision> {
     const settled = returnFocusDecision({ ...this.returnFocusFacts(guard), foreground: 'orbit' })
     if (settled !== 'hold' || (this.mainWindow.isFocused() && !this.mainWindow.isMinimized())) return settled
+    // An explicit open from the UI is in flight: never compete with it.
+    if (this.externalOpensInFlight > 0) return 'hold'
     const owner = await readForegroundProcess()
     if (guard.outcome) return guard.outcome
     guard.lastForeground = owner ? `${owner.name}(${owner.className})` : 'unknown'
     const decision = returnFocusDecision({
       ...this.returnFocusFacts(guard), foreground: foregroundOwner(owner, guard.provider)
     })
-    if (decision === 'reclaim') await this.reclaimForeground(guard, owner)
+    if (decision === 'reclaim' && owner && this.externalOpensInFlight === 0) await this.reclaimForeground(guard, owner)
     return decision
   }
 
-  private async reclaimForeground(guard: ReturnFocusGuard, owner: ForegroundProcess | null): Promise<void> {
+  /**
+   * Conditional reclaim: ORBIT's window is not touched until the native helper
+   * confirms the sampled window still holds the foreground and has activated
+   * ORBIT. A rejection, an error or a guard that went stale meanwhile means no
+   * further show/focus.
+   */
+  private async reclaimForeground(guard: ReturnFocusGuard, owner: ForegroundProcess): Promise<void> {
     guard.reclaims++
-    const focused = await this.activateOrbit(guard.token, {
-      expectedForegroundPid: owner?.pid,
-      stillWanted: () => this.returnFocusGuardLive(guard)
-    })
     const detail = `method=native-activation attempt=${guard.reclaims}/${RETURN_FOCUS_MAX_RECLAIMS} foreground=${guard.lastForeground}`
-    if (focused === undefined) {
+    const activation = new AbortController()
+    guard.activation = activation
+    let result: GuardedActivationResult
+    try {
+      result = await activateOrbitWindowIfForeground(this.mainWindow, owner, activation.signal)
+    } finally {
+      if (guard.activation === activation) guard.activation = undefined
+    }
+    if (activation.signal.aborted) {
       this.trace('launcher-reclaim-aborted', detail)
       return
     }
+    if (result !== 'activated') {
+      this.trace(result === 'rejected' ? 'launcher-reclaim-rejected' : 'launcher-reclaim-failed', detail, result === 'error')
+      return
+    }
+    if (guard.token !== this.activeToken || !this.returnFocusGuardLive(guard)) {
+      this.trace('launcher-reclaim-aborted', detail)
+      return
+    }
+    // ORBIT already holds the foreground natively: keep it above the launcher for the rest of the guard.
+    if (this.mainWindow.isMinimized()) this.mainWindow.restore()
+    this.mainWindow.setAlwaysOnTop(true, 'screen-saver')
+    this.mainWindow.setFullScreen(true)
+    this.mainWindow.show()
+    this.mainWindow.moveTop()
+    this.mainWindow.focus()
+    const focused = this.mainWindow.isFocused()
     this.trace('launcher-reclaimed', `${detail} focused=${focused}`, !focused)
   }
 
@@ -2571,6 +2725,7 @@ try {
 
   private update(status: GameLaunchStatus): void {
     const previous = this.status
+    if (status.phase === 'launching' || status.phase === 'running') this.cancelReturnFocusActivation()
     if (status.providerWait && !previous.providerWait) this.trace('launcher-waiting')
     if (status.phase === 'idle' && previous.phase === 'launching') {
       this.trace('session-ended', previous.trackingMethod === 'geforce-now-window' && previous.startedAt

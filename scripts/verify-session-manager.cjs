@@ -27,7 +27,7 @@ module.exports = async function verifySessionManager(policy) {
       module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022
     } })
     runInNewContext(compiled.outputText, {
-      exports, Buffer, Date: class extends Date { static now() { return now } }, process: { platform: 'win32', env: {} },
+      exports, Buffer, AbortController, Date: class extends Date { static now() { return now } }, process: { platform: 'win32', env: {} },
       console: { warn: line => logs.push(line) },
       setTimeout: fn => setImmediate(fn), clearTimeout: clearImmediate,
       require: id => modules[id] ?? mocks[id] ?? (id.startsWith('node:') ? require(id) : {}),
@@ -203,12 +203,14 @@ function createVirtualClock(start) {
 // A main window whose foreground can be taken by another process at a scripted time.
 function createForegroundWindow(clock) {
   const state = { focused: true, visible: true, minimized: false, alwaysOnTop: false,
-    foreground: 'orbit', thief: null, steals: 0, focusCalls: 0, nativeHandle: Buffer.alloc(0) }
+    foreground: 'orbit', thief: null, steals: 0, focusCalls: 0, topmostCalls: 0, nativeActivations: 0,
+    nativeHandle: Buffer.from([1, 0, 0, 0, 0, 0, 0, 0]) }
   const takeForegroundIfDue = () => {
     const thief = state.thief
     if (!thief || !thief.active || thief.done || !state.focused) return
     state.focused = false
-    state.foreground = { pid: thief.pid ?? 77, name: thief.name, className: thief.className ?? 'SDL_app' }
+    state.foreground = { pid: thief.pid ?? 77, name: thief.name, className: thief.className ?? 'SDL_app',
+      windowHandle: String(thief.hwnd ?? 9001) }
     state.steals++
     if (!thief.persistent) thief.done = true
   }
@@ -220,7 +222,7 @@ function createForegroundWindow(clock) {
     restore() { state.minimized = false },
     minimize() { state.minimized = true },
     show() {}, moveTop() {}, setFullScreen() {},
-    setAlwaysOnTop: value => { state.alwaysOnTop = value },
+    setAlwaysOnTop: value => { state.alwaysOnTop = value; if (value) state.topmostCalls++ },
     focus() { state.focusCalls++; state.focused = true; state.foreground = 'orbit' },
     getNativeWindowHandle: () => state.nativeHandle
   }
@@ -245,20 +247,52 @@ async function verifyExitFocusGuard({ load, mocks, logs }) {
   const baseGame = { id: 'steam:204450', provider: 'steam', providerGameId: '204450', appId: 204450,
     name: 'Gunslinger', metadata: {} }
 
-  async function scenario({ thief, path = 'process-exited', at = [], provider = 'steam', probeDelay = 0, helperDelay }) {
+  async function scenario({ thief, path = 'process-exited', at = [], provider = 'steam', probeDelay = 0,
+    helperDelay = 0, helperResult }) {
     const clock = createVirtualClock(1_700_000_000_000)
     const { win, state, arm } = createForegroundWindow(clock)
     Object.assign(probe, { state, clock, delay: probeDelay })
     const helperScripts = []
-    const modules = {}
-    if (helperDelay !== undefined) {
-      // A real window handle routes activation through the native helper, answered later.
-      state.nativeHandle = Buffer.from([1, 0, 0, 0, 0, 0, 0, 0])
-      modules['node:child_process'] = { execFile: (_exe, args, _options, done) => {
-        helperScripts.push(Buffer.from(args[args.length - 1], 'base64').toString('utf16le'))
-        clock.setTimeout(() => done(null, '', ''), helperDelay)
-      } }
-    }
+    const helper = { aborted: 0 }
+    // Native helpers answered later on the virtual clock. The guarded helper validates the sampled
+    // foreground window (HWND + PID + class) at activation time, like the C# code on Windows.
+    const modules = { 'node:child_process': { execFile: (_exe, args, options, done) => {
+      const script = Buffer.from(args[args.length - 1], 'base64').toString('utf16le')
+      helperScripts.push(script)
+      if (!script.includes('OrbitGuardedActivation')) {
+        clock.setTimeout(() => done(null, '', ''), 0)
+        return { kill() {} }
+      }
+      const expectedPid = Number(/\$expectedPid = (\d+)/.exec(script)?.[1])
+      const expectedWindow = /\$expectedWindow = \[IntPtr\]::new\(\[Int64\](\d+)\)/.exec(script)?.[1]
+      const expectedClass = Buffer.from(/FromBase64String\('([^']*)'\)/.exec(script)?.[1] ?? '', 'base64').toString('utf8')
+      let settled = false
+      options?.signal?.addEventListener('abort', () => {
+        if (settled) return
+        settled = true
+        helper.aborted++
+        done(Object.assign(new Error('The operation was aborted'), { name: 'AbortError', code: 'ABORT_ERR' }), '', '')
+      })
+      clock.setTimeout(() => {
+        if (settled) return
+        settled = true
+        if (helperResult === 'error') return done(new Error('helper crashed'), '', '')
+        const foreground = state.foreground
+        let output = 'ORBIT_REJECTED'
+        if (helperResult !== 'rejected') {
+          if (state.focused) output = 'ORBIT_ACTIVATED'
+          else if (foreground !== 'orbit' && foreground.pid === expectedPid &&
+            foreground.windowHandle === expectedWindow && foreground.className === expectedClass) {
+            state.focused = true
+            state.foreground = 'orbit'
+            state.nativeActivations++
+            output = 'ORBIT_ACTIVATED'
+          }
+        }
+        done(null, output, '')
+      }, helperDelay)
+      return { kill() {} }
+    } } }
     const { GameSessionManager } = load('../src/main/gameSessionManager.ts', {
       Date: class extends Date { static now() { return clock.now } },
       setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout
@@ -279,7 +313,7 @@ async function verifyExitFocusGuard({ load, mocks, logs }) {
     await clock.advance(14_000)
     await ending
     const lines = logs.slice(first).filter(line => typeof line === 'string')
-    return { state, lines, helperScripts, reclaims: lines.filter(line => line.includes('launcher-reclaimed')) }
+    return { state, lines, helperScripts, helper, manager, reclaims: lines.filter(line => line.includes('launcher-reclaimed')) }
   }
   const steam = { name: 'steamwebhelper.exe' }
 
@@ -350,18 +384,70 @@ async function verifyExitFocusGuard({ load, mocks, logs }) {
   assert.equal(probeThenYield.state.focusCalls, 0, 'a yield during the probe cancels the reclaim')
   assert.ok(probeThenYield.lines.some(line => line.includes('reason=yielded') && line.includes('requested:open-store')))
 
-  const helperOwner = await scenario({ helperDelay: 100, thief: { ...steam, pid: 4242, after: 3_000 } })
+  const helperOwner = await scenario({ helperDelay: 100, thief: { ...steam, pid: 4242, hwnd: 5150, after: 3_000 } })
   assert.equal(helperOwner.reclaims.length, 1)
-  assert.ok(helperOwner.helperScripts.some(script => /expectedOwner\s*=\s*4242\b/.test(script)),
-    'the native helper only activates while the sampled launcher still owns the foreground')
+  assert.equal(helperOwner.state.nativeActivations, 1)
+  const guardedScript = helperOwner.helperScripts.find(script => script.includes('OrbitGuardedActivation'))
+  assert.ok(guardedScript && /\$expectedPid = 4242\b/.test(guardedScript) &&
+    /\$expectedWindow = \[IntPtr\]::new\(\[Int64\]5150\)/.test(guardedScript),
+  'the native helper validates the sampled foreground window (PID + HWND + class)')
   const helperThenYield = await scenario({ helperDelay: 1_000, thief: { ...steam, after: 3_000 },
     at: [[3_600, manager => manager.yieldReturnFocus('open-folder')]] })
-  assert.equal(helperThenYield.state.focusCalls, 1, 'no second focus after a yield during native activation')
-  assert.ok(!helperThenYield.lines.some(line => line.includes('launcher-reclaimed') && line.includes('focused=true')))
-  assert.equal(helperThenYield.state.alwaysOnTop, false, 'the shield is dropped after yielding')
+  assert.equal(helperThenYield.state.focusCalls, 0, 'no focus at all after a yield during native activation')
+  assert.equal(helperThenYield.helper.aborted, 1, 'the pending native activation is cancelled on yield')
+  assert.equal(helperThenYield.state.topmostCalls, 0, 'the conditional path never raises the z-order before validation')
+  assert.ok(helperThenYield.lines.some(line => line.includes('launcher-reclaim-aborted')))
   const helperThenLaunch = await scenario({ helperDelay: 1_000, thief: { ...steam, after: 3_000 },
     at: [[3_600, manager => { manager.activeToken++; manager.status = { phase: 'launching', gameId: 'next', provider: 'steam' } }]] })
-  assert.equal(helperThenLaunch.state.focusCalls, 1, 'no second focus after a launch during native activation')
+  assert.equal(helperThenLaunch.state.focusCalls, 0, 'a launch during native activation leaves the result ignored')
+
+  // Round 3: native validation is authoritative and nothing touches ORBIT's window before it.
+  const ownerSwitch = await scenario({ helperDelay: 1_000, thief: { ...steam, after: 3_000 },
+    at: [[3_500, (_manager, state) => {
+      state.foreground = { pid: 501, name: 'chrome.exe', className: 'Chrome_WidgetWin_1', windowHandle: '7001' }
+    }]] })
+  assert.equal(ownerSwitch.state.focusCalls, 0, 'a foreground change during the helper is never covered')
+  assert.equal(ownerSwitch.state.topmostCalls, 0)
+  assert.equal(ownerSwitch.state.nativeActivations, 0)
+  assert.ok(ownerSwitch.lines.some(line => line.includes('launcher-reclaim-rejected')))
+  const folderOpened = await scenario({ helperDelay: 1_000, thief: { name: 'explorer.exe', className: 'Progman', pid: 600, hwnd: 100, after: 3_000 },
+    at: [[3_500, (_manager, state) => {
+      state.foreground = { pid: 600, name: 'explorer.exe', className: 'CabinetWClass', windowHandle: '101' }
+    }]] })
+  assert.equal(folderOpened.state.focusCalls, 0, 'same process, different window: rejected')
+  const rejected = await scenario({ helperResult: 'rejected', thief: { ...steam, after: 3_000 } })
+  assert.equal(rejected.state.focusCalls, 0, 'a native rejection means zero extra focus')
+  assert.equal(rejected.state.topmostCalls, 0)
+  const crashed = await scenario({ helperResult: 'error', thief: { ...steam, after: 3_000 } })
+  assert.equal(crashed.state.focusCalls, 0, 'a failed native helper means zero extra focus')
+  assert.ok(crashed.lines.some(line => line.includes('launcher-reclaim-failed')))
+
+  const shieldOnYield = []
+  const yieldNow = await scenario({ thief: { ...steam, after: 3_000 }, at: [[5_000, (manager, state) => {
+    shieldOnYield.push(state.alwaysOnTop)
+    manager.yieldReturnFocus('open-store')
+    shieldOnYield.push(state.alwaysOnTop)
+  }]] })
+  assert.equal(yieldNow.reclaims.length, 1)
+  assert.deepEqual(shieldOnYield, [true, false], 'yielding drops the guard shield immediately')
+
+  const failedOpen = await scenario({ thief: { ...steam, after: 4_000 }, at: [[2_500, manager => {
+    void manager.runExternalOpen('game:install', async () => { throw new Error('Game is not available') }).catch(() => {})
+  }]] })
+  assert.equal(failedOpen.reclaims.length, 1, 'a failed external action does not release the guard')
+  const refusedOpen = await scenario({ thief: { ...steam, after: 4_000 }, at: [[2_500, manager => {
+    void manager.runExternalOpen('app:open-log-folder', async () => false)
+  }]] })
+  assert.equal(refusedOpen.reclaims.length, 1, 'an action that reports false does not release the guard')
+  const slowOpen = await scenario({ thief: { ...steam, after: 3_000 }, at: [[2_500, (manager, state) => {
+    void manager.runExternalOpen('game:install', () => new Promise(resolve => probe.clock.setTimeout(() => {
+      state.foreground = { pid: 77, name: 'steamwebhelper.exe', className: 'SDL_app', windowHandle: '9001' }
+      resolve(undefined)
+    }, 2_000)))
+  }]] })
+  assert.equal(slowOpen.reclaims.length, 0, 'reclaims pause while an explicit open runs, then the guard yields')
+  assert.ok(slowOpen.lines.some(line => line.includes('reason=yielded') && line.includes('requested:game:install')))
+  console.log('Exit focus guard: native owner validation (HWND+PID+class), rejection/error without focus, cancellation on yield, immediate shield release and success-only external yields passed.')
 
   const userWindow = await scenario({ thief: { name: 'chrome.exe', after: 3_000 } })
   assert.equal(userWindow.reclaims.length, 0, 'a non-launcher foreground window belongs to the user')

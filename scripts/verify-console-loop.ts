@@ -67,16 +67,19 @@ assert.equal(returnFocusDecision({ ...tick, sessionActive: true }), 'cancelled')
 assert.equal(returnFocusDecision({ ...tick, windowAvailable: false }), 'cancelled')
 assert.equal(returnFocusDecision({ ...tick, elapsedMs: RETURN_FOCUS_GUARD_MS }), 'expired')
 assert.equal(returnFocusDecision({ ...tick, reclaims: RETURN_FOCUS_MAX_RECLAIMS }), 'exhausted')
-assert.equal(returnFocusDecision({ ...tick, foreground: 'unknown', elapsedMs: RETURN_FOCUS_UNKNOWN_OWNER_MS - 1 }), 'reclaim')
+assert.equal(returnFocusDecision({ ...tick, foreground: 'unknown', elapsedMs: RETURN_FOCUS_UNKNOWN_OWNER_MS - 1 }), 'hold',
+  'an unreadable owner is never reclaimed blind')
 assert.equal(returnFocusDecision({ ...tick, foreground: 'unknown', elapsedMs: RETURN_FOCUS_UNKNOWN_OWNER_MS }), 'yielded')
-assert.deepEqual(parseForegroundProbeOutput('3148|SteamWebHelper.exe|SDL_app\r\n'),
-  { pid: 3148, name: 'steamwebhelper.exe', className: 'SDL_app' })
-assert.deepEqual(parseForegroundProbeOutput('77|Amazon Games UI.exe|Chrome_WidgetWin_1'),
-  { pid: 77, name: 'amazon games ui.exe', className: 'Chrome_WidgetWin_1' })
-assert.deepEqual(parseForegroundProbeOutput('5|explorer.exe|Progman'), { pid: 5, name: 'explorer.exe', className: 'Progman' })
-assert.equal(parseForegroundProbeOutput('3148|steam.exe'), null)
+assert.deepEqual(parseForegroundProbeOutput('3148|SteamWebHelper.exe|SDL_app|131234\r\n'),
+  { pid: 3148, name: 'steamwebhelper.exe', className: 'SDL_app', windowHandle: '131234' })
+assert.deepEqual(parseForegroundProbeOutput('77|Amazon Games UI.exe|Chrome_WidgetWin_1|42'),
+  { pid: 77, name: 'amazon games ui.exe', className: 'Chrome_WidgetWin_1', windowHandle: '42' })
+assert.deepEqual(parseForegroundProbeOutput('5|explorer.exe|Progman|65552'),
+  { pid: 5, name: 'explorer.exe', className: 'Progman', windowHandle: '65552' })
+assert.equal(parseForegroundProbeOutput('3148|steam.exe|SDL_app'), null, 'the window handle is required')
+assert.equal(parseForegroundProbeOutput('3148|steam.exe|SDL_app|0'), null)
 assert.equal(parseForegroundProbeOutput(''), null)
-assert.equal(parseForegroundProbeOutput('0|steam.exe|SDL_app'), null)
+assert.equal(parseForegroundProbeOutput('0|steam.exe|SDL_app|42'), null)
 assert.equal(parseForegroundProbeOutput('garbage'), null)
 console.log('Return focus policy: launcher reclaim, user window, new session, expiry, retry limit and unreadable owner passed.')
 
@@ -92,7 +95,7 @@ for (const channel of externalOpenChannels) {
   assert.match(ipcSource, new RegExp(`handleExternalOpen\\(\\s*IPC\\.${channel},`), `${channel} yields the return focus guard`)
   assert.doesNotMatch(ipcSource, new RegExp(`ipcMain\\.handle\\(\\s*IPC\\.${channel},`), `${channel} is registered once`)
 }
-assert.match(ipcSource, /gameSessionManager\.yieldReturnFocus\(channel\)/)
+assert.match(ipcSource, /gameSessionManager\.runExternalOpen\(channel, /, 'the guard yields only after the open succeeded')
 console.log(`Return focus guard: ${externalOpenChannels.length} external-open IPC handlers yield the guard.`)
 
 let prepares = 0
