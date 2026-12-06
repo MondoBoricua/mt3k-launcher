@@ -1,6 +1,6 @@
 import type { GameCardPrimaryAction } from '@shared/ipc'
 
-export type GameCardActivationTarget = 'default' | 'geforce-now'
+export type GameCardActivationTarget = 'default' | 'geforce-now' | 'xcloud'
 
 export type GameCardActivation =
   | { kind: 'launch'; target: GameCardActivationTarget }

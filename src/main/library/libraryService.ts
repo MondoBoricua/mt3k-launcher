@@ -55,6 +55,7 @@ import { rommService } from '../retro/rommService'
 import { gogLibraryService } from '../gog/gogLibrary'
 import { eaLibraryService } from '../ea/eaLibrary'
 import { ubisoftLibraryService } from '../ubisoft/ubisoftLibrary'
+import { moonlightService } from '../moonlight/moonlightService'
 import type {
   InstalledLibraryProvider,
   InstalledLibraryRefreshTarget
@@ -114,10 +115,15 @@ export class UnifiedLibraryService extends EventEmitter {
     gogLibraryService.on('updated', () => this.emitSnapshot())
     eaLibraryService.on('updated', () => this.emitSnapshot())
     ubisoftLibraryService.on('updated', () => this.emitSnapshot())
+    moonlightService.on('updated', () => this.emitSnapshot())
   }
 
   hydrateFromDisk(legacySteamId?: string): void {
     gameRepository.openProfile(legacySteamId)
+    // Persisted records can outlive a settings change or a host removal.
+    const moonlight = moonlightService.getStatus()
+    if (!moonlight.enabled) moonlightService.clearLibrary()
+    else gameRepository.hideUnconfiguredMoonlightGames(moonlight.hosts.map(({ host }) => host))
   }
 
   getSnapshot(): LibrarySnapshot {
@@ -246,6 +252,9 @@ export class UnifiedLibraryService extends EventEmitter {
     if (this.startupRefreshInFlight) return this.startupRefreshInFlight
 
     syncCoordinator.beginSession()
+    if (moonlightService.getStatus().enabled) {
+      void moonlightService.refresh().catch((error) => console.warn('[moonlight] Startup refresh failed:', error))
+    }
     const refresh = this.refreshInstalledProviders(STARTUP_INSTALLED_LIBRARY_TARGETS)
       .then((snapshot) => {
         this.emitSnapshot()
@@ -682,6 +691,12 @@ export class UnifiedLibraryService extends EventEmitter {
     gameRepository.openProfile(steamAccount?.steamId)
     syncCoordinator.beginSession()
     artworkService.beginSyncSession()
+    // Streaming discovery publishes its own snapshot; offline hosts must not delay store sync.
+    if (settingsStore.get('moonlightEnabled') === true) {
+      void moonlightService.refresh().catch((error) => console.warn('[moonlight] Refresh failed:', error))
+    } else {
+      moonlightService.clearLibrary()
+    }
     const batches: ReadonlyArray<ReadonlyArray<() => Promise<unknown>>> = [
       [
         () => steamLibraryService.refresh(steamAuthManager),

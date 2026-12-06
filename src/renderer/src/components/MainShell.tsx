@@ -38,6 +38,8 @@ import { DiscordChatController } from './DiscordChatController'
 import { mainViewLoaders } from '@renderer/lib/mainViewLoaders'
 import { setOrbitPerformanceMode } from '@renderer/lib/performanceMode'
 import { useGeForceNowStore } from '@renderer/state/geForceNowStore'
+import { useXCloudStore } from '@renderer/state/xCloudStore'
+import { useMoonlightStore } from '@renderer/state/moonlightStore'
 import { RunningGameProvider } from '@renderer/state/runningGameContext'
 import { GameTitleMusic } from './GameTitleMusic'
 import { LauncherBackgroundMusic } from './LauncherBackgroundMusic'
@@ -76,6 +78,8 @@ export function MainShell(): JSX.Element {
   const initLibrary = useLibraryStore((s) => s.init)
   const scheduleLibraryRefresh = useLibraryStore((s) => s.scheduleRefresh)
   const initGeForceNow = useGeForceNowStore((s) => s.init)
+  const initXCloud = useXCloudStore((s) => s.init)
+  const initMoonlight = useMoonlightStore((s) => s.init)
   const initSync = useSyncStore((s) => s.init)
   const initStore = useStoreStore((s) => s.init)
   const initDownloads = useDownloadStore((state) => state.init)
@@ -323,11 +327,13 @@ export function MainShell(): JSX.Element {
     void initLibrary().then(() => {
       if (!active) return
       scheduleLibraryRefresh()
-      return initGeForceNow()
+      return Promise.all([initGeForceNow(), initXCloud(), initMoonlight()])
     })
     return () => {
       active = false
       useGeForceNowStore.getState().dispose()
+      useXCloudStore.getState().dispose()
+      useMoonlightStore.getState().dispose()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

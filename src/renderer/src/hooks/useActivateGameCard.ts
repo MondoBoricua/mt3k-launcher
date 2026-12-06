@@ -9,6 +9,7 @@ import { useLaunchGame } from './useLaunchGame'
 import { playUiSound } from '@renderer/lib/uiAudio'
 import { openOrbitPlusSettings, useOrbitPlusStore } from '@renderer/state/orbitPlusStore'
 import { useLibraryStore } from '@renderer/state/libraryStore'
+import { useXCloudStore } from '@renderer/state/xCloudStore'
 import { canRequestGameInstall } from '@shared/gameInstallation'
 
 export function useActivateGameCard(): (
@@ -40,6 +41,17 @@ export function useActivateGameCard(): (
       }
       if (activation.target === 'geforce-now') {
         void window.api.geforceNow.launchGame(gameId).catch(() => playUiSound('error'))
+        return
+      }
+      if (activation.target === 'xcloud') {
+        const match = useXCloudStore.getState().matchesByGameId[gameId]
+        if (!match) {
+          playUiSound('error')
+          return
+        }
+        void window.api.xcloud
+          .launchGame({ productId: match.productId, title: match.xcloudTitle, gameId })
+          .catch(() => playUiSound('error'))
         return
       }
       launchGame(gameId)

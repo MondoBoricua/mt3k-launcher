@@ -207,10 +207,12 @@ function matchPresenceCandidate(
   const retroRomMatches =
     game.provider === 'retro' && windowsCommandLineContainsPath(commandLine, game.retro?.romPath)
 
-  // One Remote Play process does not reveal which console title is active.
+  // One Remote Play or Moonlight process does not reveal which remote title is active.
   // It is safe only inside ORBIT's own launch flow, where the selected title is
   // already known and process ancestry supplies the missing identity.
-  if (game.provider === 'playstation' && !providerReportedGame) return undefined
+  if ((game.provider === 'playstation' || game.provider === 'moonlight') && !providerReportedGame) {
+    return undefined
+  }
 
   // Emulator executables are shared by many ROMs. Outside ORBIT's own launch
   // flow the exact ROM argument is therefore mandatory.

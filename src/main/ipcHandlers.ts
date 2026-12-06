@@ -164,6 +164,18 @@ import { achievementService } from './achievements/achievementService'
 import { clearXboxAchievementCaches } from './achievements/xboxAchievements'
 import { geForceNowCatalogService } from './geforceNow/geforceNowCatalogService'
 import { geForceNowWebService } from './geforceNow/geforceNowWebService'
+import { xCloudCatalogService } from './xcloud/xcloudCatalogService'
+import { xCloudWebService } from './xcloud/xcloudWebService'
+import { moonlightService } from './moonlight/moonlightService'
+import {
+  createXCloudGameUrl,
+  normalizeXCloudProductId
+} from '@shared/xcloud'
+import {
+  isMoonlightSupportedPlatform,
+  normalizeMoonlightHost,
+  normalizeMoonlightHosts
+} from '@shared/moonlight'
 import { LibraryRefreshScheduler } from './library/libraryRefreshScheduler'
 import { orbitPlusService } from './orbitPlus/orbitPlusService'
 import { validateGameMetadataUpdate } from './library/gameMetadataInput'
@@ -452,6 +464,25 @@ function validateSettingsPartial(value: unknown): asserts value is Partial<Orbit
   }
   if (partial.performanceProfilesEnabled === true && process.platform !== 'win32') {
     throw new Error('Performance profiles are only available on Windows')
+  }
+  if ('xCloudEnabled' in partial && typeof partial.xCloudEnabled !== 'boolean') {
+    throw new Error('Invalid xCloudEnabled')
+  }
+  if ('moonlightEnabled' in partial && typeof partial.moonlightEnabled !== 'boolean') {
+    throw new Error('Invalid moonlightEnabled')
+  }
+  if (partial.moonlightEnabled === true && !isMoonlightSupportedPlatform(process.platform)) {
+    throw new Error('Moonlight streaming is only available on Windows')
+  }
+  if ('moonlightHosts' in partial) {
+    if (!Array.isArray(partial.moonlightHosts)) {
+      throw new Error('Invalid moonlightHosts')
+    }
+    for (const entry of partial.moonlightHosts) {
+      if (!normalizeMoonlightHost(entry)) {
+        throw new Error('Invalid Moonlight host address')
+      }
+    }
   }
   if ('retroRomDirectories' in partial) {
     if (
@@ -1021,6 +1052,8 @@ export function registerIpcHandlers(
   })
   app.once('before-quit', () => applicationService.dispose())
   app.once('before-quit', () => geForceNowCatalogService.dispose())
+  app.once('before-quit', () => xCloudCatalogService.dispose())
+  app.once('before-quit', () => xCloudWebService.dispose())
   app.once('before-quit', () => libraryService.dispose())
   disposeWithMainWindow(() => orbitPlusService.dispose())
   const sendSteamAccountUpdate = (account: SteamAccount): void => {
@@ -1191,6 +1224,26 @@ export function registerIpcHandlers(
   disposeWithMainWindow(() => {
     geForceNowCatalogService.off('updated', sendGeForceNowSnapshot)
     libraryService.off('updated', sendGeForceNowSnapshot)
+  })
+  const currentXCloudSnapshot = () =>
+    xCloudCatalogService.getSnapshot(libraryService.getSnapshot().games)
+  const sendXCloudSnapshot = (): void => {
+    if (mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
+    mainWindow.webContents.send(IPC.xcloudCatalogUpdated, currentXCloudSnapshot())
+  }
+  xCloudCatalogService.on('updated', sendXCloudSnapshot)
+  libraryService.on('updated', sendXCloudSnapshot)
+  disposeWithMainWindow(() => {
+    xCloudCatalogService.off('updated', sendXCloudSnapshot)
+    libraryService.off('updated', sendXCloudSnapshot)
+  })
+  const sendMoonlightStatus = (): void => {
+    if (mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
+    mainWindow.webContents.send(IPC.moonlightStatusUpdated, moonlightService.getStatus())
+  }
+  moonlightService.on('updated', sendMoonlightStatus)
+  disposeWithMainWindow(() => {
+    moonlightService.off('updated', sendMoonlightStatus)
   })
   const sendArtworkUpdate = (update: ImageUpdate): void => {
     if (mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
@@ -1383,7 +1436,13 @@ export function registerIpcHandlers(
     const rommConnectionChanged =
       ('rommEnabled' in partial && partial.rommEnabled !== settingsStore.get('rommEnabled')) ||
       ('rommServerUrl' in partial && partial.rommServerUrl !== settingsStore.get('rommServerUrl'))
-    const next = { ...publicSettingsSnapshot(), ...partial }
+    const next = {
+      ...publicSettingsSnapshot(),
+      ...partial,
+      ...('moonlightHosts' in partial
+        ? { moonlightHosts: normalizeMoonlightHosts(partial.moonlightHosts) }
+        : {})
+    }
     settingsStore.set(next)
     if ('launchProfilesEnabled' in partial || 'performanceProfilesEnabled' in partial) {
       launchProfileService.preferencesChanged()
@@ -1393,12 +1452,20 @@ export function registerIpcHandlers(
     }
     if (Object.keys(partial).some((key) => key.startsWith('losslessScaling'))) losslessScalingService.invalidateDiscovery()
     if (partial.fsr4LiteEnabled === true) fsr4LiteService.onFeatureEnabled()
+    if ('xCloudEnabled' in partial) xCloudCatalogService.notifyPreferenceChanged()
+    if ('moonlightEnabled' in partial) {
+      if (partial.moonlightEnabled === true) void moonlightService.refresh(true)
+      else moonlightService.clearLibrary()
+    } else if ('moonlightHosts' in partial && settingsStore.get('moonlightEnabled') === true) {
+      void moonlightService.refresh(true)
+    }
     if (retroPauseTurningOff) void restoreRetroArchNetworkCommandsOnDisable()
     if (rommConnectionChanged) {
       void libraryService.refreshRetroLibrary(true).catch(() => undefined)
     }
     if (languageChanged) {
       geForceNowCatalogService.refreshIfStale()
+      xCloudCatalogService.refreshIfStale()
       void libraryService.refresh().catch(() => undefined)
       void storeService.refreshLanguage().catch(() => undefined)
     }
@@ -1608,6 +1675,55 @@ export function registerIpcHandlers(
   })
   ipcMain.handle(IPC.geforceNowNativeAvailable, () => applicationService.isGeForceNowNativeAvailable())
   ipcMain.handle(IPC.geforceNowOpenBrowser, () => geForceNowWebService.launchInBrowser())
+  ipcMain.handle(IPC.xcloudCatalogGet, () => {
+    xCloudCatalogService.refreshIfStale()
+    return currentXCloudSnapshot()
+  })
+  ipcMain.handle(IPC.xcloudCatalogRefresh, async () => {
+    await xCloudCatalogService.refresh(true)
+    return currentXCloudSnapshot()
+  })
+  ipcMain.handle(IPC.xcloudWebAvailable, () => xCloudWebService.isAvailable())
+  ipcMain.handle(IPC.xcloudGameLaunch, async (_e, payload: unknown) => {
+    if (!xCloudCatalogService.isEnabled()) {
+      throw new Error('Xbox Cloud Gaming is disabled')
+    }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new Error('Invalid Xbox Cloud Gaming launch payload')
+    }
+    const input = payload as { productId?: unknown; title?: unknown; gameId?: unknown }
+    const productId = normalizeXCloudProductId(input.productId)
+    if (!productId) throw new Error('Invalid Xbox Cloud Gaming product ID')
+    const gameId =
+      typeof input.gameId === 'string' && input.gameId.trim()
+        ? validatedShortString(input.gameId, 'xCloud game ID')
+        : undefined
+    if (gameId) {
+      guestModeService.assertLaunchAllowed(gameId)
+    } else {
+      guestModeService.assertActionAllowed('open-store')
+    }
+    const catalogEntry = xCloudCatalogService.getGameByProductId(productId)
+    const fallbackTitle =
+      typeof input.title === 'string' && input.title.trim() ? input.title.trim() : productId
+    const title = catalogEntry?.title ?? fallbackTitle
+    const targetUrl = createXCloudGameUrl(productId, title, settingsStore.get('language'))
+    await xCloudWebService.launch(mainWindow, targetUrl)
+  })
+  ipcMain.handle(IPC.moonlightStatusGet, () => moonlightService.ensureDetection(false))
+  ipcMain.handle(IPC.moonlightStatusRefresh, () => moonlightService.refresh(true))
+  ipcMain.handle(IPC.moonlightHostAdd, (_e, host: unknown) => {
+    guestModeService.assertActionAllowed('change-settings')
+    return moonlightService.addHost(host)
+  })
+  ipcMain.handle(IPC.moonlightHostRemove, (_e, host: unknown) => {
+    guestModeService.assertActionAllowed('change-settings')
+    return moonlightService.removeHost(host)
+  })
+  ipcMain.handle(IPC.moonlightOpenDownload, () => {
+    guestModeService.assertActionAllowed('change-settings')
+    return moonlightService.openOfficialDownload()
+  })
   ipcMain.on(IPC.mediaKeyboardUpdate, (event, value: unknown) =>
     netflixMediaService.handleKeyboardUpdate(event.sender, value)
   )

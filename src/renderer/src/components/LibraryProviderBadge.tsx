@@ -1,3 +1,4 @@
+import { MonitorSmartphone } from 'lucide-react'
 import type { GameProvider } from '@shared/ipc'
 import customIcon from '@renderer/assets/library-icons/custom.png'
 import eaIcon from '@renderer/assets/library-icons/ea.png'
@@ -19,7 +20,7 @@ const PROVIDER_ICONS = {
   ea: eaIcon,
   ubisoft: ubisoftIcon,
   local: customIcon
-} satisfies Record<GameProvider, string>
+} satisfies Record<Exclude<GameProvider, 'moonlight'>, string>
 
 interface Props {
   provider: GameProvider
@@ -32,6 +33,20 @@ export function LibraryProviderBadge({
   className = '',
   size = 'default'
 }: Props): JSX.Element {
+  if (provider === 'moonlight') {
+    return (
+      <span
+        aria-hidden="true"
+        data-size={size}
+        className={`flex shrink-0 items-center justify-center rounded-[0.56rem] border border-sky-400/35 bg-sky-500/15 text-sky-300 pointer-events-none ${
+          size === 'compact' ? 'h-7 w-7' : 'h-8 w-8'
+        } ${className}`}
+      >
+        <MonitorSmartphone size={size === 'compact' ? 15 : 16} />
+      </span>
+    )
+  }
+
   return (
     <span
       aria-hidden="true"

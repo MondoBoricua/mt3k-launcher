@@ -11,6 +11,7 @@ import type {
   LibrarySnapshot,
   LocalGameBackupResult,
   LocalGameConfig,
+  MoonlightGameConfig,
   RetroAchievementMatch,
   RetroGameConfig,
   RetroRommInfo,
@@ -61,6 +62,7 @@ const KNOWN_PROVIDERS = new Set<GameProvider>([
   'retro',
   'ea',
   'ubisoft',
+  'moonlight',
   'local'
 ])
 
@@ -155,6 +157,13 @@ export interface ProviderMetadataDelta {
   locale: string
   source: string
   fetchedAt: number
+}
+
+export interface MoonlightGameDelta {
+  providerGameId: string
+  name: string
+  moonlight: MoonlightGameConfig
+  metadata?: Partial<GameMetadata>
 }
 
 export interface SteamOwnedDelta {
@@ -869,6 +878,71 @@ export class GameRepository {
     this.rebuildRecentIds()
     this.commit(Date.now())
     return true
+  }
+
+  /** Replaces the Moonlight streaming library while preserving playtime and overrides. */
+  replaceMoonlightGames(entries: Iterable<MoonlightGameDelta>): void {
+    this.ensureOpen()
+    const now = Date.now()
+    const seen = new Set<string>()
+    for (const entry of entries) {
+      if (!validProviderGameId(entry.providerGameId) || !hasUsableName(entry.name)) continue
+      const rawProviderId = entry.providerGameId.trim()
+      const id = providerGameId('moonlight', rawProviderId)
+      const existing = this.account.games[id]
+      const currentMetadata = existing?.metadata ?? {}
+      const nextMetadata = mergeDefinedMetadata(currentMetadata, entry.metadata ?? {})
+      const metadataChanged = !metadataEquals(currentMetadata, nextMetadata)
+      seen.add(id)
+      this.account.games[id] = {
+        ...existing,
+        id,
+        provider: 'moonlight',
+        providerGameId: rawProviderId,
+        name: entry.name.trim(),
+        metadata: nextMetadata,
+        metadataRevision: (existing?.metadataRevision ?? 0) + (metadataChanged ? 1 : 0),
+        metadataUpdatedAt: metadataChanged ? now : existing?.metadataUpdatedAt,
+        installed: true,
+        owned: true,
+        moonlight: { ...entry.moonlight },
+        addedAt: existing?.addedAt ?? now,
+        updatedAt: now,
+        lastSeenOnlineAt: now,
+        lastSeenInstalledAt: now
+      }
+    }
+    let changed = seen.size > 0
+    for (const [id, game] of Object.entries(this.account.games)) {
+      if (game.provider === 'moonlight' && !seen.has(id) && (game.installed || game.owned)) {
+        changed = true
+        // Availability is transient. Retain identity, playtime and overrides.
+        game.installed = false
+        game.owned = false
+      }
+    }
+    if (changed) {
+      this.rebuildRecentIds()
+      this.commit(now)
+    }
+  }
+
+  hideUnconfiguredMoonlightGames(hosts: readonly string[]): boolean {
+    this.ensureOpen()
+    const configured = new Set(hosts.map((host) => host.toLowerCase()))
+    let changed = false
+    for (const game of Object.values(this.account.games)) {
+      if (game.provider !== 'moonlight' || configured.has(game.moonlight?.host.toLowerCase() ?? '')) continue
+      if (!game.installed && !game.owned) continue
+      game.installed = false
+      game.owned = false
+      changed = true
+    }
+    if (changed) {
+      this.rebuildRecentIds()
+      this.commit(Date.now())
+    }
+    return changed
   }
 
   // Steam compatibility wrappers keep the existing adapter small while all

@@ -8,6 +8,7 @@ export type LibrarySource =
   | 'all'
   | 'backlog'
   | 'geforce-now'
+  | 'xcloud'
   | GameProvider
   | `collection:${string}`
 export type LibrarySortOrder =
@@ -29,6 +30,8 @@ export const LIBRARY_SOURCE_ORDER: LibrarySource[] = [
   'all',
   'backlog',
   'geforce-now',
+  'xcloud',
+  'moonlight',
   'steam',
   'epic',
   'gog',
@@ -40,11 +43,17 @@ export const LIBRARY_SOURCE_ORDER: LibrarySource[] = [
   'local'
 ]
 
-/** The backlog source exists only while the feature is switched on. */
-export function visibleLibrarySources(backlogEnabled: boolean): LibrarySource[] {
-  return backlogEnabled
-    ? LIBRARY_SOURCE_ORDER
-    : LIBRARY_SOURCE_ORDER.filter((source) => source !== 'backlog')
+export function visibleLibrarySources(options: {
+  backlogEnabled: boolean
+  xCloudEnabled: boolean
+  moonlightEnabled: boolean
+}): LibrarySource[] {
+  return LIBRARY_SOURCE_ORDER.filter((source) => {
+    if (source === 'backlog') return options.backlogEnabled
+    if (source === 'xcloud') return options.xCloudEnabled
+    if (source === 'moonlight') return options.moonlightEnabled
+    return true
+  })
 }
 
 export function collectionLibrarySource(collectionId: string): LibrarySource {
@@ -97,8 +106,13 @@ export const useLibraryFilterStore = create<LibraryFilterState>((set, get) => ({
     })
   },
   cycleSource: (step) => {
+    const prefs = usePreferencesStore.getState()
     const order = [
-      ...visibleLibrarySources(usePreferencesStore.getState().backlogEnabled === true),
+      ...visibleLibrarySources({
+        backlogEnabled: prefs.backlogEnabled,
+        xCloudEnabled: prefs.xCloudEnabled,
+        moonlightEnabled: prefs.moonlightEnabled
+      }),
       ...get().collectionIds.map(collectionLibrarySource)
     ]
     const index = order.indexOf(get().source)

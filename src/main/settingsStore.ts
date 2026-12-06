@@ -9,6 +9,7 @@ import { validateRommServerUrl } from '@shared/rommPolicy'
 import { DEFAULT_LANGUAGE, normalizeLanguage } from '@shared/language'
 import Store from 'electron-store'
 import { normalizeGeForceNowLaunchMode } from '@shared/geforceNow'
+import { isMoonlightSupportedPlatform, normalizeMoonlightHosts } from '@shared/moonlight'
 import { normalizeTextScale, TEXT_SCALE_DEFAULT } from '@shared/textScale'
 import {
   DEFAULT_AUDIO_CUE_PRESETS,
@@ -92,6 +93,9 @@ const defaults: OrbitSettings = {
   gameTitleMusicFadeSeconds: GAME_TITLE_MUSIC_FADE_DEFAULT,
   gameCardPrimaryAction: 'launch',
   geForceNowLaunchMode: 'web',
+  xCloudEnabled: false,
+  moonlightEnabled: false,
+  moonlightHosts: [],
   closeLaunchersAfterGame: false,
   inGameLightweightMode: IN_GAME_LIGHTWEIGHT_MODE_DEFAULT,
   notificationsEnabled: true,
@@ -174,6 +178,11 @@ export function publicSettingsSnapshot(): OrbitSettings {
   snapshot.language = normalizeLanguage(snapshot.language)
   snapshot.textScale = normalizeTextScale(snapshot.textScale)
   snapshot.geForceNowLaunchMode = normalizeGeForceNowLaunchMode(snapshot.geForceNowLaunchMode)
+  snapshot.xCloudEnabled = snapshot.xCloudEnabled === true
+  // Moonlight streaming is Windows-only: elsewhere it always reads as off.
+  snapshot.moonlightEnabled =
+    isMoonlightSupportedPlatform(process.platform) && snapshot.moonlightEnabled === true
+  snapshot.moonlightHosts = normalizeMoonlightHosts(snapshot.moonlightHosts)
   snapshot.launcherMusic = snapshot.launcherMusic ?? LAUNCHER_MUSIC_ENABLED_DEFAULT
   snapshot.launcherMusicVolume = normalizeLauncherMusicVolume(snapshot.launcherMusicVolume)
   snapshot.launcherMusicSource = isLauncherMusicSource(snapshot.launcherMusicSource)

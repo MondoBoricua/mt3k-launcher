@@ -557,6 +557,12 @@ export interface OrbitSettings {
   gameCardPrimaryAction: GameCardPrimaryAction
   /** Cloud launch destination. Legacy settings retain web launches. */
   geForceNowLaunchMode?: GeForceNowLaunchMode
+  /** Xbox Cloud Gaming (xCloud) catalog and library tab. Off by default. */
+  xCloudEnabled?: boolean
+  /** Moonlight PC streaming library (Windows only). Off by default. */
+  moonlightEnabled?: boolean
+  /** Configured Moonlight hostnames / IP addresses. */
+  moonlightHosts?: string[]
   closeLaunchersAfterGame: boolean
   /** Reduce non-essential background work, animations and decoded image RAM while a game runs. */
   inGameLightweightMode?: boolean
@@ -1110,6 +1116,7 @@ export type GameProvider =
   | 'retro'
   | 'ea'
   | 'ubisoft'
+  | 'moonlight'
   | 'local'
 
 /** How the current account can access a provider library title. */
@@ -1580,6 +1587,13 @@ export interface SaveBackupDirectoryStatus {
  * database (`<provider>:<providerGameId>`); `appId` remains Steam-specific data
  * and must never be used as a cross-provider key.
  */
+export interface MoonlightGameConfig {
+  host: string
+  appName: string
+  appId?: number
+  hdrSupported?: boolean
+}
+
 export interface LibraryGame {
   id: string
   provider: GameProvider
@@ -1620,6 +1634,7 @@ export interface LibraryGame {
   updateAvailable?: boolean
   local?: LocalGameConfig
   retro?: RetroGameConfig
+  moonlight?: MoonlightGameConfig
   addedAt: number
   updatedAt: number
 }
@@ -1648,6 +1663,66 @@ export interface GeForceNowCatalogSnapshot {
   region: 'DE' | 'US' | 'ES'
   updatedAt?: number
   issue?: 'catalog-unavailable'
+}
+
+export type XCloudCatalogState = 'disabled' | 'loading' | 'ready' | 'stale' | 'error'
+
+export interface XCloudCatalogGame {
+  productId: string
+  title: string
+  slug: string
+  boxArtUrl?: string
+  heroArtUrl?: string
+  developer?: string
+  publisher?: string
+  description?: string
+  genres?: string[]
+}
+
+export interface XCloudLibraryMatch {
+  gameId: string
+  productId: string
+  xcloudTitle: string
+  slug: string
+  boxArtUrl?: string
+  matchReason: 'product-id' | 'title'
+}
+
+export interface XCloudCatalogSnapshot {
+  enabled: boolean
+  state: XCloudCatalogState
+  games: XCloudCatalogGame[]
+  matches: XCloudLibraryMatch[]
+  catalogSize: number
+  locale: string
+  market: string
+  updatedAt?: number
+  issue?: 'catalog-unavailable'
+}
+
+export interface XCloudLaunchInput {
+  productId: string
+  title?: string
+  gameId?: string
+}
+
+export type MoonlightHostIssue = 'not-paired' | 'unreachable' | 'cli-error'
+
+export interface MoonlightHostStatus {
+  host: string
+  state: 'idle' | 'ready' | 'error'
+  appCount: number
+  issue?: MoonlightHostIssue
+  checkedAt?: number
+}
+
+export interface MoonlightStatusSnapshot {
+  supported: boolean
+  enabled: boolean
+  installed: boolean
+  hosts: MoonlightHostStatus[]
+  appCount: number
+  checkedAt: number
 }
 
 export type LibraryStatusProvider =
@@ -2089,6 +2164,17 @@ export const IPC = {
   geforceNowGameLaunch: 'geforce-now:game:launch',
   geforceNowNativeAvailable: 'geforce-now:native:available',
   geforceNowOpenBrowser: 'geforce-now:browser:open',
+  xcloudCatalogGet: 'xcloud:catalog:get',
+  xcloudCatalogRefresh: 'xcloud:catalog:refresh',
+  xcloudCatalogUpdated: 'xcloud:catalog:updated',
+  xcloudGameLaunch: 'xcloud:game:launch',
+  xcloudWebAvailable: 'xcloud:web:available',
+  moonlightStatusGet: 'moonlight:status:get',
+  moonlightStatusRefresh: 'moonlight:status:refresh',
+  moonlightStatusUpdated: 'moonlight:status:updated',
+  moonlightHostAdd: 'moonlight:host:add',
+  moonlightHostRemove: 'moonlight:host:remove',
+  moonlightOpenDownload: 'moonlight:open:download',
   launcherDownloadsGet: 'launcher-downloads:get',
   launcherDownloadsControl: 'launcher-downloads:control',
   launcherDownloadsUpdated: 'launcher-downloads:updated',

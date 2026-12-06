@@ -105,6 +105,10 @@ const responses = {
   },
   'losslessScaling.status': { supported: true, state: 'missing', source: 'none' },
   'fsr4Lite.status': { supported: true, device: { support: 'supported', gpuNames: ['AMD Radeon 890M'], egpuNote: false, primaryGpu: 'AMD Radeon 890M' }, fsrSource: 'missing', optiBuild: null },
+  'xcloud.getCatalog': { enabled: false, state: 'disabled', games: [], matches: [], catalogSize: 0, locale: 'de-DE', market: 'DE' },
+  'xcloud.refreshCatalog': { enabled: true, state: 'ready', games: [], matches: [], catalogSize: 0, locale: 'de-DE', market: 'DE' },
+  'moonlight.getStatus': { supported: true, enabled: false, installed: false, hosts: [], appCount: 0, checkedAt: 0 },
+  'moonlight.refresh': { supported: true, enabled: true, installed: false, hosts: [], appCount: 0, checkedAt: 0 },
   'settings.getSaveBackupDirectory': { configuredPath: undefined, effectivePath: 'C:\\Users\\test\\AppData\\Roaming\\ORBIT\\save-backups', isDefault: true },
   'steam.credentials.get': { configured: false },
   'playstation.refreshRemotePlayStatus': { apps: [], selectedApp: null },
@@ -1453,7 +1457,7 @@ async function main() {
       await js(`settingsQA.setPage('${page}')`)
       await settle()
       await waitFor('settingsQA.state().headers.length > 0')
-      assert.equal((await state()).headers.length, { appearance: 8, experience: 12, plus: 1, libraries: 7, hardware: 4, updates: 3, system: 4 }[page], `${page} headers: ${(await state()).headers.join(", ")}`)
+      assert.equal((await state()).headers.length, { appearance: 8, experience: 12, plus: 1, libraries: 9, hardware: 4, updates: 3, system: 4 }[page], `${page} headers: ${(await state()).headers.join(", ")}`)
       assert.equal((await state()).overflow, false, `${page} has no horizontal overflow`)
       for (const id of (await state()).headers) {
         await open(id)
@@ -1475,6 +1479,28 @@ async function main() {
   await click('store-region')
   await click('retro-achievements')
   assert.equal(await js('document.querySelector("#settings-retro-achievements-panel input").value'), 'Draft player')
+  // xCloud and Moonlight: both off by default; enabling reveals their options/not-installed notice.
+  await js('settingsQA.setLanguage("en")')
+  await settle()
+  await click('xcloud')
+  assert.equal(await js('document.querySelector("[data-setting-toggle=xCloudEnabled]").getAttribute("aria-pressed")'), 'false', 'xCloud is off by default')
+  assert.equal(await js('document.querySelector("[data-xcloud-options]") === null'), true, 'xCloud options stay hidden while off')
+  await js('document.querySelector("[data-setting-toggle=xCloudEnabled]").click()')
+  await settle()
+  assert.equal(await js('document.querySelector("[data-xcloud-options]") !== null'), true, 'Turning xCloud on reveals catalog controls')
+  await js('document.querySelector("[data-setting-toggle=xCloudEnabled]").click()')
+  await settle()
+  assert.equal(await js('document.querySelector("[data-xcloud-options]") === null'), true, 'Turning xCloud off hides options again')
+  await click('moonlight')
+  assert.equal(await js('document.querySelector("[data-setting-toggle=moonlightEnabled]").getAttribute("aria-pressed")'), 'false', 'Moonlight is off by default')
+  assert.equal(await js('document.querySelector("[data-moonlight-options]") === null'), true, 'Moonlight options stay hidden while off')
+  await js('document.querySelector("[data-setting-toggle=moonlightEnabled]").click()')
+  await settle()
+  assert.equal(await js('document.querySelector("[data-moonlight-missing]") !== null'), true, 'Missing Moonlight shows install instructions')
+  assert.match(await js('document.getElementById("settings-moonlight-panel").textContent'), /moonlight-qt/)
+  await js('document.querySelector("[data-setting-toggle=moonlightEnabled]").click()')
+  await settle()
+  assert.equal(await js('document.querySelector("[data-moonlight-options]") === null'), true, 'Turning Moonlight off hides options again')
   // Lossless Scaling: only the switch while off; defaults, close option and detection once on.
   await js('settingsQA.setPage("experience"); settingsQA.setLanguage("en")')
   await settle()
@@ -1558,7 +1584,7 @@ async function main() {
   await key('Escape')
   assert.equal((await state()).exited, 1, 'Back exits normally once the topic is closed')
   assert.deepEqual(await js('settingsQA.errors'), [])
-  console.log(`Settings: ${experienceOnly ? 'Experience topics' : 'all 31 topics'}, exclusive expansion, saving, draft retention, hidden focus, keyboard/controller/category/back navigation, and 720p/1080p layout passed.`)
+  console.log(`Settings: ${experienceOnly ? 'Experience topics' : 'all 33 topics'}, exclusive expansion, saving, draft retention, hidden focus, keyboard/controller/category/back navigation, and 720p/1080p layout passed.`)
   window.destroy()
 }
 

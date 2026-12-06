@@ -14,6 +14,7 @@
     "verify:console-loop": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-console-loop.ts",
     "verify:fsr4-lite": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-fsr4-lite.ts",
     "verify:ingame-performance": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-ingame-performance.ts",
+    "verify:cloud-streaming": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-cloud-streaming.ts",
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "start": "electron-vite preview",

@@ -9,6 +9,7 @@ import {
   ArchiveRestore,
   ChevronUp,
   CircleAlert,
+  Cloud,
   CloudLightning,
   Cpu,
   Database,
@@ -68,6 +69,7 @@ import { useLibraryStore } from '@renderer/state/libraryStore'
 import { useLibraryCollectionsStore } from '@renderer/state/libraryCollectionsStore'
 import { notify } from '@renderer/state/notificationStore'
 import { useGeForceNowStore } from '@renderer/state/geForceNowStore'
+import { useXCloudStore } from '@renderer/state/xCloudStore'
 import { useTitleMusicStore } from '@renderer/state/titleMusicStore'
 import { useDownloadStore } from '@renderer/state/downloadStore'
 import { useOrbitPlusStore } from '@renderer/state/orbitPlusStore'
@@ -178,6 +180,7 @@ export function GameDetailPanel({ game }: Props): JSX.Element {
   const returnFocusRef = useRef<HTMLElement | null>(null)
   const launchRef = useRef<HTMLButtonElement>(null)
   const cloudLaunchRef = useRef<HTMLButtonElement>(null)
+  const xcloudLaunchRef = useRef<HTMLButtonElement>(null)
   const manageActionsRef = useRef<HTMLButtonElement>(null)
   const [completionTimes, setCompletionTimes] = useState<GameCompletionTimes | null>(
     game.metadata.completionTimes ?? null
@@ -209,6 +212,7 @@ export function GameDetailPanel({ game }: Props): JSX.Element {
   const [openActionMenu, setOpenActionMenu] = useState<'discover' | 'manage' | null>(null)
   const [favoriteBusy, setFavoriteBusy] = useState(false)
   const [cloudLaunchState, setCloudLaunchState] = useState<'idle' | 'launching' | 'error'>('idle')
+  const [xcloudLaunchState, setXcloudLaunchState] = useState<'idle' | 'launching' | 'error'>('idle')
   const [excludeState, setExcludeState] = useState<'idle' | 'saving' | 'error'>('idle')
   const guestModeActive = useGuestModeStore(isGuestModeActive)
   const favoriteGameIds = useLibraryCollectionsStore((state) => state.favoriteGameIds)
@@ -220,6 +224,10 @@ export function GameDetailPanel({ game }: Props): JSX.Element {
   const canEditProgress = isActionAllowed('edit-metadata', guestModeActive)
   const currentBacklogStatus = backlogEnabled ? game.backlogStatus : undefined
   const geForceNowMatch = useGeForceNowStore((state) => state.matchesByGameId[game.id])
+  const xCloudEnabled = usePreferencesStore((state) => state.xCloudEnabled)
+  const xCloudMatch = useXCloudStore((state) =>
+    xCloudEnabled ? state.matchesByGameId[game.id] : undefined
+  )
   const downloadCenterOpen = useDownloadStore((state) => state.centerOpen)
   const openDownloadCenter = useDownloadStore((state) => state.openCenter)
   const downloadActivity = useDownloadStore((state) =>
@@ -296,7 +304,9 @@ export function GameDetailPanel({ game }: Props): JSX.Element {
       focusElement(
         preferredAction === 'geforce-now' && geForceNowMatch
           ? cloudLaunchRef.current
-          : launchRef.current,
+          : preferredAction === 'xcloud' && xCloudMatch
+            ? xcloudLaunchRef.current
+            : launchRef.current,
         { ensureVisible: false }
       )
     })
@@ -682,6 +692,21 @@ export function GameDetailPanel({ game }: Props): JSX.Element {
     }
   }
 
+  const handleXCloudLaunch = async (): Promise<void> => {
+    if (!xCloudMatch || xcloudLaunchState === 'launching') return
+    setXcloudLaunchState('launching')
+    try {
+      await window.api.xcloud.launchGame({
+        productId: xCloudMatch.productId,
+        title: xCloudMatch.xcloudTitle,
+        gameId: game.id
+      })
+      closeGame()
+    } catch {
+      setXcloudLaunchState('error')
+    }
+  }
+
   const handleBackup = async (): Promise<void> => {
     if (!local?.backupEnabled || backupBusy) return
     const actionOrigin = document.activeElement as HTMLElement | null
@@ -838,7 +863,7 @@ export function GameDetailPanel({ game }: Props): JSX.Element {
       onSelect: () => void window.api.app.openExternal(completionTimes.sourceUrl as string)
     })
   }
-  if (xboxCloudUrl) {
+  if (xboxCloudUrl && !xCloudMatch) {
     discoverActions.push({
       id: 'xbox-cloud',
       label: t('details.xboxCloudCheck'),
@@ -1159,6 +1184,12 @@ export function GameDetailPanel({ game }: Props): JSX.Element {
                         <span className="flex items-center gap-1.5 rounded-full border border-[#9ee34b]/25 bg-[#76b900]/15 px-2 py-1 text-[#b7f16f]">
                           <CloudLightning size={11} />
                           {t('library.geforceNow.available')}
+                        </span>
+                      )}
+                      {xCloudMatch && (
+                        <span className="flex items-center gap-1.5 rounded-full border border-[#52c75a]/30 bg-[#107c10]/20 px-2 py-1 text-[#8bea91]">
+                          <Cloud size={11} />
+                          {t('library.xcloud.available')}
                         </span>
                       )}
                     </div>
@@ -1559,6 +1590,34 @@ export function GameDetailPanel({ game }: Props): JSX.Element {
                       : cloudLaunchState === 'error'
                         ? 'details.geforceNowRetry'
                         : 'details.geforceNowPlay'
+                  )}
+                </button>
+              )}
+
+              {xCloudMatch && (
+                <button
+                  ref={xcloudLaunchRef}
+                  data-xcloud-game-launch
+                  data-focusable
+                  type="button"
+                  disabled={xcloudLaunchState === 'launching'}
+                  data-disabled={xcloudLaunchState === 'launching' ? 'true' : undefined}
+                  onClick={() => void handleXCloudLaunch()}
+                  className={`game-detail-action border-[#52c75a]/40 bg-[#107c10]/20 font-bold text-[#9df5a3] hover:bg-[#107c10]/30 ${
+                    xcloudLaunchState === 'error' ? 'border-amber-200/35 text-amber-100' : ''
+                  }`}
+                >
+                  {xcloudLaunchState === 'launching' ? (
+                    <Loader2 size={17} className="animate-spin" />
+                  ) : (
+                    <Cloud size={17} />
+                  )}
+                  {t(
+                    xcloudLaunchState === 'launching'
+                      ? 'details.xcloudLaunching'
+                      : xcloudLaunchState === 'error'
+                        ? 'details.xcloudRetry'
+                        : 'details.xcloudPlay'
                   )}
                 </button>
               )}

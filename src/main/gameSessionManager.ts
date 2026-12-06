@@ -154,7 +154,8 @@ const EXPECTED_LAUNCHER_FAMILIES: Record<GameProvider, ReadonlySet<LauncherFamil
   playstation: new Set<LauncherFamily>(),
   retro: new Set<LauncherFamily>(),
   ea: new Set(['ea']),
-  ubisoft: new Set(['ubisoft'])
+  ubisoft: new Set(['ubisoft']),
+  moonlight: new Set<LauncherFamily>()
 }
 
 const LAUNCHER_PROCESS_FAMILIES = new Map<string, LauncherFamily>([
@@ -532,7 +533,7 @@ function scoreGameProcess(
     game.metadata.providerPackageFamilyName
   )
   const reusableRemotePlayProcess =
-    game.provider === 'playstation' && executableHintMatches && visible
+    (game.provider === 'playstation' || game.provider === 'moonlight') && executableHintMatches && visible
   const reusableBaselineProcess =
     exactExecutable ||
     packageFamilyMatches ||
