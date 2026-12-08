@@ -120,7 +120,7 @@ try {
 
 // 9. The backup runs before any store module is loaded.
 const index = readFileSync(new URL('../src/main/index.ts', import.meta.url), 'utf8')
-const importLines = index.split('\n').filter((line) => line.startsWith('import '))
+const importLines = index.split(/\r?\n/).filter((line) => line.startsWith('import '))
 assert.equal(importLines[2], "import './dataBackupStartup'")
 assert.match(importLines[0], /legacyUserDataPath/)
 

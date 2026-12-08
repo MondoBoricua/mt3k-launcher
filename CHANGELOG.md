@@ -2,9 +2,9 @@
 
 MT3K Launcher empezó como la MT3K Edition, un fork de ORBIT 0.1.4 de Luis Garcia. Las versiones mantienen el formato `X.Y.Z-mt3k.N` para que las actualizaciones dentro de la app sigan funcionando.
 
-## 0.1.4-mt3k.22
+## 0.1.4-mt3k.23
 
-Base: ORBIT 0.1.4 con los cambios de 0.1.4-mt3k.21.
+Base: ORBIT 0.1.4 con los cambios de 0.1.4-mt3k.21. La 0.1.4-mt3k.22 no llegó a publicarse: una comprobación automática falló al compilar en Windows y esta versión la sustituye con el mismo contenido.
 
 ### Tus datos, más protegidos
 
