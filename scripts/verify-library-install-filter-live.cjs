@@ -1,0 +1,201 @@
+// Offline UI fixture using the real Library view to check the install-status filter.
+// Run after build: electron scripts/verify-library-install-filter-live.cjs
+const assert = require('node:assert/strict')
+const fs = require('node:fs/promises')
+const path = require('node:path')
+const { createRequire } = require('node:module')
+const { app, BrowserWindow } = require('electron')
+const { build } = createRequire(require.resolve('vite'))('esbuild')
+
+const root = path.resolve(__dirname, '..')
+const output = path.join(root, '.codex-qa', 'library-install-filter')
+app.setPath('userData', path.join(output, 'profile'))
+app.commandLine.appendSwitch('disable-renderer-backgrounding')
+
+const fixture = `
+import React from 'react'
+import { createRoot } from 'react-dom/client'
+import { LibraryView } from '@renderer/views/Library/LibraryView'
+import { useGamepadNavigation } from '@renderer/hooks/useGamepadNavigation'
+import { usePreferencesStore } from '@renderer/state/preferencesStore'
+import { useNavigationStore } from '@renderer/state/navigationStore'
+import { useLibraryStore } from '@renderer/state/libraryStore'
+import { useLibraryFilterStore } from '@renderer/state/libraryFilterStore'
+import { useOrbitPlusStore } from '@renderer/state/orbitPlusStore'
+import { focusElement } from '@renderer/lib/spatialNavigation'
+import { triggerBack } from '@renderer/lib/backHandlerStack'
+
+const calls = [], errors = []
+window.addEventListener('error', event => errors.push(event.message))
+window.addEventListener('unhandledrejection', event => errors.push(String(event.reason)))
+Object.defineProperty(document, 'hasFocus', { value: () => true })
+
+const games = [
+  { id: 'steam:10', provider: 'steam', providerGameId: '10', appId: 10, name: 'Nebula Protocol', installed: true, addedAt: 1, updatedAt: 1, metadataRevision: 1, metadata: { genres: ['Action'], criticScore: 88, recommendationCount: 24500 } },
+  { id: 'steam:20', provider: 'steam', providerGameId: '20', appId: 20, name: 'Mosslight Valley', installed: true, addedAt: 1, updatedAt: 1, metadataRevision: 1, playtimeMinutes: 620, lastPlayedTimestamp: Date.now() - 70 * 86400000, metadata: { genres: ['Adventure'], criticScore: 91, recommendationCount: 9100 } },
+  { id: 'epic:30', provider: 'epic', providerGameId: '30', name: 'Ember Tactics', installed: false, addedAt: 1, updatedAt: 1, metadataRevision: 1, metadata: { genres: ['Strategy'], criticScore: 79 } },
+  { id: 'steam:40', provider: 'steam', providerGameId: '40', appId: 40, name: 'Future Release', installed: true, addedAt: 1, updatedAt: 1, metadataRevision: 1, metadata: { comingSoon: true } },
+  { id: 'gog:50', provider: 'gog', providerGameId: '50', name: 'Glass Horizon', installed: true, addedAt: 1, updatedAt: 1, metadataRevision: 1, metadata: { genres: ['Adventure'], criticScore: 84 } },
+  { id: 'xbox:60', provider: 'xbox', providerGameId: '60', name: 'Quiet Signal', installed: false, addedAt: 1, updatedAt: 1, metadataRevision: 1, metadata: { genres: ['Puzzle'], criticScore: 82 } },
+  { id: 'local:70', provider: 'local', providerGameId: '70', name: 'Install Me Later', installed: false, addedAt: 1, updatedAt: 1, metadataRevision: 1, metadata: { genres: ['Strategy'], criticScore: 77 } }
+]
+const snapshot = { games, providerGames: games, excludedGames: [], recentGameIds: [], loadedAt: 1, isLoadingMetadata: false }
+const completion = { state: 'available', provider: 'howlongtobeat', mainStoryMinutes: 720, mainExtraMinutes: 960, completionistMinutes: 1440, sourceUrl: 'https://howlongtobeat.com/game/10', fetchedAt: Date.now() }
+
+function api(parts = []) {
+  return new Proxy(() => {}, {
+    get: (_, key) => key === 'then' ? undefined : api([...parts, key]),
+    apply: (_, __, args) => {
+      const name = parts.join('.')
+      if (parts.at(-1).startsWith('on')) return () => {}
+      calls.push(name)
+      if (name === 'image.resolve' || name === 'image.hasCustom') return Promise.resolve(null)
+      if (name === 'game.resolveCompletionTimes') return Promise.resolve({ ...completion, sourceGameId: Number(args[0].split(':')[1]) })
+      if (name === 'settings.get') return Promise.resolve(usePreferencesStore.getState())
+      return Promise.resolve(null)
+    }
+  })
+}
+
+window.api = api()
+usePreferencesStore.setState({ language: 'de', uiSounds: false, backgroundTrailers: false, gameTitleMusic: false, libraryGridColumns: 6 })
+useNavigationStore.setState({ phase: 'main', mainView: 'library' })
+useLibraryFilterStore.getState().setSource('steam')
+useLibraryStore.setState({ snapshot })
+useOrbitPlusStore.setState({
+  initialized: true,
+  snapshot: {
+    access: 'active', connected: true, serviceAvailable: true, secureStorageAvailable: true,
+    purchaseUrl: 'https://www.patreon.com/',
+    entitlement: { source: 'patreon', plan: 'monthly', features: ['next-game-picker'], verifiedAt: Date.now() }
+  }
+})
+
+function Fixture() {
+  useGamepadNavigation()
+  return <main className="h-screen overflow-hidden"><LibraryView /></main>
+}
+
+createRoot(document.getElementById('root')).render(<Fixture />)
+window.installFilterQA = {
+  errors,
+  setSource: (source) => useLibraryFilterStore.getState().setSource(source),
+  setFilter: (filter) => useLibraryFilterStore.getState().setInstallFilter(filter),
+  reset: () => [...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Filter zurücksetzen')?.click(),
+  state: () => {
+    const text = document.body.textContent
+    return {
+      titles: [...document.querySelectorAll('[data-game-card="true"] [data-game-card-title]')].map(node => node.textContent.trim()).sort(),
+      hasControl: text.includes('Nach Installation filtern') || /Installiert · \d/.test(text) || text.includes('Installiert und nicht installiert'),
+      filter: useLibraryFilterStore.getState().installFilter,
+      text,
+      pageOverflow: document.documentElement.scrollWidth > innerWidth + 1
+    }
+  }
+}
+`
+
+async function main() {
+  await fs.mkdir(output, { recursive: true })
+  const assets = await fs.readdir(path.join(root, 'out', 'renderer', 'assets'))
+  const css = assets.find(name => /^index-.*\.css$/.test(name))
+  assert.ok(css, 'Run build first')
+  await build({
+    stdin: { contents: fixture, resolveDir: root, loader: 'tsx' },
+    bundle: true,
+    outfile: path.join(output, 'fixture.js'),
+    format: 'iife',
+    platform: 'browser',
+    jsx: 'automatic',
+    alias: {
+      '@renderer': path.join(root, 'src', 'renderer', 'src'),
+      '@shared': path.join(root, 'src', 'shared')
+    },
+    define: { 'process.env.NODE_ENV': '"production"' },
+    loader: { '.png': 'file', '.webp': 'file', '.svg': 'file', '.ogg': 'file' },
+    logLevel: 'warning'
+  })
+  await fs.copyFile(
+    path.join(root, 'out', 'renderer', 'assets', css),
+    path.join(output, 'style.css')
+  )
+  await fs.writeFile(
+    path.join(output, 'index.html'),
+    '<!doctype html><html lang="de" data-theme="midnight"><head><meta charset="utf-8"><link rel="stylesheet" href="style.css"></head><body><div id="root"></div><script src="fixture.js"></script></body></html>'
+  )
+
+  await app.whenReady()
+  const window = new BrowserWindow({
+    width: 1280,
+    height: 720,
+    useContentSize: true,
+    show: false,
+    webPreferences: {
+      offscreen: true,
+      backgroundThrottling: false,
+      sandbox: true,
+      contextIsolation: true
+    }
+  })
+  window.webContents.session.webRequest.onBeforeRequest((details, callback) =>
+    callback({ cancel: !details.url.startsWith('file:') && !details.url.startsWith('data:') })
+  )
+  const js = code => window.webContents.executeJavaScript(code)
+  const wait = milliseconds => js(`new Promise(resolve => setTimeout(resolve, ${milliseconds}))`)
+
+  try {
+    await window.loadFile(path.join(output, 'index.html'))
+    await wait(500)
+    const all = ['Ember Tactics', 'Future Release', 'Glass Horizon', 'Install Me Later', 'Mosslight Valley', 'Nebula Protocol', 'Quiet Signal']
+    const installed = ['Future Release', 'Glass Horizon', 'Mosslight Valley', 'Nebula Protocol']
+    const notInstalled = ['Ember Tactics', 'Install Me Later', 'Quiet Signal']
+    for (const [width, height, name] of [[1280, 720, '720p'], [1920, 1080, '1080p']]) {
+      window.setContentSize(width, height)
+      await js("installFilterQA.setSource('all'); installFilterQA.setFilter('all')")
+      await wait(400)
+      let state = await js('installFilterQA.state()')
+      assert.deepEqual(state.titles, all, `${name}: every game is listed by default`)
+      assert.equal(state.hasControl, true, `${name}: the install filter is offered`)
+
+      await js("installFilterQA.setFilter('installed')")
+      await wait(400)
+      state = await js('installFilterQA.state()')
+      assert.deepEqual(state.titles, installed, `${name}: installed only`)
+      assert.match(state.text, /Installiert · 4/, `${name}: installed count is shown`)
+      assert.equal(state.pageOverflow, false, `${name}: no horizontal overflow`)
+      await fs.writeFile(path.join(output, `install-filter-${name}.png`), (await window.webContents.capturePage()).toPNG())
+
+      await js("installFilterQA.setFilter('not-installed')")
+      await wait(400)
+      state = await js('installFilterQA.state()')
+      assert.deepEqual(state.titles, notInstalled, `${name}: not installed only`)
+
+      // The filter combines with the store tab and keeps its value across tabs.
+      await js("installFilterQA.setSource('steam')")
+      await wait(400)
+      state = await js('installFilterQA.state()')
+      assert.deepEqual(state.titles, [], `${name}: Steam has no uninstalled game in the fixture`)
+      await js('installFilterQA.reset()')
+      await wait(400)
+      state = await js('installFilterQA.state()')
+      assert.equal(state.filter, 'all', `${name}: the reset button clears the install filter`)
+      assert.deepEqual(state.titles, ['Future Release', 'Mosslight Valley', 'Nebula Protocol'], `${name}: Steam games return`)
+
+      // Cloud libraries have nothing to install: the control is hidden and the filter ignored.
+      await js("installFilterQA.setFilter('installed'); installFilterQA.setSource('geforce-now')")
+      await wait(400)
+      state = await js('installFilterQA.state()')
+      assert.equal(state.hasControl, false, `${name}: no install filter on a cloud library`)
+    }
+    assert.deepEqual(await js('installFilterQA.errors'), [])
+    console.log('Library install filter live checks passed at 1280x720 and 1920x1080: all, installed, not installed, counts, reset, per-store combination and cloud libraries.')
+  } finally {
+    window.destroy()
+    app.quit()
+  }
+}
+
+main().catch(error => {
+  console.error(error)
+  app.exit(1)
+})

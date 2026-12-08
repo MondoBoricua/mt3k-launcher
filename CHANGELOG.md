@@ -11,6 +11,10 @@ Base: ORBIT 0.1.4 con los cambios de 0.1.4-mt3k.21.
 - **Copia automática diaria de tus datos.** Al arrancar, el launcher guarda una copia de tus ajustes, colecciones, biblioteca (tiempo jugado, favoritos, backlog, juegos añadidos a mano), arte personalizado y perfiles por juego en `%APPDATA%\MT3K Launcher\backups`, una por día, y conserva las 7 más recientes. No incluye contraseñas ni sesiones de tiendas.
 - **Si un archivo de datos se daña, el launcher se recupera solo.** Antes, un archivo de ajustes o de biblioteca dañado (por ejemplo tras un apagón) podía impedir que el launcher arrancara. Ahora aparta el archivo dañado, pone la copia buena más reciente y deja constancia en el log de diagnóstico.
 
+### Biblioteca
+
+- **Filtro de instalados.** Junto a ordenar y categoría hay un filtro nuevo: todos, solo instalados o solo no instalados, con el número de juegos de cada grupo. Se combina con la tienda, la categoría y la búsqueda, y no aparece en las bibliotecas de nube o streaming.
+
 ### Arreglos
 
 - **Los cambios de Configuración vuelven a guardarse.** Desde 0.1.4-mt3k.18, si no tenías un servidor RomM configurado, cualquier ajuste que cambiaras (sonido, música, tema, tamaño de tarjetas…) se aplicaba en pantalla pero no se guardaba, y al reiniciar el launcher volvía al valor anterior. Si cambiaste algo en esas versiones y se perdió, vuelve a ponerlo una vez tras actualizar.

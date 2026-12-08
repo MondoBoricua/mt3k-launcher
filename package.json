@@ -51,6 +51,7 @@
     "verify:steam-launch-progress": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-steam-launch-progress.ts",
     "verify:game-card-action": "node --experimental-strip-types scripts/verify-game-card-action.ts",
     "verify:next-game-picker": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-next-game-picker.ts",
+    "verify:library-install-filter:live": "electron scripts/verify-library-install-filter-live.cjs",
     "verify:next-game-picker:live": "electron scripts/verify-next-game-picker-live.cjs",
     "verify:orbit-plus": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-orbit-plus.ts",
     "verify:orbit-plus:live": "electron scripts/verify-orbit-plus-live.cjs",

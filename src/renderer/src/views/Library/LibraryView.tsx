@@ -30,6 +30,8 @@ import { useBackHandler } from '@renderer/hooks/useBackHandler'
 import { useLibraryStore } from '@renderer/state/libraryStore'
 import {
   ALL_LIBRARY_CATEGORIES,
+  matchesLibraryInstallFilter,
+  type LibraryInstallFilter,
   collectionIdFromLibrarySource,
   collectionLibrarySource,
   useLibraryFilterStore,
@@ -278,6 +280,8 @@ export function LibraryView(): JSX.Element {
   const setSortOrder = useLibraryFilterStore((s) => s.setSortOrder)
   const category = useLibraryFilterStore((s) => s.category)
   const setCategory = useLibraryFilterStore((s) => s.setCategory)
+  const installFilter = useLibraryFilterStore((s) => s.installFilter)
+  const setInstallFilter = useLibraryFilterStore((s) => s.setInstallFilter)
   const setCollectionIds = useLibraryFilterStore((s) => s.setCollectionIds)
   const isActive = useNavigationStore((s) => s.mainView === 'library')
   const gridColumns = usePreferencesStore((s) => s.libraryGridColumns)
@@ -691,9 +695,26 @@ export function LibraryView(): JSX.Element {
     ]
   }, [selectedGames, t])
 
+  // Cloud and streaming libraries have nothing to install, so the filter is not offered there.
+  const installFilterAvailable =
+    source !== 'xcloud' && source !== 'geforce-now' && source !== 'moonlight'
+  const activeInstallFilter: LibraryInstallFilter = installFilterAvailable ? installFilter : 'all'
+  const installFilterOptions = useMemo<LibrarySelectOption<LibraryInstallFilter>[]>(() => {
+    const installedCount = selectedGames.filter((game) => game.installed).length
+    return [
+      { value: 'all', label: t('library.install.all') },
+      { value: 'installed', label: `${t('library.install.installed')} · ${installedCount}` },
+      {
+        value: 'not-installed',
+        label: `${t('library.install.notInstalled')} · ${selectedGames.length - installedCount}`
+      }
+    ]
+  }, [selectedGames, t])
+
   const filtered = useMemo(() => {
     const normalizedQuery = query.trim().toLocaleLowerCase(language)
     return selectedGames
+      .filter((game) => matchesLibraryInstallFilter(game.installed, activeInstallFilter))
       .filter(
         (game) =>
           activeCategory === ALL_LIBRARY_CATEGORIES ||
@@ -714,6 +735,7 @@ export function LibraryView(): JSX.Element {
       .sort((left, right) => compareLibraryGames(left, right, sortOrder, titleCollator))
   }, [
     activeCategory,
+    activeInstallFilter,
     language,
     query,
     selectedGames,
@@ -1208,6 +1230,15 @@ export function LibraryView(): JSX.Element {
               onChange={setCategory}
               className="w-full sm:w-[clamp(13rem,21vw,19rem)]"
             />
+            {installFilterAvailable && (
+              <LibrarySelect
+                label={t('library.install.label')}
+                value={activeInstallFilter}
+                options={installFilterOptions}
+                onChange={setInstallFilter}
+                className="w-full sm:w-[clamp(13rem,21vw,19rem)]"
+              />
+            )}
             {source === 'xbox' && (
               <LibrarySelect
                 label={t('library.access.label')}
@@ -1624,6 +1655,7 @@ export function LibraryView(): JSX.Element {
               </p>
               {(query.trim() ||
                 activeCategory !== ALL_LIBRARY_CATEGORIES ||
+                activeInstallFilter !== 'all' ||
                 (source === 'xbox' && xboxEntitlementFilter !== 'all')) && (
                 <button
                   data-focusable
@@ -1631,6 +1663,7 @@ export function LibraryView(): JSX.Element {
                   onClick={() => {
                     setQuery('')
                     setCategory(ALL_LIBRARY_CATEGORIES)
+                    setInstallFilter('all')
                     setXboxEntitlementFilter('all')
                   }}
                   className="mt-4 rounded-full border border-white/[0.12] bg-white/[0.06] px-4 py-2.5 text-sm font-bold text-white/75 transition-colors hover:bg-white/10 hover:text-white"

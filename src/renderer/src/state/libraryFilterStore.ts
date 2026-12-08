@@ -20,7 +20,15 @@ export type LibrarySortOrder =
   | 'backlog-added'
   | 'estimated-time'
 
+export type LibraryInstallFilter = 'all' | 'installed' | 'not-installed'
+
 export const ALL_LIBRARY_CATEGORIES = 'all'
+
+export function matchesLibraryInstallFilter(installed: boolean, filter: LibraryInstallFilter): boolean {
+  if (filter === 'installed') return installed
+  if (filter === 'not-installed') return !installed
+  return true
+}
 
 // Add new providers here once their library integration is available. Keeping
 // the order in one place makes LT/RT navigation and the visible tabs agree.
@@ -69,10 +77,12 @@ interface LibraryFilterState {
   source: LibrarySource
   sortOrder: LibrarySortOrder
   category: string
+  installFilter: LibraryInstallFilter
   collectionIds: string[]
   setSource: (source: LibrarySource) => void
   setSortOrder: (sortOrder: LibrarySortOrder) => void
   setCategory: (category: string) => void
+  setInstallFilter: (installFilter: LibraryInstallFilter) => void
   setCollectionIds: (collectionIds: string[]) => void
   cycleSource: (step: 1 | -1) => void
 }
@@ -81,6 +91,7 @@ export const useLibraryFilterStore = create<LibraryFilterState>((set, get) => ({
   source: 'all',
   sortOrder: 'installed-first',
   category: ALL_LIBRARY_CATEGORIES,
+  installFilter: 'all',
   collectionIds: [],
   setSource: (source) => {
     const { sortOrder } = get()
@@ -98,6 +109,7 @@ export const useLibraryFilterStore = create<LibraryFilterState>((set, get) => ({
   },
   setSortOrder: (sortOrder) => set({ sortOrder }),
   setCategory: (category) => set({ category }),
+  setInstallFilter: (installFilter) => set({ installFilter }),
   setCollectionIds: (collectionIds) => {
     const activeCollectionId = collectionIdFromLibrarySource(get().source)
     set({
