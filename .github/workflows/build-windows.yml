@@ -46,6 +46,12 @@ jobs:
       - name: Verify data backup
         run: npm run verify:data-backup
 
+      - name: Verify cross-store duplicates
+        run: npm run verify:cross-store-duplicates
+
+      - name: Verify library statistics
+        run: npm run verify:library-statistics
+
       - name: Verify Windows rename scripts
         shell: pwsh
         run: pwsh -NoProfile -File scripts/windows/Verify-Mt3kRenameScripts.ps1
