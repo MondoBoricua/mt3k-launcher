@@ -51,7 +51,7 @@ html[data-orbit-theme-switching='true'] *::after {
     background-repeat: no-repeat;
   }
 
-  [data-theme='mt3k']:has([data-home-empty]) {
+  [data-theme='mt3k']:has([data-home-empty], [data-home-focus-zone='chrome']) {
     --mt3k-wallpaper-shade: linear-gradient(90deg, rgb(5 5 7 / 0.92), rgb(5 5 7 / 0.65) 48%, rgb(5 5 7 / 0.2));
   }
 
@@ -79,6 +79,53 @@ html[data-orbit-theme-switching='true'] *::after {
   /* Missing game art must not cover the theme with a generic placeholder. */
   [data-theme='mt3k'] [data-home-backdrop-frame][data-backdrop-source='game']:not(:has(img)) {
     visibility: hidden;
+  }
+
+  /* Crossfade the complete backdrop, including its layout-specific shading. */
+  [data-theme='mt3k'] .home-layout[data-home-focus-zone]::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: var(--theme-ambient) right center / cover no-repeat;
+    opacity: 0;
+    transition: opacity 200ms ease;
+  }
+
+  [data-theme='mt3k'] .home-layout[data-home-focus-zone] > [data-home-backdrop-layer] {
+    transition: opacity 200ms ease;
+  }
+
+  [data-theme='mt3k'] .home-layout[data-home-focus-zone='chrome']::before {
+    opacity: 1;
+  }
+
+  [data-theme='mt3k'] .home-layout[data-home-focus-zone='chrome'] > [data-home-backdrop-layer] {
+    opacity: 0;
+  }
+
+  /* The brighter Home wallpaper needs stronger secondary typography. */
+  [data-theme='mt3k'] .home-layout[data-home-focus-zone='chrome'] {
+    --color-muted: 246 244 245;
+  }
+
+  [data-theme='mt3k'] .home-layout[data-home-focus-zone='chrome']
+    :is(.text-white\/24, .text-white\/26, .text-white\/28, .text-white\/30,
+      .text-white\/32, .text-white\/34, .text-white\/35, .text-white\/45,
+      .text-white\/48, .text-white\/50, .text-white\/55, .text-white\/56, .text-white\/58, .text-white\/60) {
+    color: rgb(var(--color-text));
+  }
+
+  [data-theme='mt3k'] .home-layout[data-home-focus-zone='chrome']
+    :is(.home-focus-card, [data-home-wishlist-offer='empty']) {
+    background-color: rgb(0 0 0 / 0.65);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    [data-theme='mt3k'] .home-layout[data-home-focus-zone]::before,
+    [data-theme='mt3k'] .home-layout[data-home-focus-zone] > [data-home-backdrop-layer] {
+      transition: none;
+    }
   }
 
   /* Keep actual game or custom media in charge of the canvas. */

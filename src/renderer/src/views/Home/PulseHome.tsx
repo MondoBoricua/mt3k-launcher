@@ -154,7 +154,7 @@ export function PulseHome({
       data-pulse-collection={collection?.id ?? 'all'}
       className="pulse-home home-layout relative flex h-full flex-col overflow-hidden"
     >
-      <div className="absolute inset-0 overflow-hidden">
+      <div data-home-backdrop-layer className="absolute inset-0 overflow-hidden">
         <div className="pulse-backdrop-art home-backdrop-art absolute inset-0">
           <HomeBackdrop game={selectedGame} customWallpaper={customWallpaper} />
         </div>

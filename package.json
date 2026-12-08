@@ -54,6 +54,7 @@
     "verify:next-game-picker:live": "electron scripts/verify-next-game-picker-live.cjs",
     "verify:orbit-plus": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-orbit-plus.ts",
     "verify:orbit-plus:live": "electron scripts/verify-orbit-plus-live.cjs",
+    "verify:mt3k-home": "electron scripts/verify-settings-navigation.cjs --mt3k-theme",
     "verify:background-motion-plus": "electron scripts/verify-settings-navigation.cjs --background-motion-plus",
     "verify:premium-appearance": "electron scripts/verify-settings-navigation.cjs --premium-appearance",
     "verify:cuadro-home": "electron scripts/verify-settings-navigation.cjs --cuadro-home",

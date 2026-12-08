@@ -4,6 +4,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -70,7 +71,7 @@ import { useRunningGameId, useRunningGameSource } from '@renderer/state/runningG
 import { useTitleMusicStore } from '@renderer/state/titleMusicStore'
 import { useOrbitPlusStore } from '@renderer/state/orbitPlusStore'
 import { HomeBackdrop } from '@renderer/views/Home/HomeBackdrop'
-import { isOrbitPlusHomeLayoutId, orbitPlusHasFeature } from '@shared/ipc'
+import { isOrbitPlusHomeLayoutId, isOrbitPlusThemeId, orbitPlusHasFeature } from '@shared/ipc'
 
 const HOME_ACHIEVEMENTS_DELAY_MS = 5_000
 const WISHLIST_ROTATION_MS = 15_000
@@ -147,8 +148,31 @@ export function HomeView(): JSX.Element {
   )
   const effectiveHomeLayout =
     isOrbitPlusHomeLayoutId(homeLayout) && !appearanceUnlocked ? 'orbit' : homeLayout
+  const theme = usePreferencesStore((state) => state.theme)
+  const effectiveTheme = isOrbitPlusThemeId(theme) && !appearanceUnlocked ? 'mt3k' : theme
   const homeBackdropMode = usePreferencesStore((state) => state.homeBackdropMode)
   const customHomeWallpaper = usePreferencesStore((state) => state.customHomeWallpaper)
+  useLayoutEffect(() => {
+    const root = containerRef.current?.closest<HTMLElement>('.home-layout')
+    if (!root || effectiveTheme !== 'mt3k' || homeBackdropMode === 'custom') return
+
+    const updateZone = (target: EventTarget | null): void => {
+      const card = target instanceof Element ? target.closest('[data-game-card="true"]') : null
+      root.dataset.homeFocusZone = card && root.contains(card) ? 'games' : 'chrome'
+    }
+    const onFocusIn = (event: globalThis.FocusEvent): void => updateZone(event.target)
+    const onFocusOut = (event: globalThis.FocusEvent): void => updateZone(event.relatedTarget)
+
+    updateZone(document.activeElement)
+    document.addEventListener('focusin', onFocusIn)
+    document.addEventListener('focusout', onFocusOut)
+    return () => {
+      document.removeEventListener('focusin', onFocusIn)
+      document.removeEventListener('focusout', onFocusOut)
+      delete root.dataset.homeFocusZone
+    }
+  }, [containerRef, effectiveHomeLayout, effectiveTheme, homeBackdropMode, games.length, loadedAt])
+
   const pinnedBackdropGameId = usePreferencesStore((state) => state.pinnedBackdropGameId)
   const configuredShowHomeBanners = usePreferencesStore((state) => state.showHomeBanners)
   const showHomeBanners =
@@ -776,7 +800,7 @@ export function HomeView(): JSX.Element {
       data-home-layout={effectiveHomeLayout}
       className="home-layout relative flex h-full flex-col overflow-hidden"
     >
-      <div className="absolute inset-0">
+      <div data-home-backdrop-layer className="absolute inset-0">
         <div className="home-backdrop-art absolute inset-0">
           <HomeBackdrop
             game={resolvedHomeBackdrop}
@@ -1065,7 +1089,7 @@ function CuadroHome({
       data-home-layout="cuadro"
       className="cuadro-home home-layout relative h-full overflow-hidden"
     >
-      <div className="absolute inset-0 overflow-hidden">
+      <div data-home-backdrop-layer className="absolute inset-0 overflow-hidden">
         <div className="cuadro-backdrop-art absolute -inset-16">
           <HomeBackdrop game={backdropGame} transitionDurationMs={360} />
         </div>
@@ -1526,7 +1550,7 @@ function RollingHome({
       data-home-layout="rolling"
       className="home-layout rolling-home relative flex h-full flex-col overflow-hidden"
     >
-      <div className="absolute inset-0 overflow-hidden">
+      <div data-home-backdrop-layer className="absolute inset-0 overflow-hidden">
         <div className="rolling-backdrop-art home-backdrop-art absolute -inset-[4%]">
           <HomeBackdrop game={backdropGame} customWallpaper={customWallpaper} />
         </div>
@@ -1725,7 +1749,7 @@ function XModeHome({
       data-home-stage-mode="game-focus"
       className="home-layout xmode-home relative flex h-full flex-col overflow-hidden"
     >
-      <div className="absolute inset-0">
+      <div data-home-backdrop-layer className="absolute inset-0">
         <div className="home-backdrop-art absolute inset-0">
           <HomeBackdrop
             game={customWallpaper ? null : backdropGame ?? recommendationPool[0] ?? null}
@@ -2334,7 +2358,7 @@ function CoreSenseHome({
       data-home-stage-mode="game-focus"
       className="home-layout coresense-home relative flex h-full flex-col overflow-hidden"
     >
-      <div className="absolute inset-0">
+      <div data-home-backdrop-layer className="absolute inset-0">
         <div className="home-backdrop-art absolute inset-0">
           <HomeBackdrop game={backdropGame} customWallpaper={customWallpaper} />
         </div>

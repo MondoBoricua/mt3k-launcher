@@ -9,7 +9,7 @@ const { app, BrowserWindow } = prepareOnly ? {} : require('electron')
 const { build } = createRequire(require.resolve('vite'))('esbuild')
 
 const root = path.resolve(__dirname, '..')
-const output = path.join(root, '.codex-qa', 'settings-navigation')
+const output = path.join(root, '.codex-qa', process.argv.includes('--mt3k-theme') ? 'mt3k-theme' : 'settings-navigation')
 const experienceOnly = process.argv.includes('--experience-only')
 const viewsOnly = process.argv.includes('--views-only')
 const textScaleMode = viewsOnly || process.argv.includes('--text-scale')
@@ -205,6 +205,10 @@ pushBackHandler(() => exited++)
 const sampleGame = { id: 'local:text-size', provider: 'local', providerGameId: 'text-size', name: 'The Long Adventure: A Journey Beyond the Horizon', installed: true, addedAt: Date.now(), lastPlayed: Date.now(), playtimeMinutes: 147,
   local: { executablePath: 'C:/test/game.exe' }, metadata: { genres: ['Adventure', 'Role-playing'], developers: ['Example Studio'], summary: 'Explore a vast world, discover new places and experience an unforgettable adventure with your friends.' } }
 const requestedFixture = new URLSearchParams(window.location.search).get('fixture')
+if (requestedFixture === 'mt3k') {
+  useLibraryStore.setState({ snapshot: { ...emptyLibrary, games: [{ ...sampleGame }] } })
+  useNavigationStore.setState({ mainView: 'home' })
+}
 if (requestedFixture === 'cuadro') {
   sampleGame.metadata.completionTimes = {
     state: 'available', provider: 'howlongtobeat', mainStoryMinutes: 1_620,
@@ -233,7 +237,7 @@ if (requestedFixture === 'cuadro') {
 let renderView
 function Fixture() {
   useGamepadNavigation()
-  const [view, setView] = React.useState(requestedFixture === 'cuadro' ? 'home' : 'settings')
+  const [view, setView] = React.useState(['cuadro', 'mt3k'].includes(requestedFixture) ? 'home' : 'settings')
   renderView = setView
   const contents = <>{view !== 'onboarding' && <TopBar />}{view === 'settings' ? <SettingsView /> : view === 'home' ? <HomeView /> : view === 'library' ? <LibraryView /> : view === 'store' ? <StoreView /> : view === 'applications' ? <ApplicationsView /> : view === 'friends' ? <FriendsView /> : view === 'onboarding' ? <OnboardingWelcome onContinue={() => {}} /> : <GameDetailPanel game={sampleGame} />}<NotificationCenter /></>
   return requestedFixture === 'mt3k' ? <div className="relative h-screen w-screen overflow-hidden bg-base">{contents}</div> : contents
@@ -249,6 +253,10 @@ window.settingsQA = {
   cache: readCachedTextScale,
   hydrate: () => usePreferencesStore.getState().hydrate(),
   legacyScale: () => { delete settings.textScale },
+  setCustomBackdrop: (url) => usePreferencesStore.setState({
+    homeBackdropMode: url ? 'custom' : 'focus',
+    customHomeWallpaper: url ? { kind: 'image', url } : undefined
+  }),
   setLayout: (homeLayout) => { usePreferencesStore.setState({ homeLayout }); document.documentElement.dataset.homeLayout = homeLayout },
   setHomeBanners: (showHomeBanners) => usePreferencesStore.setState({ showHomeBanners }),
   setCardSize: (gameCardSize) => { usePreferencesStore.setState({ gameCardSize }); document.documentElement.dataset.cardSize = gameCardSize },
@@ -544,6 +552,11 @@ async function main() {
     const wallpaper = assets.find(name => /^mt3k-wallpaper-.*\.webp$/.test(name))
     assert.ok(wallpaper, 'MT3K wallpaper is present in the renderer build')
     await fs.copyFile(path.join(root, 'out/renderer/assets', wallpaper), path.join(output, wallpaper))
+    console.log('Cold Home fixture focus:', await js(`JSON.stringify({
+      active: document.activeElement.tagName,
+      gameCard: document.activeElement.matches('[data-game-card=true]'),
+      controllerTarget: document.querySelector('[data-focused=true]')?.outerHTML.slice(0, 350)
+    })`))
     await js('settingsQA.hydrate().then(() => null)')
     await js('settingsQA.setTheme("mt3k"); settingsQA.setLanguage("es"); settingsQA.showEmptyHome()')
     await settle()
@@ -558,10 +571,14 @@ async function main() {
     await settle()
     assert.ok(await js('document.querySelector("[data-home-backdrop-frame=current]")'))
     assert.ok(await js('getComputedStyle(document.body).backgroundImage.includes("mt3k-wallpaper")'))
+    console.log('Home after empty-library reload:', await js('document.activeElement.tagName'))
+    assert.equal(await js('getComputedStyle(document.documentElement).getPropertyValue("--mt3k-wallpaper-shade")'), homeShade)
+    await capture('home-games-no-art')
+    await js('settingsQA.focus("[data-home-game-row=true] [data-home-game-card=true]")')
+    await settle()
     const contentShade = await js('getComputedStyle(document.documentElement).getPropertyValue("--mt3k-wallpaper-shade")')
     assert.ok(contentShade.includes('/ 0.72)'))
-    console.log('Wallpaper shade: empty Home =', homeShade, '; content =', contentShade)
-    await capture('home-games-no-art')
+    console.log('Wallpaper shade: empty Home =', homeShade, '; game focus =', contentShade)
     const gameId = await js('document.querySelector("[data-home-backdrop-frame=current]").dataset.backdropGameId')
     const artUrl = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#16354d"/><stop offset="1" stop-color="#243b70"/></linearGradient></defs><rect width="1280" height="720" fill="url(#g)"/><circle cx="980" cy="260" r="160" fill="#3d7693"/><path d="M0 720L500 310L780 650L1080 390L1280 720Z" fill="#11283a"/></svg>')
     await js(`settingsQA.pulseArtworkEvent('onUpdated', {
@@ -571,6 +588,13 @@ async function main() {
     })`)
     await waitFor('Boolean(document.querySelector("[data-home-backdrop-frame=current] img"))')
     await waitFor('document.querySelector("[data-home-backdrop-frame=current] img").naturalWidth === 1280')
+    const coverUrl = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="450"><rect width="300" height="450" fill="#16354d"/><circle cx="170" cy="130" r="110" fill="#3d7693"/><path d="M0 450L120 160L220 360L300 220L300 450Z" fill="#11283a"/></svg>')
+    await js(`[...document.querySelectorAll('[data-home-game-row=true] [data-game-card=true]')].forEach(card => settingsQA.pulseArtworkEvent('onUpdated', {
+      gameId: card.dataset.gameId, orientation: 'vertical',
+      image: { url: ${JSON.stringify(coverUrl)}, revision: 2, contain: false }
+    }))`)
+    await waitFor('Boolean(document.querySelector("[data-home-game-row=true] [data-game-card=true] img")?.naturalWidth)')
+
     assert.equal(await js('getComputedStyle(document.body).backgroundImage'), 'none')
     assert.equal(await js('getComputedStyle(document.querySelector("#root > .bg-base")).backgroundColor'), 'rgba(0, 0, 0, 0)')
     await settle()
@@ -590,6 +614,104 @@ async function main() {
     const restoredPixels = await measureRegion()
     assert.ok(originalPixels.equals(restoredPixels), 'Restored theme must match original artwork pixels')
     console.log('Backdrop isolation:', originalPixels.length, 'bitmap bytes identical with background disabled/restored; forced red control differs')
+    const backdropState = () => js(`(() => {
+      const home = document.querySelector('.home-layout')
+      const layer = home.querySelector(':scope > [data-home-backdrop-layer]')
+      const wallpaper = getComputedStyle(home, '::before')
+      return { zone: home.dataset.homeFocusZone, art: getComputedStyle(layer).opacity,
+        wallpaper: wallpaper.opacity, image: wallpaper.backgroundImage,
+        transition: getComputedStyle(layer).transitionProperty,
+        duration: getComputedStyle(layer).transitionDuration,
+        wallpaperDuration: wallpaper.transitionDuration }
+    })()`)
+    await capture('home-card-focus')
+    await js('settingsQA.focus("[data-dock-item][data-main-view=home]")')
+    await settle()
+    const dockState = await backdropState()
+    console.log('Dock backdrop:', dockState)
+    assert.equal(dockState.zone, 'chrome')
+    assert.equal(dockState.art, '0', 'Dock must fade the entire game backdrop')
+    assert.equal(dockState.wallpaper, '1')
+    assert.ok(dockState.image.includes('mt3k-wallpaper'))
+    assert.equal(dockState.transition, 'opacity')
+    assert.equal(dockState.duration, '0.2s')
+    assert.equal(dockState.wallpaperDuration, '0.2s')
+    const contrast = await js(`(() => {
+      const panel = document.querySelector('[data-home-wishlist-offer=empty]')
+      const foreground = getComputedStyle(panel.querySelector('.text-muted')).color.match(/[\\d.]+/g).map(Number)
+      const background = getComputedStyle(panel).backgroundColor.match(/[\\d.]+/g).map(Number)
+      const alpha = background[3]
+      // Composite the panel over white, the least favorable possible backdrop.
+      const brightestBackground = background.slice(0, 3).map(channel => channel * alpha + 255 * (1 - alpha))
+      const luminance = rgb => rgb.map(channel => {
+        const value = channel / 255
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+      }).reduce((sum, channel, i) => sum + channel * [0.2126, 0.7152, 0.0722][i], 0)
+      return (luminance(foreground) + 0.05) / (luminance(brightestBackground) + 0.05)
+    })()`)
+    assert.ok(contrast >= 4.5, 'Secondary text on the wishlist panel meets AA')
+    console.log('Wishlist panel contrast against worst-case backdrop:', contrast.toFixed(2), ':1')
+    const dockPixels = await measureRegion()
+    assert.ok(!dockPixels.equals(originalPixels), 'Dock must render different backdrop pixels')
+    await capture('home-dock-focus')
+    await js('settingsQA.focus("[data-home-game-row=true] [data-home-game-card=true]")')
+    await settle()
+    const cardState = await backdropState()
+    console.log('Card backdrop:', cardState)
+    assert.equal(cardState.zone, 'games')
+    assert.equal(cardState.art, '1')
+    assert.equal(cardState.wallpaper, '0')
+    assert.ok((await measureRegion()).equals(originalPixels), 'Returning to game restores the artwork pixels')
+    window.webContents.debugger.attach('1.3')
+    try {
+      await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
+      })
+      assert.equal((await backdropState()).duration, '0s')
+      assert.equal((await backdropState()).wallpaperDuration, '0s')
+      console.log('Reduced motion: both backdrop transitions 0s')
+      await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [] })
+    } finally {
+      window.webContents.debugger.detach()
+    }
+    await js(`settingsQA.setCustomBackdrop(${JSON.stringify(artUrl)})`)
+    await waitFor('Boolean(document.querySelector("[data-home-backdrop-frame=current][data-backdrop-source=custom] img"))')
+    await js('settingsQA.focus("[data-dock-item][data-main-view=home]")')
+    await settle()
+    assert.equal((await backdropState()).zone, undefined)
+    assert.equal((await backdropState()).art, '1')
+    assert.equal(await js('getComputedStyle(document.body).backgroundImage'), 'none')
+    console.log('Custom wallpaper remains visible with dock focus')
+    await js('settingsQA.setCustomBackdrop(null); settingsQA.setTheme("midnight")')
+    await settle()
+    assert.equal((await backdropState()).zone, undefined)
+    assert.equal((await backdropState()).art, '1')
+    console.log('Midnight backdrop unchanged with dock focus')
+    await js('settingsQA.setAppearanceAccess(true); settingsQA.setTheme("magenta")')
+    await settle()
+    await js('settingsQA.setAppearanceAccess(false)')
+    await settle()
+    assert.equal(await js('document.documentElement.dataset.theme'), 'mt3k')
+    await js('settingsQA.focus("[data-dock-item][data-main-view=home]")')
+    await settle()
+    assert.equal((await backdropState()).art, '0')
+    console.log('Fallback to MT3K also follows dock focus')
+    await js('settingsQA.setTheme("mt3k"); settingsQA.setAppearanceAccess(true); settingsQA.setPulseArtwork(true)')
+    for (const layout of ['orbit', 'float', 'rolling', 'xmode', 'coresense', 'cuadro', 'pulse']) {
+      await js(`settingsQA.setLayout("${layout}")`)
+      await waitFor(`document.querySelector(".home-layout")?.dataset.homeLayout === "${layout}"`)
+      await js('settingsQA.focus(".home-layout [data-game-card=true]")')
+      await settle()
+      assert.equal((await backdropState()).zone, 'games', layout)
+      assert.equal((await backdropState()).art, '1', layout)
+      await js('settingsQA.focus("[data-dock-item][data-main-view=home]")')
+      await settle()
+      assert.equal((await backdropState()).zone, 'chrome', layout)
+      assert.equal((await backdropState()).art, '0', layout)
+      assert.equal((await backdropState()).wallpaper, '1', layout)
+      console.log('Home focus layout:', layout, 'passed')
+    }
+    await js('settingsQA.setLayout("orbit"); settingsQA.setPulseArtwork(false)')
     await js('settingsQA.showView("library")')
     await settle()
     await capture('library')
