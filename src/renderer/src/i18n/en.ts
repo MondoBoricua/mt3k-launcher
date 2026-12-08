@@ -1022,6 +1022,9 @@ export const english = {
     'library.filters.steamSharedDescription':
       'Include games shared by your Steam Family and other licenses available through the current Steam session.',
     'library.filters.steamSharedCount': '{count} shared',
+    'library.filters.crossStore': 'Merge duplicates',
+    'library.filters.crossStoreDescription': 'Show games you own in several stores once under All. Each store tab still lists its own copy.',
+    'library.filters.crossStoreCount': '{count} repeated across stores',
     'library.sort.label': 'Sort library',
     'library.sort.installedFirst': 'Installed First',
     'library.sort.titleAscending': 'Title A–Z',

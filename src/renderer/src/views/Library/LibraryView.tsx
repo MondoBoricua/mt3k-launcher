@@ -23,11 +23,14 @@ import {
   Star,
   Trash2,
   UsersRound,
+  Layers,
   X
 } from 'lucide-react'
 import { useAutoFocus } from '@renderer/hooks/useAutoFocus'
 import { useBackHandler } from '@renderer/hooks/useBackHandler'
 import { useLibraryStore } from '@renderer/state/libraryStore'
+import { collapseCrossStoreDuplicates, countCrossStoreDuplicates } from '@shared/crossStoreDuplicates'
+import { LibraryFilterToggle } from './LibraryFilterToggle'
 import {
   ALL_LIBRARY_CATEGORIES,
   matchesLibraryInstallFilter,
@@ -288,6 +291,8 @@ export function LibraryView(): JSX.Element {
   const language = usePreferencesStore((s) => s.language)
   const showSteamSharedGames = usePreferencesStore((s) => s.showSteamSharedGames)
   const setShowSteamSharedGames = usePreferencesStore((s) => s.setShowSteamSharedGames)
+  const mergeCrossStoreDuplicates = usePreferencesStore((s) => s.mergeCrossStoreDuplicates)
+  const setMergeCrossStoreDuplicates = usePreferencesStore((s) => s.setMergeCrossStoreDuplicates)
   const backlogEnabled = usePreferencesStore((s) => s.backlogEnabled)
   const xCloudEnabled = usePreferencesStore((s) => s.xCloudEnabled)
   const moonlightEnabled = usePreferencesStore((s) => s.moonlightEnabled)
@@ -616,6 +621,12 @@ export function LibraryView(): JSX.Element {
     ]
   )
 
+  // Offered only in "All", and only when some game really is in more than one store.
+  const crossStoreDuplicateCount = useMemo(
+    () => (source === 'all' ? countCrossStoreDuplicates(visibleGames) : 0),
+    [source, visibleGames]
+  )
+
   const selectedGames = useMemo(() => {
     const collectionIds = new Set(activeCollection?.gameIds ?? [])
     return source === 'favorites'
@@ -623,7 +634,9 @@ export function LibraryView(): JSX.Element {
       : activeCollection
         ? visibleAvailableGames.filter((game) => collectionIds.has(game.id))
         : source === 'all'
-          ? visibleGames
+          ? mergeCrossStoreDuplicates
+            ? collapseCrossStoreDuplicates(visibleGames).games
+            : visibleGames
           : source === 'backlog'
             ? visibleAvailableGames.filter(isBacklogGame)
             : source === 'geforce-now'
@@ -638,6 +651,7 @@ export function LibraryView(): JSX.Element {
     activeRetroSystem,
     favoriteIds,
     geForceNowGames,
+    mergeCrossStoreDuplicates,
     retroGames,
     source,
     visibleAvailableGames,
@@ -1246,6 +1260,16 @@ export function LibraryView(): JSX.Element {
                 options={xboxEntitlementOptions}
                 onChange={setXboxEntitlementFilter}
                 className="w-full sm:w-[clamp(13rem,21vw,19rem)]"
+              />
+            )}
+            {crossStoreDuplicateCount > 0 && (
+              <LibraryFilterToggle
+                pressed={mergeCrossStoreDuplicates}
+                title={t('library.filters.crossStore')}
+                detail={t('library.filters.crossStoreCount', { count: crossStoreDuplicateCount })}
+                description={t('library.filters.crossStoreDescription')}
+                icon={<Layers size={17} />}
+                onToggle={() => void setMergeCrossStoreDuplicates(!mergeCrossStoreDuplicates).catch(() => {})}
               />
             )}
             {account && steamSharedGameCount > 0 && source !== 'retro' && (

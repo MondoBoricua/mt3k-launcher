@@ -1031,6 +1031,9 @@ export const translations = {
     'library.filters.steamSharedDescription':
       'Spiele aus deiner Steam-Familie und weitere über die aktuelle Steam-Sitzung geteilte Lizenzen einblenden.',
     'library.filters.steamSharedCount': '{count} geteilt',
+    'library.filters.crossStore': 'Duplikate zusammenfassen',
+    'library.filters.crossStoreDescription': 'Spiele, die du in mehreren Stores besitzt, unter „Alle“ nur einmal anzeigen. Jeder Store zeigt weiterhin seine Kopie.',
+    'library.filters.crossStoreCount': '{count} mehrfach in Stores',
     'library.sort.label': 'Bibliothek sortieren',
     'library.sort.installedFirst': 'Installierte zuerst',
     'library.sort.titleAscending': 'Titel A–Z',

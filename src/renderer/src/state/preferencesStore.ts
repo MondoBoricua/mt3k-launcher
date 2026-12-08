@@ -121,6 +121,7 @@ interface PreferencesState {
   libraryGridColumns: LibraryGridColumns
   uninstalledGameColor: UninstalledGameColor
   showSteamSharedGames: boolean
+  mergeCrossStoreDuplicates: boolean
   backdropIntensity: BackdropIntensity
   homeBackdropMode: HomeBackdropMode
   homeBackdropMotion: HomeBackdropMotion
@@ -181,6 +182,7 @@ interface PreferencesState {
   setLibraryGridColumns: (libraryGridColumns: LibraryGridColumns) => Promise<void>
   setUninstalledGameColor: (color: UninstalledGameColor) => Promise<void>
   setShowSteamSharedGames: (visible: boolean) => Promise<void>
+  setMergeCrossStoreDuplicates: (merged: boolean) => Promise<void>
   setBackdropIntensity: (backdropIntensity: BackdropIntensity) => Promise<void>
   setHomeBackdropMode: (homeBackdropMode: HomeBackdropMode) => Promise<void>
   setHomeBackdropMotion: (homeBackdropMotion: HomeBackdropMotion) => Promise<void>
@@ -534,6 +536,7 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
   libraryGridColumns: 6,
   uninstalledGameColor: 'gray',
   showSteamSharedGames: true,
+  mergeCrossStoreDuplicates: false,
   backdropIntensity: 'balanced',
   homeBackdropMode: 'focus',
   homeBackdropMotion: 'drift',
@@ -705,6 +708,7 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
       libraryGridColumns,
       uninstalledGameColor,
       showSteamSharedGames: settings.showSteamSharedGames ?? true,
+      mergeCrossStoreDuplicates: settings.mergeCrossStoreDuplicates === true,
       backdropIntensity,
       homeBackdropMode,
       homeBackdropMotion,
@@ -898,6 +902,17 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
   setShowSteamSharedGames: async (showSteamSharedGames) => {
     set({ showSteamSharedGames })
     await window.api.settings.set({ showSteamSharedGames })
+  },
+
+  setMergeCrossStoreDuplicates: async (mergeCrossStoreDuplicates) => {
+    const previous = get().mergeCrossStoreDuplicates
+    set({ mergeCrossStoreDuplicates })
+    try {
+      await window.api.settings.set({ mergeCrossStoreDuplicates })
+    } catch (error) {
+      set({ mergeCrossStoreDuplicates: previous })
+      throw error
+    }
   },
 
   setBackdropIntensity: async (backdropIntensity) => {

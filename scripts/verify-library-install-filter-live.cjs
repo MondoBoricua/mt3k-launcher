@@ -37,6 +37,7 @@ const games = [
   { id: 'steam:40', provider: 'steam', providerGameId: '40', appId: 40, name: 'Future Release', installed: true, addedAt: 1, updatedAt: 1, metadataRevision: 1, metadata: { comingSoon: true } },
   { id: 'gog:50', provider: 'gog', providerGameId: '50', name: 'Glass Horizon', installed: true, addedAt: 1, updatedAt: 1, metadataRevision: 1, metadata: { genres: ['Adventure'], criticScore: 84 } },
   { id: 'xbox:60', provider: 'xbox', providerGameId: '60', name: 'Quiet Signal', installed: false, addedAt: 1, updatedAt: 1, metadataRevision: 1, metadata: { genres: ['Puzzle'], criticScore: 82 } },
+  { id: 'epic:80', provider: 'epic', providerGameId: '80', name: 'Nebula Protocol', installed: false, addedAt: 1, updatedAt: 1, metadataRevision: 1, metadata: { genres: ['Action'] } },
   { id: 'local:70', provider: 'local', providerGameId: '70', name: 'Install Me Later', installed: false, addedAt: 1, updatedAt: 1, metadataRevision: 1, metadata: { genres: ['Strategy'], criticScore: 77 } }
 ]
 const snapshot = { games, providerGames: games, excludedGames: [], recentGameIds: [], loadedAt: 1, isLoadingMetadata: false }
@@ -78,7 +79,12 @@ function Fixture() {
 
 createRoot(document.getElementById('root')).render(<Fixture />)
 window.installFilterQA = {
-  errors,
+  errors, calls,
+  toggleDuplicates: () => [...document.querySelectorAll('button[aria-pressed]')].find(button => button.textContent.includes('Duplikate zusammenfassen'))?.click(),
+  duplicateToggle: () => {
+    const button = [...document.querySelectorAll('button[aria-pressed]')].find(button => button.textContent.includes('Duplikate zusammenfassen'))
+    return button ? { pressed: button.getAttribute('aria-pressed'), text: button.textContent } : null
+  },
   setSource: (source) => useLibraryFilterStore.getState().setSource(source),
   setFilter: (filter) => useLibraryFilterStore.getState().setInstallFilter(filter),
   reset: () => [...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Filter zurücksetzen')?.click(),
@@ -146,9 +152,9 @@ async function main() {
   try {
     await window.loadFile(path.join(output, 'index.html'))
     await wait(500)
-    const all = ['Ember Tactics', 'Future Release', 'Glass Horizon', 'Install Me Later', 'Mosslight Valley', 'Nebula Protocol', 'Quiet Signal']
+    const all = ['Ember Tactics', 'Future Release', 'Glass Horizon', 'Install Me Later', 'Mosslight Valley', 'Nebula Protocol', 'Nebula Protocol', 'Quiet Signal']
     const installed = ['Future Release', 'Glass Horizon', 'Mosslight Valley', 'Nebula Protocol']
-    const notInstalled = ['Ember Tactics', 'Install Me Later', 'Quiet Signal']
+    const notInstalled = ['Ember Tactics', 'Install Me Later', 'Nebula Protocol', 'Quiet Signal']
     for (const [width, height, name] of [[1280, 720, '720p'], [1920, 1080, '1080p']]) {
       window.setContentSize(width, height)
       await js("installFilterQA.setSource('all'); installFilterQA.setFilter('all')")
@@ -156,6 +162,26 @@ async function main() {
       let state = await js('installFilterQA.state()')
       assert.deepEqual(state.titles, all, `${name}: every game is listed by default`)
       assert.equal(state.hasControl, true, `${name}: the install filter is offered`)
+
+      // Same game in Steam and Epic: off by default, merged on demand, stores keep their copy.
+      let toggle = await js('installFilterQA.duplicateToggle()')
+      assert.equal(toggle?.pressed, 'false', `${name}: merging duplicates starts off`)
+      assert.match(toggle.text, /1 mehrfach in Stores/, `${name}: the duplicate count is shown`)
+      await js('installFilterQA.toggleDuplicates()')
+      await wait(400)
+      state = await js('installFilterQA.state()')
+      assert.deepEqual(state.titles, all.filter((title, index) => all.indexOf(title) === index), `${name}: the duplicate is shown once`)
+      assert.equal((await js('installFilterQA.duplicateToggle()')).pressed, 'true', `${name}: the toggle reports on`)
+      await js("installFilterQA.setSource('epic')")
+      await wait(400)
+      state = await js('installFilterQA.state()')
+      assert.deepEqual(state.titles, ['Ember Tactics', 'Nebula Protocol'], `${name}: Epic still lists its own copy`)
+      assert.equal(await js('installFilterQA.duplicateToggle()'), null, `${name}: the toggle is only offered under All`)
+      await js("installFilterQA.setSource('all')")
+      await wait(300)
+      await js('installFilterQA.toggleDuplicates()')
+      await wait(400)
+      assert.equal((await js('installFilterQA.duplicateToggle()')).pressed, 'false', `${name}: merging can be turned off again`)
 
       await js("installFilterQA.setFilter('installed')")
       await wait(400)
@@ -187,8 +213,9 @@ async function main() {
       state = await js('installFilterQA.state()')
       assert.equal(state.hasControl, false, `${name}: no install filter on a cloud library`)
     }
+    assert.equal((await js('installFilterQA.calls')).filter(call => call === 'settings.set').length, 4, 'each toggle is saved')
     assert.deepEqual(await js('installFilterQA.errors'), [])
-    console.log('Library install filter live checks passed at 1280x720 and 1920x1080: all, installed, not installed, counts, reset, per-store combination and cloud libraries.')
+    console.log('Library install filter live checks passed at 1280x720 and 1920x1080: all, installed, not installed, counts, reset, per-store combination, cloud libraries and cross-store duplicates.')
   } finally {
     window.destroy()
     app.quit()

@@ -521,6 +521,8 @@ export interface OrbitSettings {
   uninstalledGameColor: UninstalledGameColor
   /** Include Steam Family/session-shared titles in Library browsing surfaces. */
   showSteamSharedGames: boolean
+  /** Library "All": show a game owned in several stores once. Off by default. */
+  mergeCrossStoreDuplicates: boolean
   favoriteGameIds: string[]
   customLibraries: GameCollection[]
   /** Games hidden from launcher surfaces by durable `<provider>:<providerGameId>` identity. */

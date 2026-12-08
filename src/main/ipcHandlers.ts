@@ -551,6 +551,12 @@ function validateSettingsPartial(value: unknown): asserts value is Partial<Orbit
   ) {
     throw new Error('Invalid Steam shared-library visibility state')
   }
+  if (
+    'mergeCrossStoreDuplicates' in partial &&
+    typeof partial.mergeCrossStoreDuplicates !== 'boolean'
+  ) {
+    throw new Error('Invalid cross-store duplicate state')
+  }
   if ('favoriteGameIds' in partial) {
     if (
       !Array.isArray(partial.favoriteGameIds) ||

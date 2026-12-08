@@ -13,6 +13,7 @@ Base: ORBIT 0.1.4 con los cambios de 0.1.4-mt3k.21.
 
 ### Biblioteca
 
+- **Juntar duplicados entre tiendas.** Si tienes el mismo juego en varias tiendas (por ejemplo en Steam y en Epic), en «Todos» aparece un interruptor nuevo, **apagado por defecto**, que lo muestra una sola vez. Se queda la copia instalada; si ninguna lo está, la última jugada. Solo se juntan títulos idénticos, así que las ediciones distintas siguen aparte, y cada tienda sigue mostrando su copia. Los juegos locales, las ROMs y el streaming no se tocan.
 - **Filtro de instalados.** Junto a ordenar y categoría hay un filtro nuevo: todos, solo instalados o solo no instalados, con el número de juegos de cada grupo. Se combina con la tienda, la categoría y la búsqueda, y no aparece en las bibliotecas de nube o streaming.
 
 ### Arreglos

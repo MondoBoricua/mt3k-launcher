@@ -65,6 +65,7 @@ const defaults: OrbitSettings = {
   libraryGridColumns: 6,
   uninstalledGameColor: 'gray',
   showSteamSharedGames: true,
+  mergeCrossStoreDuplicates: false,
   favoriteGameIds: [],
   customLibraries: [],
   excludedGameIds: [],
