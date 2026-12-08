@@ -160,6 +160,7 @@ import { netflixMediaService } from './netflixMediaService'
 import { retroAchievementsCredentials } from './retro/retroAchievementsCredentials'
 import { rommService } from './retro/rommService'
 import { validateRommServerUrl } from '@shared/rommPolicy'
+import { planSettingsWrite } from '@shared/settingsWritePlan'
 import { applyOrbitWallpaper } from './orbitWallpaperService'
 import { xboxAuthManager } from './xbox/xboxAuth'
 import { achievementService } from './achievements/achievementService'
@@ -1478,7 +1479,9 @@ export function registerIpcHandlers(
         ? { moonlightHosts: normalizeMoonlightHosts(partial.moonlightHosts) }
         : {})
     }
-    settingsStore.set(next)
+    const writePlan = planSettingsWrite(next, partial)
+    settingsStore.set(writePlan.values as Partial<OrbitSettings>)
+    for (const key of writePlan.deletions) settingsStore.delete(key as keyof OrbitSettings)
     if ('launchProfilesEnabled' in partial || 'performanceProfilesEnabled' in partial) {
       launchProfileService.preferencesChanged()
     }

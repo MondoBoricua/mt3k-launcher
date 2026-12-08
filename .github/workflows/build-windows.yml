@@ -40,6 +40,9 @@ jobs:
       - name: Verify rename migration
         run: npm run verify:rename-migration
 
+      - name: Verify settings writes
+        run: npm run verify:settings-write
+
       - name: Verify Windows rename scripts
         shell: pwsh
         run: pwsh -NoProfile -File scripts/windows/Verify-Mt3kRenameScripts.ps1

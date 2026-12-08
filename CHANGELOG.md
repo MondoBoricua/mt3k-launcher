@@ -2,6 +2,14 @@
 
 MT3K Launcher empezó como la MT3K Edition, un fork de ORBIT 0.1.4 de Luis Garcia. Las versiones mantienen el formato `X.Y.Z-mt3k.N` para que las actualizaciones dentro de la app sigan funcionando.
 
+## 0.1.4-mt3k.22
+
+Base: ORBIT 0.1.4 con los cambios de 0.1.4-mt3k.21.
+
+### Arreglos
+
+- **Los cambios de Configuración vuelven a guardarse.** Desde 0.1.4-mt3k.18, si no tenías un servidor RomM configurado, cualquier ajuste que cambiaras (sonido, música, tema, tamaño de tarjetas…) se aplicaba en pantalla pero no se guardaba, y al reiniciar el launcher volvía al valor anterior. Si cambiaste algo en esas versiones y se perdió, vuelve a ponerlo una vez tras actualizar.
+
 ## 0.1.4-mt3k.21
 
 Base: ORBIT 0.1.4 con los cambios de 0.1.4-mt3k.20.
