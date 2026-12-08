@@ -1,5 +1,6 @@
 import { profileMigrationAllowed } from './legacyUserDataPath'
 import { diagnosticLog, logReadyDiagnostics } from './diagnosticLogStartup'
+import './dataBackupStartup'
 import * as migrationFs from 'node:fs/promises'
 import { migrateDocuments } from './renameMigrationPolicy'
 import { app, shell, protocol, net, BrowserWindow } from 'electron'

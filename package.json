@@ -87,6 +87,7 @@
     "verify:retro-provisioning": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-retro-provisioning.ts",
     "verify:retro-provisioning:live": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-retro-provisioning-live.ts",
     "verify:retro-pause-menu": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-retro-pause-menu.ts",
+    "verify:data-backup": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-data-backup.ts",
     "verify:settings-write": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-settings-write.ts",
     "verify:romm": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-romm.ts",
     "verify:artwork": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-artwork-fallback.ts",

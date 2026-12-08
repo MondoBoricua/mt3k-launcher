@@ -6,6 +6,11 @@ MT3K Launcher empezó como la MT3K Edition, un fork de ORBIT 0.1.4 de Luis Garci
 
 Base: ORBIT 0.1.4 con los cambios de 0.1.4-mt3k.21.
 
+### Tus datos, más protegidos
+
+- **Copia automática diaria de tus datos.** Al arrancar, el launcher guarda una copia de tus ajustes, colecciones, biblioteca (tiempo jugado, favoritos, backlog, juegos añadidos a mano), arte personalizado y perfiles por juego en `%APPDATA%\MT3K Launcher\backups`, una por día, y conserva las 7 más recientes. No incluye contraseñas ni sesiones de tiendas.
+- **Si un archivo de datos se daña, el launcher se recupera solo.** Antes, un archivo de ajustes o de biblioteca dañado (por ejemplo tras un apagón) podía impedir que el launcher arrancara. Ahora aparta el archivo dañado, pone la copia buena más reciente y deja constancia en el log de diagnóstico.
+
 ### Arreglos
 
 - **Los cambios de Configuración vuelven a guardarse.** Desde 0.1.4-mt3k.18, si no tenías un servidor RomM configurado, cualquier ajuste que cambiaras (sonido, música, tema, tamaño de tarjetas…) se aplicaba en pantalla pero no se guardaba, y al reiniciar el launcher volvía al valor anterior. Si cambiaste algo en esas versiones y se perdió, vuelve a ponerlo una vez tras actualizar.
