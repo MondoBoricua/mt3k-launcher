@@ -68,7 +68,7 @@ async function main() {
       '@shared': path.join(root, 'src/shared')
     },
     define: { 'process.env.NODE_ENV': '"production"' },
-    loader: { '.png': 'file', '.svg': 'file' },
+    loader: { '.png': 'file', '.webp': 'file', '.svg': 'file' },
     logLevel: 'warning'
   })
 

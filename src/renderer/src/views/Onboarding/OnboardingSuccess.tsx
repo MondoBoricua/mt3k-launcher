@@ -88,6 +88,7 @@ const COMMUNITY_PAGE_ORDER: SetupPage[] = PAGE_ORDER.filter((item) => item !== '
 const ORBIT_DISCORD_INVITE_URL = 'https://discord.gg/QdsbSwgxB6'
 
 const THEME_SWATCH: Record<ThemeId, string> = {
+  mt3k: 'from-[#ff2a42] via-[#7a0f1c] to-[#050506]',
   midnight: 'from-[#3fd0ff] to-[#8b5cf6]',
   coresense: 'from-[#08275f] via-[#4a94ff] to-[#71daff]',
   aurora: 'from-[#2dd4bf] to-[#818cf8]',

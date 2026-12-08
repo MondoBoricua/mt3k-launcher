@@ -5,7 +5,7 @@ import { promisify } from 'node:util'
 import { app } from 'electron'
 import type { OrbitWallpaperApplyResult, OrbitWallpaperApplyState } from '@shared/ipc'
 
-const WALLPAPER_FILE_NAME = 'orbit-horizon.png'
+const WALLPAPER_FILE_NAME = 'mt3k-hacker.png'
 const WALLPAPER_SCRIPT_NAME = 'Set-OrbitWallpaper.ps1'
 const RESULT_MARKER = 'ORBIT_WALLPAPER_RESULT:'
 const APPLY_STATES = new Set<OrbitWallpaperApplyState>([

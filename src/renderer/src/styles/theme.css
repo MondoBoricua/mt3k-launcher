@@ -42,6 +42,29 @@
   --tile-gap: 1rem;
 }
 
+[data-theme='mt3k'] {
+  --color-base: 5 5 7;
+  --color-surface: 14 12 15;
+  --color-surface-2: 24 18 22;
+  --color-text: 246 244 245;
+  --color-muted: 158 146 152;
+  --color-accent: 255 42 66;
+  --color-accent-2: 34 230 255;
+  --radius-card: 0.35rem;
+  --focus-ring-width: 1px;
+  --focus-shadow: 0 0 0 3px rgb(255 42 66 / 0.32), 0 0 16px rgb(255 42 66 / 0.55);
+  --glass-blur: 4px;
+  --glass-opacity: 0.92;
+  --glass-saturation: 1;
+  --shadow-card: 3px 5px 0 rgb(0 0 0 / 0.65), 0 0 14px rgb(255 42 66 / 0.12);
+  --shadow-glow: 0 0 0 1px rgb(255 42 66 / 0.35), 0 0 20px rgb(255 42 66 / 0.36);
+  --mt3k-wallpaper-shade: linear-gradient(90deg, rgb(5 5 7 / 0.96), rgb(5 5 7 / 0.86) 48%, rgb(5 5 7 / 0.72));
+  --theme-ambient: repeating-linear-gradient(0deg, rgb(255 255 255 / 0.02) 0 1px, transparent 1px 4px),
+    radial-gradient(ellipse at 75% 40%, transparent 25%, rgb(5 5 7 / 0.5) 100%),
+    var(--mt3k-wallpaper-shade),
+    url('../assets/themes/mt3k-wallpaper.webp');
+}
+
 [data-theme='midnight'] {
   --color-base: 5 7 12;
   --color-surface: 15 18 28;

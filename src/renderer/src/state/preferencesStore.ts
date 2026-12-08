@@ -230,6 +230,7 @@ interface PreferencesState {
 }
 
 export const THEME_OPTIONS: { id: ThemeId; label: string; premium?: true }[] = [
+  { id: 'mt3k', label: 'MT3K' },
   { id: 'midnight', label: 'Midnight' },
   { id: 'coresense', label: 'CoreSense' },
   { id: 'aurora', label: 'Aurora' },
@@ -373,7 +374,7 @@ function applyDomAttributes(
   const appearanceUnlocked = useOrbitPlusStore
     .getState()
     .hasFeature('premium-appearance')
-  const effectiveTheme = isOrbitPlusThemeId(theme) && !appearanceUnlocked ? 'midnight' : theme
+  const effectiveTheme = isOrbitPlusThemeId(theme) && !appearanceUnlocked ? 'mt3k' : theme
   const effectiveCornerStyle =
     cornerStyle !== 'theme' && !appearanceUnlocked ? 'theme' : cornerStyle
   const effectiveHomeLayout =
@@ -410,7 +411,7 @@ function applyThemeAttribute(theme: ThemeId, optimizeLiveSwitch = false): void {
   const appearanceUnlocked = useOrbitPlusStore
     .getState()
     .hasFeature('premium-appearance')
-  const effectiveTheme = isOrbitPlusThemeId(theme) && !appearanceUnlocked ? 'midnight' : theme
+  const effectiveTheme = isOrbitPlusThemeId(theme) && !appearanceUnlocked ? 'mt3k' : theme
   if (root.getAttribute('data-theme') === effectiveTheme) return
   if (optimizeLiveSwitch) markThemeSwitchInProgress(root)
   root.setAttribute('data-theme', effectiveTheme)
@@ -437,7 +438,7 @@ let themeSaveTimer: number | undefined
 let pendingTheme: ThemeId | undefined
 let themeSaveQueue: Promise<void> = Promise.resolve()
 let themeRevision = 0
-let confirmedTheme: ThemeId = 'midnight'
+let confirmedTheme: ThemeId = 'mt3k'
 let themeSaveWaiters: Array<{
   resolve: () => void
   reject: (error: unknown) => void
@@ -524,7 +525,7 @@ let languageRevision = 0
 let confirmedLanguage: Language = DEFAULT_LANGUAGE
 
 export const usePreferencesStore = create<PreferencesState>((set, get) => ({
-  theme: 'midnight',
+  theme: 'mt3k',
   cornerStyle: 'theme',
   profileAvatar: 'orbit',
   customAvatarUrl: undefined,
@@ -678,9 +679,9 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
     document.documentElement.lang = confirmedLanguage
     const textScale = normalizeTextScale(settings.textScale)
     applyTextScale(textScale)
-    confirmedTheme = settings.theme
+    confirmedTheme = isThemeId(settings.theme) ? settings.theme : 'mt3k'
     applyDomAttributes(
-      settings.theme,
+      confirmedTheme,
       settings.uiDensity,
       homeLayout,
       gameCardSize,
@@ -692,7 +693,7 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
     void setUiAudioCustomCues(resolvedCustomUiAudioCues)
     setUiAudioPreset(audioPreset)
     set({
-      theme: settings.theme,
+      theme: confirmedTheme,
       cornerStyle,
       profileAvatar:
         settings.profileAvatar === 'custom' && !customAvatarUrl

@@ -97,7 +97,7 @@ async function verifySettings(win) {
    press: selector => { const element=document.querySelector(selector);focusElement(element);element.click() }
  }
  `
- await build({stdin:{contents:settingsFixture,resolveDir:root,loader:'tsx'},bundle:true,outfile:path.join(output,'settings.js'),format:'iife',platform:'browser',jsx:'automatic',alias:{'@renderer':path.join(root,'src/renderer/src'),'@shared':path.join(root,'src/shared')},define:{'process.env.NODE_ENV':'"production"'},loader:{'.png':'file','.svg':'file','.ogg':'file'},logLevel:'warning'})
+ await build({stdin:{contents:settingsFixture,resolveDir:root,loader:'tsx'},bundle:true,outfile:path.join(output,'settings.js'),format:'iife',platform:'browser',jsx:'automatic',alias:{'@renderer':path.join(root,'src/renderer/src'),'@shared':path.join(root,'src/shared')},define:{'process.env.NODE_ENV':'"production"'},loader:{'.png':'file','.webp':'file','.svg':'file','.ogg':'file'},logLevel:'warning'})
  await fs.writeFile(path.join(output,'settings.html'),'<!doctype html><html data-theme="midnight"><head><meta charset="utf-8"><link rel="stylesheet" href="style.css"></head><body><div id="root"></div><script src="settings.js"></script></body></html>')
  await win.loadFile(path.join(output,'settings.html'))
  const js=code=>win.webContents.executeJavaScript(code)

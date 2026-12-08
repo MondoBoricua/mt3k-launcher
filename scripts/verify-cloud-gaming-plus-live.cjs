@@ -185,7 +185,7 @@ async function main() {
   const assets = await fs.readdir(path.join(root, 'out/renderer/assets'))
   const css = assets.find(name => /^index-.*\.css$/.test(name))
   assert.ok(css, 'Run build first')
-  await build({ stdin: { contents: fixture, resolveDir: root, loader: 'tsx' }, bundle: true, outfile: path.join(output, 'fixture.js'), format: 'iife', platform: 'browser', jsx: 'automatic', alias: { '@renderer': path.join(root, 'src/renderer/src'), '@shared': path.join(root, 'src/shared') }, define: { 'process.env.NODE_ENV': '"production"' }, loader: { '.png': 'file', '.svg': 'file', '.ogg': 'file' }, logLevel: 'warning' })
+  await build({ stdin: { contents: fixture, resolveDir: root, loader: 'tsx' }, bundle: true, outfile: path.join(output, 'fixture.js'), format: 'iife', platform: 'browser', jsx: 'automatic', alias: { '@renderer': path.join(root, 'src/renderer/src'), '@shared': path.join(root, 'src/shared') }, define: { 'process.env.NODE_ENV': '"production"' }, loader: { '.png': 'file', '.webp': 'file', '.svg': 'file', '.ogg': 'file' }, logLevel: 'warning' })
   await fs.copyFile(path.join(root, 'out/renderer/assets', css), path.join(output, 'style.css'))
   await fs.writeFile(path.join(output, 'index.html'), '<!doctype html><html data-theme="midnight"><head><meta charset="utf-8"><link rel="stylesheet" href="style.css"></head><body><div id="root"></div><script src="fixture.js"></script></body></html>')
   await app.whenReady()

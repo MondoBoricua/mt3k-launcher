@@ -47,7 +47,7 @@ import {
 const now = 1_788_700_000_000
 const serviceUrl = 'https://plus.orbit.example'
 
-assert.equal(FREE_THEME_IDS.length, 13)
+assert.equal(FREE_THEME_IDS.length, 14)
 assert.equal(ORBIT_PLUS_THEME_IDS.length, 6)
 assert.equal(isThemeId('cobalt'), true)
 assert.equal(isThemeId('unknown-theme'), false)

@@ -2,6 +2,16 @@
 
 MT3K Launcher empezó como la MT3K Edition, un fork de ORBIT 0.1.4 de Luis Garcia. Las versiones mantienen el formato `X.Y.Z-mt3k.N` para que las actualizaciones dentro de la app sigan funcionando.
 
+## 0.1.4-mt3k.20
+
+Base: ORBIT 0.1.4 con los cambios de 0.1.4-mt3k.19.
+
+### Tema MT3K
+
+- **MT3K es el nuevo tema por defecto.** Negro profundo, rojo neón, detalles cian y un fondo hacker propio. En Inicio, cuando hay arte del juego, ese arte sigue mandando.
+- Si usabas Midnight, pasas a MT3K una sola vez. Puedes volver a Midnight en Configuración → Apariencia y el launcher respetará tu elección.
+- **Nuevo fondo de escritorio de Windows.** El encapuchado de MT3K llega también al escritorio.
+
 ## 0.1.4-mt3k.19
 
 Base: ORBIT 0.1.4 con los cambios de 0.1.4-mt3k.18.

@@ -23,3 +23,6 @@ website/
 graphify-out/
 
 build/mt3k-compat/
+
+# Local theme art drafts and QA captures
+design/mt3k-theme/

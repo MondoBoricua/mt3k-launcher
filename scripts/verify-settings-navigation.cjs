@@ -39,6 +39,9 @@ import { TopBar } from '@renderer/components/TopBar'
 import { HomeView } from '@renderer/views/Home/HomeView'
 import { LibraryView } from '@renderer/views/Library/LibraryView'
 import { StoreView } from '@renderer/views/Store/StoreView'
+import { ApplicationsView } from '@renderer/views/Applications/ApplicationsView'
+import { FriendsView } from '@renderer/views/Friends/FriendsView'
+import { useStoreStore } from '@renderer/state/storeStore'
 import { GameDetailPanel } from '@renderer/components/GameDetailPanel'
 import { NotificationCenter } from '@renderer/components/NotificationCenter'
 import { useNotificationStore } from '@renderer/state/notificationStore'
@@ -61,7 +64,30 @@ const apiListeners = new Map()
 const savedScales = []
 let settings = { ...usePreferencesStore.getState(), language: 'de', storeRegion: 'de', steamGridDbApiKey: '', rawgApiKey: '', backgroundTrailers: false, gameTitleMusic: false }
 const emptyLibrary = { games: [], providerGames: [], excludedGames: [], recentGameIds: [], loadedAt: 0, isLoadingMetadata: false }
+const friendsSnapshot = {
+  friends: [
+    { id: 'steam:qa-1', provider: 'steam', providerUserId: 'qa-1', displayName: 'Player One', presence: 'online', activity: 'Adventure' },
+    { id: 'discord:qa-2', provider: 'discord', providerUserId: 'qa-2', displayName: 'Player Two', presence: 'offline' }
+  ],
+  providers: Object.fromEntries(['steam', 'discord', 'epic', 'xbox'].map(provider => [provider, {
+    provider, state: provider === 'steam' || provider === 'discord' ? 'ready' : 'not-connected',
+    friendCount: provider === 'steam' || provider === 'discord' ? 1 : 0, onlineCount: provider === 'steam' ? 1 : 0
+  }])),
+  updatedAt: Date.now(), isRefreshing: false
+}
+const applicationsSnapshot = {
+  applications: [
+    { id: 'launcher:steam', name: 'Steam', category: 'launcher', target: 'native', available: true },
+    { id: 'launcher:epic', name: 'Epic Games', category: 'launcher', target: 'native', available: true },
+    { id: 'qa:media', name: 'Media', category: 'media', target: 'web', available: true },
+    { id: 'qa:standard', name: 'Utilities', category: 'standard', target: 'native', available: true }
+  ], scannedAt: Date.now(), platform: 'windows'
+}
 const responses = {
+  'applications.get': applicationsSnapshot,
+  'applications.refresh': applicationsSnapshot,
+  'friends.get': friendsSnapshot,
+  'friends.refresh': friendsSnapshot,
   'app.getVersion': '0.1.3',
   'app.getLogPath': 'C:/Users/test/AppData/Roaming/ORBIT/logs/mt3k-launcher.log',
   'app.openLogFolder': true,
@@ -209,7 +235,8 @@ function Fixture() {
   useGamepadNavigation()
   const [view, setView] = React.useState(requestedFixture === 'cuadro' ? 'home' : 'settings')
   renderView = setView
-  return <>{view !== 'onboarding' && <TopBar />}{view === 'settings' ? <SettingsView /> : view === 'home' ? <HomeView /> : view === 'library' ? <LibraryView /> : view === 'store' ? <StoreView /> : view === 'onboarding' ? <OnboardingWelcome onContinue={() => {}} /> : <GameDetailPanel game={sampleGame} />}<NotificationCenter /></>
+  const contents = <>{view !== 'onboarding' && <TopBar />}{view === 'settings' ? <SettingsView /> : view === 'home' ? <HomeView /> : view === 'library' ? <LibraryView /> : view === 'store' ? <StoreView /> : view === 'applications' ? <ApplicationsView /> : view === 'friends' ? <FriendsView /> : view === 'onboarding' ? <OnboardingWelcome onContinue={() => {}} /> : <GameDetailPanel game={sampleGame} />}<NotificationCenter /></>
+  return requestedFixture === 'mt3k' ? <div className="relative h-screen w-screen overflow-hidden bg-base">{contents}</div> : contents
 }
 createRoot(document.getElementById('root')).render(<Fixture />)
 window.settingsQA = {
@@ -244,6 +271,29 @@ window.settingsQA = {
         { id: 'complete', name: 'Alles geschafft', unlocked: false }
       ]
     }
+  },
+  seedMt3kStore: () => {
+    const snapshot = useStoreStore.getState().snapshot
+    useStoreStore.setState({
+      initialized: true,
+      snapshot: {
+        ...snapshot, updatedAt: Date.now(),
+        products: ['Night Flight', 'Red Horizon', 'Deep Space', 'Silent Circuit'].map((name, i) => {
+          const hue = 190 + i * 43
+          const artwork = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="hsl(' + hue + ' 45% 18%)"/><circle cx="440" cy="130" r="106" fill="hsl(' + hue + ' 60% 45%)"/><path d="M0 360L190 160L330 315L480 220L640 360Z" fill="#111724"/></svg>')
+          return {
+            id: 'qa-store-' + i, name, recommendationScore: 10 - i, discoverEligible: true,
+            artworkStatus: 'available', heroUrl: artwork, headerUrl: artwork,
+            steamWishlisted: false, orbitWishlisted: false, offers: [], updatedAt: Date.now()
+          }
+        })
+      }
+    })
+  },
+  showEmptyHome: () => {
+    useLibraryStore.setState({ snapshot: { ...emptyLibrary, loadedAt: Date.now() } })
+    useNavigationStore.setState({ mainView: 'home' })
+    renderView('home')
   },
   showView: (view) => {
     useLibraryStore.setState({ snapshot: { ...emptyLibrary, games: Array.from({ length: 8 }, (_, i) => ({ ...sampleGame, id: 'local:sample-' + i })) } })
@@ -441,7 +491,7 @@ async function main() {
     jsx: 'automatic',
     alias: { '@renderer': path.join(root, 'src/renderer/src'), '@shared': path.join(root, 'src/shared') },
     define: { 'process.env.NODE_ENV': '"production"' },
-    loader: { '.png': 'file', '.svg': 'file', '.ogg': 'file' },
+    loader: { '.png': 'file', '.webp': 'file', '.svg': 'file', '.ogg': 'file' },
     logLevel: 'warning'
   })
   const onboardingCss = assets.find(name => /^OnboardingFlow-.*\.css$/.test(name))
@@ -486,8 +536,99 @@ async function main() {
     await js(`settingsQA.button(${index}, false)`)
     await settle()
   }
-  await window.loadFile(path.join(output, 'index.html'))
+  await window.loadFile(path.join(output, 'index.html'), process.argv.includes('--mt3k-theme') ? { query: { fixture: 'mt3k' } } : undefined)
   await settle()
+  if (process.argv.includes('--mt3k-theme')) {
+    const screens = path.join(root, 'design/mt3k-theme/screens')
+    await fs.mkdir(screens, { recursive: true })
+    const wallpaper = assets.find(name => /^mt3k-wallpaper-.*\.webp$/.test(name))
+    assert.ok(wallpaper, 'MT3K wallpaper is present in the renderer build')
+    await fs.copyFile(path.join(root, 'out/renderer/assets', wallpaper), path.join(output, wallpaper))
+    await js('settingsQA.hydrate().then(() => null)')
+    await js('settingsQA.setTheme("mt3k"); settingsQA.setLanguage("es"); settingsQA.showEmptyHome()')
+    await settle()
+    assert.equal(await js('document.documentElement.dataset.theme'), 'mt3k')
+    assert.equal(await js('document.querySelectorAll("[data-home-backdrop-frame]").length'), 0)
+    assert.ok(await js('getComputedStyle(document.body).backgroundImage.includes("mt3k-wallpaper")'))
+    const homeShade = await js('getComputedStyle(document.documentElement).getPropertyValue("--mt3k-wallpaper-shade")')
+    assert.ok(homeShade.includes('/ 0.2)'))
+    const capture = async name => fs.writeFile(path.join(screens, name + '.png'), (await window.webContents.capturePage()).toPNG())
+    await capture('home')
+    await js('settingsQA.showView("home")')
+    await settle()
+    assert.ok(await js('document.querySelector("[data-home-backdrop-frame=current]")'))
+    assert.ok(await js('getComputedStyle(document.body).backgroundImage.includes("mt3k-wallpaper")'))
+    const contentShade = await js('getComputedStyle(document.documentElement).getPropertyValue("--mt3k-wallpaper-shade")')
+    assert.ok(contentShade.includes('/ 0.72)'))
+    console.log('Wallpaper shade: empty Home =', homeShade, '; content =', contentShade)
+    await capture('home-games-no-art')
+    const gameId = await js('document.querySelector("[data-home-backdrop-frame=current]").dataset.backdropGameId')
+    const artUrl = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#16354d"/><stop offset="1" stop-color="#243b70"/></linearGradient></defs><rect width="1280" height="720" fill="url(#g)"/><circle cx="980" cy="260" r="160" fill="#3d7693"/><path d="M0 720L500 310L780 650L1080 390L1280 720Z" fill="#11283a"/></svg>')
+    await js(`settingsQA.pulseArtworkEvent('onUpdated', {
+      gameId: ${JSON.stringify(gameId)},
+      orientation: 'horizontal',
+      image: { url: ${JSON.stringify(artUrl)}, revision: 2, contain: false }
+    })`)
+    await waitFor('Boolean(document.querySelector("[data-home-backdrop-frame=current] img"))')
+    await waitFor('document.querySelector("[data-home-backdrop-frame=current] img").naturalWidth === 1280')
+    assert.equal(await js('getComputedStyle(document.body).backgroundImage'), 'none')
+    assert.equal(await js('getComputedStyle(document.querySelector("#root > .bg-base")).backgroundColor'), 'rgba(0, 0, 0, 0)')
+    await settle()
+    await capture('home-games-with-art')
+    const measureRegion = async () => (await window.webContents.capturePage({ x: 1030, y: 130, width: 80, height: 80 })).toBitmap()
+    const originalPixels = await measureRegion()
+    await js('document.body.style.backgroundImage = "none"')
+    await settle()
+    const disabledPixels = await measureRegion()
+    assert.ok(originalPixels.equals(disabledPixels), 'Explicitly disabling background must not change artwork pixels')
+    await js('document.body.style.backgroundImage = "linear-gradient(#ff0000,#ff0000)"')
+    await settle()
+    const positiveControl = await measureRegion()
+    assert.ok(!originalPixels.equals(positiveControl), 'Forced red background must change the same region through the translucent backdrop')
+    await js('document.body.style.removeProperty("background-image")')
+    await settle()
+    const restoredPixels = await measureRegion()
+    assert.ok(originalPixels.equals(restoredPixels), 'Restored theme must match original artwork pixels')
+    console.log('Backdrop isolation:', originalPixels.length, 'bitmap bytes identical with background disabled/restored; forced red control differs')
+    await js('settingsQA.showView("library")')
+    await settle()
+    await capture('library')
+    await js('settingsQA.seedMt3kStore()')
+    for (const view of ['applications', 'friends', 'store', 'details', 'onboarding']) {
+      await js(`settingsQA.showView('${view}')`)
+      await settle()
+      assert.equal(await js('document.documentElement.dataset.theme'), 'mt3k')
+      assert.equal(await js('document.documentElement.scrollWidth > innerWidth'), false, view + ' horizontal overflow')
+      assert.equal(await js('getComputedStyle(document.documentElement).getPropertyValue("--mt3k-wallpaper-shade")'), contentShade)
+      if (view === 'store') assert.equal(await js('document.querySelectorAll("[data-store-product-id]").length'), 4)
+      await capture(view)
+      console.log('Captured MT3K ' + view)
+    }
+    await js('settingsQA.showView("settings"); settingsQA.setPage("appearance")')
+    await settle()
+    await open('theme')
+    await capture('appearance')
+    await open('wallpaper')
+    await waitFor('Boolean(document.querySelector("#settings-wallpaper-panel img")?.naturalWidth)')
+    const previewSrc = await js('document.querySelector("#settings-wallpaper-panel img").getAttribute("src")')
+    assert.ok(previewSrc.endsWith('.webp'), 'Desktop preview uses optimized WebP')
+    console.log('Wallpaper preview:', previewSrc)
+    await js('document.getElementById("settings-wallpaper-panel").scrollIntoView({ block: "center", behavior: "instant" })')
+    await settle()
+    await capture('wallpaper-preview')
+    await open('theme')
+    for (const language of ['en', 'de', 'es', 'ru']) {
+      await js(`settingsQA.setLanguage('${language}')`)
+      await settle()
+      assert.equal(await js('document.documentElement.scrollWidth > innerWidth'), false)
+      assert.ok(await js('document.querySelector("[data-theme-option=mt3k]")'))
+      console.log('MT3K appearance: ' + language + ' passed')
+    }
+    assert.deepEqual(await js('settingsQA.errors'), [])
+    console.log('MT3K screenshots saved:', screens)
+    app.quit()
+    return
+  }
   if (process.argv.includes('--diagnostic-log')) {
     await js('settingsQA.setPage("system")')
     await settle()
@@ -1191,7 +1332,7 @@ async function main() {
     await settle()
     assert.deepEqual(
       await js('[settingsQA.state().theme, settingsQA.state().cornerStyle, settingsQA.state().appliedTheme, settingsQA.state().appliedCornerStyle]'),
-      ['magenta', 'round', 'midnight', 'theme'],
+      ['magenta', 'round', 'mt3k', 'theme'],
       'Locked access preserves the preference while applying free appearance values'
     )
     await js('settingsQA.setAppearanceAccess(true)')

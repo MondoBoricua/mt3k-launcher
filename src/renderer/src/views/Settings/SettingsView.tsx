@@ -181,6 +181,7 @@ import type {
 } from '@shared/ipc'
 
 const themeSwatch: Record<ThemeId, string> = {
+  mt3k: 'from-[#ff2a42] via-[#7a0f1c] to-[#050506]',
   midnight: 'from-[#3fd0ff] to-[#8b5cf6]',
   coresense: 'from-[#08275f] via-[#4a94ff] to-[#71daff]',
   aurora: 'from-[#2dd4bf] to-[#818cf8]',
@@ -4523,7 +4524,7 @@ function ThemeChoiceGrid({ appearanceUnlocked }: { appearanceUnlocked: boolean }
             >
               {option.label}
             </span>
-            {option.id === 'midnight' ? (
+            {option.id === 'mt3k' ? (
               <span className="text-[8px] uppercase tracking-wider text-white/35">
                 {t('settings.default')}
               </span>

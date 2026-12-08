@@ -20,6 +20,7 @@ export type {
 export type { AchievementGuideResult } from './achievementGuide'
 
 export const FREE_THEME_IDS = [
+  'mt3k',
   'midnight',
   'coresense',
   'aurora',

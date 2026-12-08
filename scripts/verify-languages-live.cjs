@@ -33,7 +33,7 @@ async function main() {
   await build({ stdin: { contents: fixture, resolveDir: root, loader: 'tsx' }, bundle: true,
     outfile: path.join(output, 'fixture.js'), format: 'iife', platform: 'browser', jsx: 'automatic',
     alias: { '@renderer': path.join(root, 'src/renderer/src'), '@shared': path.join(root, 'src/shared') },
-    define: { 'process.env.NODE_ENV': '"production"' }, loader: { '.png': 'file', '.svg': 'file', '.ogg': 'file' }, logLevel: 'warning' })
+    define: { 'process.env.NODE_ENV': '"production"' }, loader: { '.png': 'file', '.webp': 'file', '.svg': 'file', '.ogg': 'file' }, logLevel: 'warning' })
   const assets = await fs.readdir(path.join(root, 'out/renderer/assets'))
   const styles = assets.filter(n => /^(index|OnboardingFlow)-.*\.css$/.test(n))
   assert.ok(styles.length >= 2, 'Build first')

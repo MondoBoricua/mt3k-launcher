@@ -8,6 +8,7 @@ import {
 import { validateRommServerUrl } from '@shared/rommPolicy'
 import { DEFAULT_LANGUAGE, normalizeLanguage } from '@shared/language'
 import Store from 'electron-store'
+import { migrateMt3kTheme } from './mt3kThemeMigration'
 import { normalizeGeForceNowLaunchMode } from '@shared/geforceNow'
 import { isSteamDesktopModeEnabled, isSteamWarmupEnabled } from './steam/steamClientLaunchPolicy'
 import { isMoonlightSupportedPlatform, normalizeMoonlightHosts } from '@shared/moonlight'
@@ -56,7 +57,7 @@ const defaults: OrbitSettings = {
   fsr4LiteRenderScaleDefault: 'game',
   backgroundModeEnabled: true,
   startWithWindows: false,
-  theme: 'midnight',
+  theme: 'mt3k',
   cornerStyle: 'theme',
   profileAvatar: 'orbit',
   homeLayout: 'orbit',
@@ -138,6 +139,17 @@ const GUEST_MODE_PIN_HASH = 'guestModePinHash'
 const GUEST_MODE_LOCKOUT = 'guestModeLockout'
 const legacySettingsStore = settingsStore as unknown as Store<Record<string, unknown>>
 
+const migratedTheme = migrateMt3kTheme(
+  legacySettingsStore.get('theme'),
+  legacySettingsStore.get('mt3kThemeMigration')
+)
+if (
+  legacySettingsStore.get('theme') !== migratedTheme.theme ||
+  legacySettingsStore.get('mt3kThemeMigration') !== migratedTheme.mt3kThemeMigration
+) {
+  legacySettingsStore.set(migratedTheme)
+}
+
 const storedHomeLayout = legacySettingsStore.get('homeLayout')
 if (!isHomeLayoutId(storedHomeLayout)) {
   legacySettingsStore.set('homeLayout', 'orbit')
@@ -150,7 +162,8 @@ if (!isHomeLayoutId(storedHomeLayout)) {
  */
 export function publicSettingsSnapshot(): OrbitSettings {
   const snapshot = { ...legacySettingsStore.store }
-  snapshot.theme = isThemeId(snapshot.theme) ? snapshot.theme : 'midnight'
+  delete snapshot.mt3kThemeMigration
+  snapshot.theme = isThemeId(snapshot.theme) ? snapshot.theme : 'mt3k'
   snapshot.cornerStyle = isCornerStyleId(snapshot.cornerStyle) ? snapshot.cornerStyle : 'theme'
   snapshot.homeLayout = isHomeLayoutId(snapshot.homeLayout) ? snapshot.homeLayout : 'orbit'
   snapshot.attractModeEnabled = snapshot.attractModeEnabled === true

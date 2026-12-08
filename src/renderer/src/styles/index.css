@@ -45,6 +45,47 @@ html[data-orbit-theme-switching='true'] *::after {
     background-image: var(--theme-ambient);
   }
 
+  [data-theme='mt3k'] body {
+    background-size: cover;
+    background-position: right center;
+    background-repeat: no-repeat;
+  }
+
+  [data-theme='mt3k']:has([data-home-empty]) {
+    --mt3k-wallpaper-shade: linear-gradient(90deg, rgb(5 5 7 / 0.92), rgb(5 5 7 / 0.65) 48%, rgb(5 5 7 / 0.2));
+  }
+
+  [data-theme='mt3k'] :is(.text-white\/35, .text-white\/45) {
+    color: rgb(var(--color-muted));
+  }
+
+  [data-theme='mt3k'] [data-application-kind^='launcher:'] .application-icon:has(> img) {
+    background-color: rgb(var(--color-text) / 0.82);
+  }
+
+  [data-theme='mt3k'] .onboarding-welcome__title span {
+    -webkit-text-stroke: 1px rgb(var(--color-accent) / 0.9);
+  }
+
+  [data-theme='mt3k'] [data-home-empty] {
+    width: 55%;
+    padding-inline: 1.5rem;
+  }
+
+  [data-theme='mt3k'] #root > .bg-base {
+    background-color: transparent;
+  }
+
+  /* Missing game art must not cover the theme with a generic placeholder. */
+  [data-theme='mt3k'] [data-home-backdrop-frame][data-backdrop-source='game']:not(:has(img)) {
+    visibility: hidden;
+  }
+
+  /* Keep actual game or custom media in charge of the canvas. */
+  [data-theme='mt3k'] body:has([data-home-backdrop-frame='current'] :is(img, video)) {
+    background-image: none;
+  }
+
   ::-webkit-scrollbar {
     width: 8px;
     height: 8px;

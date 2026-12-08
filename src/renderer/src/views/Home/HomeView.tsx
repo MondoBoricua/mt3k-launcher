@@ -661,6 +661,7 @@ export function HomeView(): JSX.Element {
     return (
       <div
         ref={containerRef}
+        data-home-empty
         className="flex h-full flex-col items-center justify-center gap-3 text-center"
       >
         <Sparkles size={32} className="text-accent" />
