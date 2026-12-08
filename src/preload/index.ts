@@ -13,6 +13,7 @@ import type {
   PerformanceSystemStatus
 } from '@shared/launchProfilePolicy'
 import type { InGamePerformanceState } from '@shared/inGamePerformancePolicy'
+import type { LibraryStatistics } from '@shared/libraryStatistics'
 import { contextBridge, ipcRenderer, webFrame } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 import {
@@ -520,6 +521,7 @@ const orbitApi = {
   library: {
     get: (): Promise<LibrarySnapshot> => ipcRenderer.invoke(IPC.libraryGet),
     stats: (): Promise<LibraryStats> => ipcRenderer.invoke(IPC.libraryStatsGet),
+    statistics: (): Promise<LibraryStatistics> => ipcRenderer.invoke(IPC.libraryStatisticsGet),
     refreshStartup: (): Promise<LibrarySnapshot> =>
       ipcRenderer.invoke(IPC.libraryStartupRefresh),
     refresh: (): Promise<LibrarySnapshot> => ipcRenderer.invoke(IPC.libraryRefresh),

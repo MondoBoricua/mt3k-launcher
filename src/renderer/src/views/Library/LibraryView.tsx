@@ -24,6 +24,7 @@ import {
   Trash2,
   UsersRound,
   Layers,
+  BarChart3,
   X
 } from 'lucide-react'
 import { useAutoFocus } from '@renderer/hooks/useAutoFocus'
@@ -31,6 +32,7 @@ import { useBackHandler } from '@renderer/hooks/useBackHandler'
 import { useLibraryStore } from '@renderer/state/libraryStore'
 import { collapseCrossStoreDuplicates, countCrossStoreDuplicates } from '@shared/crossStoreDuplicates'
 import { LibraryFilterToggle } from './LibraryFilterToggle'
+import { LibraryStatisticsDialog } from './LibraryStatisticsDialog'
 import {
   ALL_LIBRARY_CATEGORIES,
   matchesLibraryInstallFilter,
@@ -318,6 +320,8 @@ export function LibraryView(): JSX.Element {
     useState<XboxEntitlementFilter>('all')
   const [showCustomWizard, setShowCustomWizard] = useState(false)
   const [showNextGamePicker, setShowNextGamePicker] = useState(false)
+  const [showStatistics, setShowStatistics] = useState(false)
+  const statisticsButtonRef = useRef<HTMLButtonElement>(null)
   const [showRetroLibrary, setShowRetroLibrary] = useState(false)
   const [activeRetroSystem, setActiveRetroSystem] = useState<RetroSystemId | null>(null)
   const [showRetroEmulator, setShowRetroEmulator] = useState(false)
@@ -796,10 +800,13 @@ export function LibraryView(): JSX.Element {
     if (!root) return
     root.toggleAttribute(
       'inert',
-      showCollectionDialog || Boolean(collectionPendingDeletion) || showNextGamePicker
+      showCollectionDialog ||
+        Boolean(collectionPendingDeletion) ||
+        showNextGamePicker ||
+        showStatistics
     )
     return () => root.removeAttribute('inert')
-  }, [collectionPendingDeletion, containerRef, showCollectionDialog, showNextGamePicker])
+  }, [collectionPendingDeletion, containerRef, showCollectionDialog, showNextGamePicker, showStatistics])
 
   useEffect(() => {
     if (source !== 'retro' && activeRetroSystem !== null) setActiveRetroSystem(null)
@@ -1181,6 +1188,18 @@ export function LibraryView(): JSX.Element {
                 Plus
               </span>
             )}
+          </button>
+          <button
+            ref={statisticsButtonRef}
+            data-focusable
+            data-library-statistics-trigger="true"
+            type="button"
+            aria-label={t('library.statistics.action')}
+            onClick={() => setShowStatistics(true)}
+            className="flex h-10 shrink-0 items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.05] px-3.5 text-sm font-bold text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            <BarChart3 size={17} />
+            <span className="hidden lg:inline">{t('library.statistics.action')}</span>
           </button>
           {activeCollection && !guestModeActive && (
             <button
@@ -1781,6 +1800,12 @@ export function LibraryView(): JSX.Element {
         )}
       </AnimatePresence>
     </div>
+    {showStatistics && (
+      <LibraryStatisticsDialog
+        returnFocus={statisticsButtonRef.current}
+        onClose={() => setShowStatistics(false)}
+      />
+    )}
     {showNextGamePicker && (
       <NextGamePickerDialog
         games={visibleAvailableGames}

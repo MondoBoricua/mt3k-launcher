@@ -43,6 +43,16 @@ const games = [
 const snapshot = { games, providerGames: games, excludedGames: [], recentGameIds: [], loadedAt: 1, isLoadingMetadata: false }
 const completion = { state: 'available', provider: 'howlongtobeat', mainStoryMinutes: 720, mainExtraMinutes: 960, completionistMinutes: 1440, sourceUrl: 'https://howlongtobeat.com/game/10', fetchedAt: Date.now() }
 
+const dayStart = (daysAgo) => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate() - daysAgo).getTime() }
+const statistics = {
+  gameCount: 8, installedCount: 4, playedCount: 2, totalSeconds: 40500,
+  topGames: [{ id: 'steam:20', name: 'Mosslight Valley', seconds: 37200 }, { id: 'steam:10', name: 'Nebula Protocol', seconds: 3300 }],
+  providers: [{ provider: 'steam', gameCount: 3, seconds: 40500 }, { provider: 'epic', gameCount: 2, seconds: 0 }, { provider: 'local', gameCount: 1, seconds: 0 }],
+  recentDays: Array.from({ length: 30 }, (_, index) => ({ dayStart: dayStart(29 - index), seconds: index === 29 ? 5400 : index === 20 ? 1800 : 0 })),
+  recentSeconds: 7200, recentSessionCount: 3,
+  recentTopGames: [{ id: 'steam:10', name: 'Nebula Protocol', seconds: 7200 }]
+}
+
 function api(parts = []) {
   return new Proxy(() => {}, {
     get: (_, key) => key === 'then' ? undefined : api([...parts, key]),
@@ -52,6 +62,7 @@ function api(parts = []) {
       calls.push(name)
       if (name === 'image.resolve' || name === 'image.hasCustom') return Promise.resolve(null)
       if (name === 'game.resolveCompletionTimes') return Promise.resolve({ ...completion, sourceGameId: Number(args[0].split(':')[1]) })
+      if (name === 'library.statistics') return Promise.resolve(statistics)
       if (name === 'settings.get') return Promise.resolve(usePreferencesStore.getState())
       return Promise.resolve(null)
     }
@@ -80,6 +91,31 @@ function Fixture() {
 createRoot(document.getElementById('root')).render(<Fixture />)
 window.installFilterQA = {
   errors, calls,
+  back: () => triggerBack(),
+  openStatistics: () => {
+    const trigger = document.querySelector('[data-library-statistics-trigger]')
+    focusElement(trigger)
+    trigger.click()
+  },
+  statistics: () => {
+    const dialog = document.querySelector('[data-library-statistics]')
+    const panel = dialog?.querySelector('section')
+    const rect = panel?.getBoundingClientRect()
+    const active = document.activeElement
+    return {
+      open: Boolean(dialog),
+      modal: dialog?.getAttribute('aria-modal'),
+      text: dialog?.textContent ?? '',
+      focusInside: Boolean(dialog && active && dialog.contains(active)),
+      focusRestored: active?.matches('[data-library-statistics-trigger]') ?? false,
+      days: dialog ? dialog.querySelectorAll('[data-statistics-day]').length : 0,
+      activeDays: dialog ? [...dialog.querySelectorAll('[data-statistics-day]')].filter(node => node.getAttribute('data-statistics-day') !== '0').length : 0,
+      games: dialog ? [...dialog.querySelectorAll('[data-statistics-game]')].map(node => node.getAttribute('data-statistics-game')) : [],
+      stores: dialog ? [...dialog.querySelectorAll('[data-statistics-store]')].map(node => node.textContent) : [],
+      contained: Boolean(rect && rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight),
+      libraryInert: document.querySelector('main [inert]') !== null || document.querySelector('main')?.querySelector('[inert]') !== null
+    }
+  },
   toggleDuplicates: () => [...document.querySelectorAll('button[aria-pressed]')].find(button => button.textContent.includes('Duplikate zusammenfassen'))?.click(),
   duplicateToggle: () => {
     const button = [...document.querySelectorAll('button[aria-pressed]')].find(button => button.textContent.includes('Duplikate zusammenfassen'))
@@ -213,9 +249,33 @@ async function main() {
       state = await js('installFilterQA.state()')
       assert.equal(state.hasControl, false, `${name}: no install filter on a cloud library`)
     }
+    for (const [width, height, name] of [[1280, 720, '720p'], [1920, 1080, '1080p'], [5120, 1440, '5120x1440']]) {
+      window.setContentSize(width, height)
+      await js("installFilterQA.setSource('all'); installFilterQA.setFilter('all')")
+      await wait(300)
+      await js('installFilterQA.openStatistics()')
+      await wait(500)
+      const stats = await js('installFilterQA.statistics()')
+      assert.equal(stats.open, true, `${name}: statistics open`)
+      assert.equal(stats.modal, 'true', `${name}: statistics are modal`)
+      assert.equal(stats.focusInside, true, `${name}: focus moves into the statistics`)
+      assert.equal(stats.contained, true, `${name}: statistics stay inside the viewport`)
+      assert.equal(stats.days, 30, `${name}: thirty days are charted`)
+      assert.equal(stats.activeDays, 2, `${name}: days with play time are marked`)
+      assert.deepEqual(stats.games, ['Nebula Protocol', 'Mosslight Valley', 'Nebula Protocol'], `${name}: recent then all-time ranking`)
+      assert.match(stats.text, /Statistiken/, `${name}: title is translated`)
+      assert.match(stats.text, /Sitzungen: 3 · 2 Std\./, `${name}: recent summary`)
+      assert.deepEqual(stats.stores.map(text => text.replace(/Spiele:.*$/, '')), ['Steam', 'Epic Games', 'Lokal'], `${name}: stores are named`)
+      await fs.writeFile(path.join(output, `statistics-${name}.png`), (await window.webContents.capturePage()).toPNG())
+      assert.equal(await js('installFilterQA.back()'), true, `${name}: Back is claimed`)
+      await wait(300)
+      const closed = await js('installFilterQA.statistics()')
+      assert.equal(closed.open, false, `${name}: Back closes the statistics`)
+      assert.equal(closed.focusRestored, true, `${name}: focus returns to the button`)
+    }
     assert.equal((await js('installFilterQA.calls')).filter(call => call === 'settings.set').length, 4, 'each toggle is saved')
     assert.deepEqual(await js('installFilterQA.errors'), [])
-    console.log('Library install filter live checks passed at 1280x720 and 1920x1080: all, installed, not installed, counts, reset, per-store combination, cloud libraries and cross-store duplicates.')
+    console.log('Library install filter live checks passed at 1280x720 and 1920x1080: all, installed, not installed, counts, reset, per-store combination, cloud libraries, cross-store duplicates and the statistics dialog (also at 5120x1440).')
   } finally {
     window.destroy()
     app.quit()

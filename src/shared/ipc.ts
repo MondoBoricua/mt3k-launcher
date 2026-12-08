@@ -2172,6 +2172,7 @@ export const IPC = {
   discordServerOpen: 'friends:discord-server:open',
   libraryGet: 'library:get',
   libraryStatsGet: 'library:stats:get',
+  libraryStatisticsGet: 'library:statistics:get',
   libraryStartupRefresh: 'library:refresh:startup',
   libraryRefresh: 'library:refresh',
   libraryUpdated: 'library:updated',

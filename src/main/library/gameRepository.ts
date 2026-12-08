@@ -483,6 +483,12 @@ export class GameRepository {
     this.openProfile(steamId)
   }
 
+  /** Copies of the launcher-tracked sessions, for read-only statistics. */
+  getSessions(): LibrarySessionRecord[] {
+    this.ensureOpen()
+    return this.account.sessions.map((session) => ({ ...session }))
+  }
+
   getSnapshot(): LibrarySnapshot {
     this.ensureOpen()
     const visibleRecords = projectVisibleLibraryRecords(Object.values(this.account.games))

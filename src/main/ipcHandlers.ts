@@ -1951,6 +1951,7 @@ export function registerIpcHandlers(
   })
 
   ipcMain.handle(IPC.libraryStatsGet, () => libraryService.getStats())
+  ipcMain.handle(IPC.libraryStatisticsGet, () => libraryService.getStatistics())
 
   ipcMain.handle(IPC.libraryStartupRefresh, () => libraryService.refreshStartup())
 

@@ -39,6 +39,7 @@ import { steamAuthManager } from '../steam/steamAuth'
 import { steamLibraryService } from '../steam/steamLibrary'
 import { syncCoordinator } from '../sync/syncCoordinator'
 import { gameRepository } from './gameRepository'
+import { computeLibraryStatistics, type LibraryStatistics } from '@shared/libraryStatistics'
 import { achievementService } from '../achievements/achievementService'
 import { settingsStore } from '../settingsStore'
 import { xboxLibraryService } from '../xbox/xboxLibrary'
@@ -206,6 +207,10 @@ export class UnifiedLibraryService extends EventEmitter {
     const snapshot = this.getSnapshot()
     this.emitSnapshot()
     return snapshot
+  }
+
+  getStatistics(): LibraryStatistics {
+    return computeLibraryStatistics(this.getSnapshot().games, gameRepository.getSessions(), Date.now())
   }
 
   getStats(): LibraryStats {
