@@ -37,6 +37,19 @@ function isUsableFile(path: string): boolean {
   }
 }
 
+const RECHECK_DELAY_MS = 250
+
+/**
+ * A file that looks damaged is read a second time after a short pause before
+ * anything is moved: another launcher process may be in the middle of
+ * replacing it. Only the rare damaged path pays for the pause.
+ */
+function isConfirmedDamaged(path: string): boolean {
+  if (isUsableFile(path)) return false
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RECHECK_DELAY_MS)
+  return existsSync(path) && !isUsableFile(path)
+}
+
 function listSnapshots(backupRoot: string): string[] {
   try {
     return sortDataBackupSnapshots(readdirSync(backupRoot))
@@ -63,7 +76,7 @@ export function runStartupDataBackup(userData: string, now: Date): DataBackupRep
   for (const file of DATA_BACKUP_FILES) {
     const path = join(userData, file)
     try {
-      if (!existsSync(path) || isUsableFile(path)) continue
+      if (!existsSync(path) || !isConfirmedDamaged(path)) continue
       renameSync(path, `${path}.damaged-${stamp}`)
       const source = listSnapshots(backupRoot).find((name) => isUsableFile(join(backupRoot, name, file)))
       if (source) {

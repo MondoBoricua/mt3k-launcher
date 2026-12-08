@@ -43,6 +43,9 @@ Empezó como **ORBIT MT3K Edition**, un fork de ORBIT 0.1.4. En septiembre de 20
 | **Lossless Scaling con tus juegos** (sugerido por Ivan, suscriptor del canal): abre Lossless Scaling al lanzar un juego local y lo cierra al terminar si lo abrió el launcher, con elección por juego. Necesitas tener Lossless Scaling de Steam; el escalado se configura dentro de él. Apagado por defecto. | 0.1.4-mt3k.16 |
 | **FSR 4.1 Lite por juego**: instala FSR 4.1 Lite mediante OptiScaler en un juego local de un jugador, con quitar exacto, opciones por juego y aviso al cerrar la sesión. OptiScaler (GPL-3.0) se descarga al instalar y no va dentro del launcher. Apagado por defecto. Solo Windows. | 0.1.4-mt3k.17 |
 | **Cuidado de pantalla OLED**: si dejas quieta la ventana del launcher, la cubre de negro o la atenúa para no dejar una imagen fija en el panel. Los juegos no se tocan. Apagado por defecto. | 0.1.4-mt3k.17 |
+| **Tema MT3K**: negro, rojo neón y cian con fondo hacker propio, también en Inicio cuando el foco no está en un juego. | 0.1.4-mt3k.20 |
+| **Copia diaria de tus datos**: ajustes, biblioteca, arte y perfiles se copian al arrancar (se guardan 7 días) y, si un archivo se daña, el launcher pone solo la copia buena más reciente. | 0.1.4-mt3k.22 |
+| **Biblioteca más cómoda**: filtro de instalados, panel de estadísticas con lo jugado en los últimos 30 días y opción de juntar el mismo juego repetido en varias tiendas. | 0.1.4-mt3k.22 |
 
 El detalle por versión está en [CHANGELOG.md](CHANGELOG.md).
 

@@ -61,7 +61,8 @@ const userManaged = [
   game('local:2', 'Sonic Mania'),
   game('retro:3', 'Sonic Mania'),
   game('retro:4', 'Sonic Mania'),
-  game('moonlight:5', 'Sonic Mania')
+  game('moonlight:5', 'Sonic Mania'),
+  game('playstation:6', 'Sonic Mania', { installed: true })
 ]
 assert.deepEqual(collapseCrossStoreDuplicates(userManaged), { games: userManaged, hiddenCount: 0 })
 assert.equal(countCrossStoreDuplicates(userManaged), 0)

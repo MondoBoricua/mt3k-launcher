@@ -3,10 +3,11 @@ import { canonicalLibraryDuplicateTitle } from './libraryContentPolicy'
 /**
  * Optional view of the "All" library where a game owned in several stores is
  * shown once. Records stay untouched; every store tab still lists its own
- * copy. Only store libraries take part: local, retro and streaming entries are
- * added on purpose and never collapse.
+ * copy. Only PC store libraries take part: local, retro and streaming entries
+ * are added on purpose, and a PlayStation copy is a console license that cannot
+ * stand in for a PC one, so none of those collapse.
  */
-const CROSS_STORE_PROVIDERS = ['steam', 'epic', 'gog', 'xbox', 'ea', 'ubisoft', 'amazon', 'playstation'] as const
+const CROSS_STORE_PROVIDERS = ['steam', 'epic', 'gog', 'xbox', 'ea', 'ubisoft', 'amazon'] as const
 
 export interface CrossStoreRecord {
   id: string
