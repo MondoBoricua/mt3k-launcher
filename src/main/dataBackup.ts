@@ -182,8 +182,10 @@ function setAsideDamaged(
   fs.renameSync(path, aside)
   const moved = readStoreFile(fs, aside)
   if (moved.state === 'invalid' && moved.content === damaged) return true
-  if (moved.state === 'unreadable') report.errors.push(`${file}: the file set aside could not be checked, it was put back`)
-  placeWithoutReplacing(fs, aside, path)
+  const putBack = placeWithoutReplacing(fs, aside, path)
+  if (moved.state === 'unreadable') {
+    report.errors.push(`${file}: the file set aside could not be checked, ${putBack ? 'it was put back' : 'it stays set aside'}`)
+  }
   return false
 }
 
