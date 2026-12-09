@@ -113,8 +113,41 @@ function listSnapshots(fs: DataBackupFs, backupRoot: string): string[] {
   }
 }
 
-function newestSnapshotWith(fs: DataBackupFs, backupRoot: string, snapshots: readonly string[], file: string): string | undefined {
-  return snapshots.find((name) => readStoreFile(fs, join(backupRoot, name, file)).state === 'usable')
+type FolderKind = 'plain' | 'missing' | 'other' | 'unknown'
+
+/** 'unknown' when the folder could not be inspected right now, which is not the same as not being there. */
+function folderKind(fs: DataBackupFs, path: string): FolderKind {
+  try {
+    const stat = fs.lstatSync(path)
+    return stat.isDirectory() && !stat.isSymbolicLink() ? 'plain' : 'other'
+  } catch (error) {
+    return errorCode(error) === 'ENOENT' ? 'missing' : 'unknown'
+  }
+}
+
+/**
+ * The newest good copy of `file`. `complete` is false when a folder or a newer copy could not be
+ * inspected: then "no copy" is not known, and a newer good copy may exist behind the failure.
+ */
+function findRestoreSource(fs: DataBackupFs, backupRoot: string, file: string): { source?: string; complete: boolean } {
+  const root = folderKind(fs, backupRoot)
+  if (root === 'unknown') return { complete: false }
+  if (root !== 'plain') return { complete: true }
+  let names: string[]
+  try {
+    names = sortDataBackupSnapshots(fs.readdirSync(backupRoot))
+  } catch {
+    return { complete: false }
+  }
+  for (const name of names) {
+    const kind = folderKind(fs, join(backupRoot, name))
+    if (kind === 'unknown') return { complete: false }
+    if (kind !== 'plain') continue
+    const { state } = readStoreFile(fs, join(backupRoot, name, file))
+    if (state === 'unreadable') return { complete: false }
+    if (state === 'usable') return { source: name, complete: true }
+  }
+  return { complete: true }
 }
 
 /**
@@ -137,19 +170,34 @@ function stillDamaged(fs: DataBackupFs, path: string, damaged: string): boolean 
   return current.state === 'invalid' && current.content === damaged
 }
 
+/**
+ * Moves the damaged file out of the way and checks what was actually moved. If another writer
+ * replaced the file between the last read and the move, its file goes back, unless a newer
+ * one already took the place. False when nothing damaged ended up set aside.
+ */
+function setAsideDamaged(fs: DataBackupFs, path: string, aside: string, damaged: string): boolean {
+  if (!stillDamaged(fs, path, damaged)) return false
+  fs.renameSync(path, aside)
+  if (stillDamaged(fs, aside, damaged)) return true
+  if (!fs.existsSync(path)) fs.renameSync(aside, path)
+  return false
+}
+
 function restoreDamagedFile(
   fs: DataBackupFs, userData: string, backupRoot: string, file: string, tag: string, report: DataBackupReport
 ): void {
   const path = join(userData, file)
   const damaged = confirmedDamagedContent(fs, path, report, file)
   if (damaged === undefined) return
-  const source = newestSnapshotWith(fs, backupRoot, listSnapshots(fs, backupRoot), file)
+  const { source, complete } = findRestoreSource(fs, backupRoot, file)
+  if (!complete) {
+    // The file stays where it is: the next start looks again, with the copies readable.
+    report.errors.push(`${file}: the backup copies could not be inspected, nothing was moved`)
+    return
+  }
   const aside = freePath(fs, `${path}.damaged-${tag}`)
   if (!source) {
-    // Something replaced the file while the copies were searched: it is no longer ours to move.
-    if (!stillDamaged(fs, path, damaged)) return
-    fs.renameSync(path, aside)
-    report.setAside.push(file)
+    if (setAsideDamaged(fs, path, aside, damaged)) report.setAside.push(file)
     return
   }
   // The copy is prepared and checked next to the original before the original moves.
@@ -158,8 +206,7 @@ function restoreDamagedFile(
     fs.copyFileSync(join(backupRoot, source, file), staged)
     if (readStoreFile(fs, staged).state !== 'usable') throw new Error('the restored copy could not be verified')
     // Something replaced the file while the copy was prepared: it is no longer ours to move.
-    if (!stillDamaged(fs, path, damaged)) return
-    fs.renameSync(path, aside)
+    if (!setAsideDamaged(fs, path, aside, damaged)) return
     try {
       fs.renameSync(staged, path)
     } catch (error) {

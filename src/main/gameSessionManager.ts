@@ -1056,11 +1056,12 @@ public static class OrbitGuardedActivation {
   }
 
   // The foreground is read once more here: nothing is attached or activated if it moved after Check,
-  // or if the window became visible in between.
-  public static bool Activate(IntPtr target, IntPtr expectedWindow, bool onlyIfUnseen) {
+  // or if the window became visible in between. 1: this call put ORBIT in front; 2: ORBIT was
+  // already in front, nothing was done; 0: nothing was done or the activation did not take.
+  public static int Activate(IntPtr target, IntPtr expectedWindow, bool onlyIfUnseen) {
     IntPtr foreground = GetForegroundWindow();
-    if (foreground != expectedWindow) return foreground == target;
-    if (onlyIfUnseen && !Unseen(foreground)) return false;
+    if (foreground != expectedWindow) return foreground == target ? 2 : 0;
+    if (onlyIfUnseen && !Unseen(foreground)) return 0;
     uint currentThread = GetCurrentThreadId();
     uint ignored;
     uint foregroundThread = GetWindowThreadProcessId(foreground, out ignored);
@@ -1074,7 +1075,7 @@ public static class OrbitGuardedActivation {
       BringWindowToTop(target);
       SetForegroundWindow(target);
       SetFocus(target);
-      return GetForegroundWindow() == target;
+      return GetForegroundWindow() == target ? 1 : 0;
     } finally {
       if (targetAttached) AttachThreadInput(currentThread, targetThread, false);
       if (foregroundAttached) AttachThreadInput(currentThread, foregroundThread, false);
@@ -1090,9 +1091,11 @@ $expectedClass = ${powerShellUtf8Literal(expected.className)}
 $onlyIfUnseen = $${onlyIfUnseen ? 'true' : 'false'}
 for ($attempt = 0; $attempt -lt 3; $attempt++) {
   $state = [OrbitGuardedActivation]::Check($target, $expectedWindow, [uint32]$expectedPid, $expectedClass, $onlyIfUnseen)
-  if ($state -eq 1) { [Console]::Out.Write($(if ($attempt -eq 0) { 'ORBIT_ACTIVATED_ALREADY' } else { 'ORBIT_ACTIVATED' })); exit 0 }
+  if ($state -eq 1) { [Console]::Out.Write('ORBIT_ACTIVATED_ALREADY'); exit 0 }
   if ($state -lt 0) { [Console]::Out.Write('ORBIT_REJECTED'); exit 0 }
-  if ([OrbitGuardedActivation]::Activate($target, $expectedWindow, $onlyIfUnseen)) { [Console]::Out.Write('ORBIT_ACTIVATED'); exit 0 }
+  $done = [OrbitGuardedActivation]::Activate($target, $expectedWindow, $onlyIfUnseen)
+  if ($done -eq 2) { [Console]::Out.Write('ORBIT_ACTIVATED_ALREADY'); exit 0 }
+  if ($done -eq 1) { [Console]::Out.Write('ORBIT_ACTIVATED'); exit 0 }
   Start-Sleep -Milliseconds 120
 }
 [Console]::Out.Write('ORBIT_FAILED')

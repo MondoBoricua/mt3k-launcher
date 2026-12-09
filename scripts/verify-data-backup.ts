@@ -333,11 +333,74 @@ const cases: (() => void)[] = [
     assert.equal(existsSync(join(outside, 'orbit-settings.json')), true)
     rmSync(dir, { recursive: true, force: true })
     rmSync(outside, { recursive: true, force: true })
+  },
+  // 22. A dated folder that cannot be inspected right now is not "no copy": the file is not moved,
+  //     and the next start restores it.
+  () => {
+    const dir = scratch('lstat-busy')
+    const live = join(dir, 'orbit-settings.json')
+    writeFileSync(live, 'broken')
+    seed(dir, '2026-12-01', '{"v":1}')
+    const busy = join(dir, 'backups', '2026-12-01')
+    const report = runStartupDataBackup(dir, day(2), withFs({
+      lstatSync: ((path: nodeFs.PathLike, options?: unknown) => {
+        if (path === busy) throw failure('EBUSY')
+        return nodeFs.lstatSync(path, options as undefined)
+      }) as typeof nodeFs.lstatSync
+    }))
+    assert.deepEqual(report.restored, [])
+    assert.deepEqual(report.setAside, [])
+    assert.equal(readFileSync(live, 'utf8'), 'broken', 'the file is still in place')
+    assert.equal(report.errors.length, 1)
+    assert.deepEqual(runStartupDataBackup(dir, day(2)).restored, [{ file: 'orbit-settings.json', snapshot: '2026-12-01' }])
+    rmSync(dir, { recursive: true, force: true })
+  },
+  // 23. A newer copy that cannot be read is not skipped in favour of an older one.
+  () => {
+    const dir = scratch('newer-unreadable')
+    const live = join(dir, 'orbit-settings.json')
+    writeFileSync(live, 'broken')
+    seed(dir, '2026-11-30', '{"v":1}')
+    seed(dir, '2026-12-01', '{"v":2}')
+    const newer = join(dir, 'backups', '2026-12-01', 'orbit-settings.json')
+    const report = runStartupDataBackup(dir, day(2), withFs({
+      readFileSync: ((path: nodeFs.PathOrFileDescriptor, options?: unknown) => {
+        if (path === newer) throw failure('EBUSY')
+        return nodeFs.readFileSync(path, options as 'utf8')
+      }) as typeof nodeFs.readFileSync
+    }))
+    assert.deepEqual(report.restored, [])
+    assert.equal(readFileSync(live, 'utf8'), 'broken')
+    rmSync(dir, { recursive: true, force: true })
+  },
+  // 24. A writer that publishes a good file at the very moment of the move gets its file back.
+  () => {
+    for (const withCopy of [false, true]) {
+      const dir = scratch('race-at-rename')
+      const live = join(dir, 'orbit-settings.json')
+      writeFileSync(live, 'broken')
+      if (withCopy) seed(dir, '2026-12-01', '{"v":1}')
+      else mkdirSync(join(dir, 'backups'))
+      let raced = false
+      const report = runStartupDataBackup(dir, day(2), withFs({
+        renameSync: ((from: nodeFs.PathLike, to: nodeFs.PathLike) => {
+          if (from === live && !raced) {
+            raced = true
+            nodeFs.writeFileSync(live, '{"new":2}')
+          }
+          nodeFs.renameSync(from, to)
+        }) as typeof nodeFs.renameSync
+      }))
+      assert.deepEqual(report.setAside, [])
+      assert.deepEqual(report.restored, [])
+      assert.deepEqual(read(live), { new: 2 }, 'the file the writer published is live again')
+      rmSync(dir, { recursive: true, force: true })
+    }
   }
 ]
 for (const run of cases) run()
 
-// 22. The backup runs in the process that owns the single-instance lock, before the launcher opens,
+// 25. The backup runs in the process that owns the single-instance lock, before the launcher opens,
 //     for every way that process can be started (the background agent included).
 const mainDir = join(dirname(fileURLToPath(import.meta.url)), '../src/main')
 const index = readFileSync(join(mainDir, 'index.ts'), 'utf8')
@@ -347,7 +410,7 @@ const uiAt = index.indexOf('.then(startOrbitUi)', lockAt)
 assert.ok(lockAt > 0 && backupAt > lockAt && uiAt > backupAt, 'lock, then backup, then the launcher')
 assert.doesNotMatch(readFileSync(join(mainDir, 'dataBackupStartup.ts'), 'utf8'), /ORBIT_AGENT/u)
 
-// 23. No module that index.ts loads at import time opens a store: stores open after the backup.
+// 26. No module that index.ts loads at import time opens a store: stores open after the backup.
 const visited = new Set<string>()
 const storeModules: string[] = []
 const resolveImport = (from: string, spec: string): string | undefined => {
