@@ -52,6 +52,9 @@ jobs:
       - name: Verify library statistics
         run: npm run verify:library-statistics
 
+      - name: Verify ORBIT Plus policy
+        run: npm run verify:orbit-plus
+
       - name: Verify Windows rename scripts
         shell: pwsh
         run: pwsh -NoProfile -File scripts/windows/Verify-Mt3kRenameScripts.ps1
