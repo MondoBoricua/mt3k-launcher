@@ -2,6 +2,14 @@
 
 MT3K Launcher empezó como la MT3K Edition, un fork de ORBIT 0.1.4 de Luis Garcia. Las versiones mantienen el formato `X.Y.Z-mt3k.N` para que las actualizaciones dentro de la app sigan funcionando.
 
+## 0.1.4-mt3k.24
+
+Base: ORBIT 0.1.4 con los cambios de 0.1.4-mt3k.23.
+
+### Arreglos
+
+- **El mando ya no se queda muerto si una ventana invisible se queda con el foco.** Si otro programa deja una ventana oculta con el foco mientras estás en MT3K (por ejemplo un diálogo de error que nunca llega a mostrarse), MT3K lo recupera solo en unos segundos. También lo hace cuando una ventana visible le pasa el foco a una oculta. Nunca le quita el foco a una ventana que se ve ni al teclado táctil, y no actúa mientras hay un juego abierto.
+
 ## 0.1.4-mt3k.23
 
 Base: ORBIT 0.1.4 con los cambios de 0.1.4-mt3k.21. La 0.1.4-mt3k.22 no llegó a publicarse: una comprobación automática falló al compilar en Windows y esta versión la sustituye con el mismo contenido.

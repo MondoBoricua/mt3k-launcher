@@ -550,6 +550,15 @@ async function verifyExitFocusGuard({ load, mocks, logs }) {
   const visibleApp = await scenario({ orphan: {}, thief: { name: 'chrome.exe', className: 'Chrome_WidgetWin_1', after: 2_000 } })
   assert.equal(visibleApp.state.nativeActivations, 0, 'a visible window the user sees is never taken over')
   assert.equal(visibleApp.reclaims.length, 0)
+  assert.ok(visibleApp.state.probes <= 4, `a visible window costs a bounded number of checks (${visibleApp.state.probes})`)
+  assert.ok(!visibleApp.lines.some(line => line.includes('orphan-foreground-exhausted')), 'a visible window that stays is not reported as exhausted')
+  // Measured on the Ally X: a visible window takes the foreground first and then hands it to an invisible one, with no new blur.
+  const handover = await scenario({ orphan: {}, thief: { name: 'chrome.exe', className: 'Chrome_WidgetWin_1', after: 2_000 },
+    at: [[4_000, (_manager, state) => {
+      state.foreground = { pid: 16736, name: 'asus_framework.exe', className: '#32770', windowHandle: '3311', visible: false, width: 300, height: 120 }
+    }]] })
+  assert.equal(handover.reclaims.length, 1, 'an invisible window that inherits the foreground from a visible one is reclaimed')
+  assert.equal(handover.state.focused, true)
   const keyboard = await scenario({ orphan: {}, thief: { name: 'textinputhost.exe', className: 'Windows.UI.Core.CoreWindow', visible: false, after: 2_000 } })
   assert.equal(keyboard.state.nativeActivations, 0, 'the touch keyboard is never taken over')
   const inSession = await scenario({ orphan: { manager: { status: { phase: 'running', gameId: 'g', provider: 'steam' } } },
