@@ -60,6 +60,8 @@ interface OrphanEpisode {
   activation?: AbortController
 }
 
+export type OrphanActivationResult = 'activated' | 'already' | 'rejected' | 'error'
+
 type WatchedWindowEvent = 'blur' | 'focus' | 'show'
 
 interface WatchedWindow {
@@ -76,7 +78,8 @@ export interface OrphanForegroundWatchOptions {
   sessionIdle: () => boolean
   busy: () => boolean
   readForeground: () => Promise<ForegroundProcess | null>
-  activate: (owner: ForegroundProcess, signal: AbortSignal) => Promise<'activated' | 'rejected' | 'error'>
+  /** 'already': ORBIT had the foreground before the helper acted, so nothing was reclaimed. */
+  activate: (owner: ForegroundProcess, signal: AbortSignal) => Promise<OrphanActivationResult>
   trace: (event: string, detail: string, failed?: boolean) => void
   orbitProcessId: number
 }
@@ -240,7 +243,7 @@ export class OrphanForegroundWatch {
     const activation = new AbortController()
     episode.activation = activation
     this.activations.add(activation)
-    let result: 'activated' | 'rejected' | 'error'
+    let result: OrphanActivationResult
     try {
       result = await this.options.activate(owner, activation.signal)
     } finally {
@@ -249,6 +252,11 @@ export class OrphanForegroundWatch {
     }
     const detail = `foreground=${owner.name}(${owner.className}) visible=${owner.visible} size=${owner.width}x${owner.height}`
     if (activation.signal.aborted || this.options.window.isDestroyed()) return
+    if (result === 'already') {
+      // ORBIT got the foreground by another path: nothing was taken from this window.
+      if (this.options.window.isFocused()) this.finish(episode)
+      return
+    }
     if (result !== 'activated') {
       this.options.trace('orphan-foreground-rejected', `${detail} result=${result}`, result === 'error')
       return

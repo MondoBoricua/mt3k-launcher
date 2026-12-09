@@ -296,7 +296,7 @@ async function verifyExitFocusGuard({ load, mocks, logs }) {
         const foreground = state.foreground
         let output = 'ORBIT_REJECTED'
         if (helperResult !== 'rejected') {
-          if (state.focused) output = 'ORBIT_ACTIVATED'
+          if (state.focused) output = 'ORBIT_ACTIVATED_ALREADY'
           else if (foreground !== 'orbit' && foreground.pid === expectedPid &&
             foreground.windowHandle === expectedWindow && foreground.className === expectedClass &&
             // The orphan watch asks the helper to re-check that the window is still hidden or zero-sized.
@@ -583,6 +583,9 @@ async function verifyExitFocusGuard({ load, mocks, logs }) {
     }]] })
   assert.equal(cancelledAfterFocus.helper.aborted, 1, 'cancel() aborts a native activation whose episode already ended on focus')
   assert.equal(cancelledAfterFocus.state.nativeActivations, 0)
+  const focusedMeanwhile = await scenario({ orphan: {}, helperDelay: 500, thief: { ...asusDialog, after: 2_000 },
+    at: [[4_700, (_manager, state) => { state.focused = true; state.foreground = 'orbit' }]] })
+  assert.equal(focusedMeanwhile.reclaims.length, 0, 'a helper that found ORBIT already in front is not counted as a reclaim')
   const keyboard = await scenario({ orphan: {}, thief: { name: 'textinputhost.exe', className: 'Windows.UI.Core.CoreWindow', visible: false, after: 2_000 } })
   assert.equal(keyboard.state.nativeActivations, 0, 'the touch keyboard is never taken over')
   const inSession = await scenario({ orphan: { manager: { status: { phase: 'running', gameId: 'g', provider: 'steam' } } },

@@ -258,11 +258,86 @@ const cases: (() => void)[] = [
     assert.equal(report.snapshot, '2026-12-02')
     assert.deepEqual(readdirSync(join(dir, 'backups', '2026-12-02')), ['orbit-settings.json'])
     rmSync(dir, { recursive: true, force: true })
+  },
+  // 17. With no copy to restore, a file that became good while copies were searched is not set aside.
+  () => {
+    const dir = scratch('healed')
+    const live = join(dir, 'orbit-settings.json')
+    writeFileSync(live, 'broken')
+    mkdirSync(join(dir, 'backups', '2026-12-01'), { recursive: true })
+    const report = runStartupDataBackup(dir, day(2), withFs({
+      readdirSync: ((path: nodeFs.PathLike, options?: unknown) => {
+        if (String(path).endsWith('backups')) nodeFs.writeFileSync(live, '{"new":2}')
+        return nodeFs.readdirSync(path, options as undefined)
+      }) as typeof nodeFs.readdirSync
+    }))
+    assert.deepEqual(report.setAside, [])
+    assert.deepEqual(read(live), { new: 2 }, 'the file a writer just published stays in place')
+    rmSync(dir, { recursive: true, force: true })
+  },
+  // 18. A snapshot whose copy cannot be read right now may be the only good one: it is not pruned.
+  () => {
+    const dir = scratch('prune-unreadable')
+    writeFileSync(join(dir, 'orbit-settings.json'), '{"v":9}')
+    const only = join(dir, 'backups', '2026-11-20', 'orbit-library-v2.json')
+    mkdirSync(join(dir, 'backups', '2026-11-20'), { recursive: true })
+    writeFileSync(only, '{"games":[1]}')
+    for (let n = 1; n <= 7; n += 1) runStartupDataBackup(dir, day(n))
+    const report = runStartupDataBackup(dir, day(8), withFs({
+      readFileSync: ((path: nodeFs.PathOrFileDescriptor, options?: unknown) => {
+        if (path === only) throw failure('EBUSY')
+        return nodeFs.readFileSync(path, options as 'utf8')
+      }) as typeof nodeFs.readFileSync
+    }))
+    assert.equal(existsSync(only), true, 'the copy that could not be read is still there')
+    assert.equal(report.pruned.includes('2026-11-20'), false)
+    rmSync(dir, { recursive: true, force: true })
+  },
+  // 19. A start with nothing good to copy deletes nothing.
+  () => {
+    const dir = scratch('nothing-to-copy')
+    for (let n = 1; n <= 9; n += 1) seed(dir, `2026-11-0${n}`, '{"v":1}')
+    const report = runStartupDataBackup(dir, day(2))
+    assert.equal(report.snapshot, undefined)
+    assert.deepEqual(report.pruned, [])
+    assert.equal(readdirSync(join(dir, 'backups')).length, 9)
+    rmSync(dir, { recursive: true, force: true })
+  },
+  // 20. The usual start, with nothing to prune, reads no snapshot at all.
+  () => {
+    const dir = scratch('no-reads')
+    writeFileSync(join(dir, 'orbit-settings.json'), '{"v":9}')
+    for (let n = 1; n <= 7; n += 1) runStartupDataBackup(dir, day(n))
+    let snapshotReads = 0
+    runStartupDataBackup(dir, day(7), withFs({
+      readFileSync: ((path: nodeFs.PathOrFileDescriptor, options?: unknown) => {
+        if (String(path).includes('backups')) snapshotReads += 1
+        return nodeFs.readFileSync(path, options as 'utf8')
+      }) as typeof nodeFs.readFileSync
+    }))
+    assert.equal(snapshotReads, 0)
+    rmSync(dir, { recursive: true, force: true })
+  },
+  // 21. A dated folder that is a link is neither a restore source nor pruned.
+  () => {
+    const dir = scratch('linked-day')
+    const outside = scratch('outside-day')
+    const live = join(dir, 'orbit-settings.json')
+    writeFileSync(join(outside, 'orbit-settings.json'), '{"foreign":true}')
+    mkdirSync(join(dir, 'backups'))
+    symlinkSync(outside, join(dir, 'backups', '2026-12-01'), 'junction')
+    writeFileSync(live, 'broken')
+    const report = runStartupDataBackup(dir, day(2))
+    assert.deepEqual(report.restored, [])
+    assert.deepEqual(report.setAside, ['orbit-settings.json'])
+    assert.equal(existsSync(join(outside, 'orbit-settings.json')), true)
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(outside, { recursive: true, force: true })
   }
 ]
 for (const run of cases) run()
 
-// 17. The backup runs in the process that owns the single-instance lock, before the launcher opens,
+// 22. The backup runs in the process that owns the single-instance lock, before the launcher opens,
 //     for every way that process can be started (the background agent included).
 const mainDir = join(dirname(fileURLToPath(import.meta.url)), '../src/main')
 const index = readFileSync(join(mainDir, 'index.ts'), 'utf8')
@@ -272,7 +347,7 @@ const uiAt = index.indexOf('.then(startOrbitUi)', lockAt)
 assert.ok(lockAt > 0 && backupAt > lockAt && uiAt > backupAt, 'lock, then backup, then the launcher')
 assert.doesNotMatch(readFileSync(join(mainDir, 'dataBackupStartup.ts'), 'utf8'), /ORBIT_AGENT/u)
 
-// 18. No module that index.ts loads at import time opens a store: stores open after the backup.
+// 23. No module that index.ts loads at import time opens a store: stores open after the backup.
 const visited = new Set<string>()
 const storeModules: string[] = []
 const resolveImport = (from: string, spec: string): string | undefined => {
@@ -284,13 +359,15 @@ const visit = (path: string): void => {
   visited.add(path)
   const source = readFileSync(path, 'utf8')
   if (/electron-store|new (?:Store|Conf)\b/u.test(source)) storeModules.push(path)
-  for (const match of source.matchAll(/^\s*(?:import|export)\s(?!type\b)[^'"\n]*?from\s+['"]([^'"]+)['"]|^\s*import\s+['"]([^'"]+)['"]/gmu)) {
+  // Import lists may span several lines; type-only imports load nothing.
+  for (const match of source.matchAll(/^(?:import|export)\s(?!type\b)[^'";]*?from\s+['"]([^'"]+)['"]|^import\s+['"]([^'"]+)['"]/gmu)) {
     const next = resolveImport(path, match[1] ?? match[2])
     if (next) visit(next)
   }
 }
 visit(join(mainDir, 'index.ts'))
 assert.ok(visited.size > 5, 'the import walk found the startup modules')
+assert.ok([...visited].some((path) => path.endsWith('orbitServiceProtocol.ts')), 'multi-line imports are followed')
 assert.deepEqual(storeModules, [], 'a store module is loaded before the backup runs')
 
 console.log('verify-data-backup: ok')

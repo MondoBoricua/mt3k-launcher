@@ -103,9 +103,11 @@ function isPlainDirectory(fs: DataBackupFs, path: string): boolean {
   }
 }
 
+/** Dated folders of a real backups folder; a root or a dated folder that is a link is never used. */
 function listSnapshots(fs: DataBackupFs, backupRoot: string): string[] {
+  if (!isPlainDirectory(fs, backupRoot)) return []
   try {
-    return sortDataBackupSnapshots(fs.readdirSync(backupRoot))
+    return sortDataBackupSnapshots(fs.readdirSync(backupRoot)).filter((name) => isPlainDirectory(fs, join(backupRoot, name)))
   } catch {
     return []
   }
@@ -113,6 +115,26 @@ function listSnapshots(fs: DataBackupFs, backupRoot: string): string[] {
 
 function newestSnapshotWith(fs: DataBackupFs, backupRoot: string, snapshots: readonly string[], file: string): string | undefined {
   return snapshots.find((name) => readStoreFile(fs, join(backupRoot, name, file)).state === 'usable')
+}
+
+/**
+ * Snapshots that must survive for `file`: the newest one with a good copy, and every newer
+ * one whose copy could not be read just now, because one of those may be the good copy.
+ */
+function snapshotsToKeepFor(fs: DataBackupFs, backupRoot: string, snapshots: readonly string[], file: string): string[] {
+  const keep: string[] = []
+  for (const name of snapshots) {
+    const { state } = readStoreFile(fs, join(backupRoot, name, file))
+    if (state === 'unreadable' || state === 'usable') keep.push(name)
+    if (state === 'usable') break
+  }
+  return keep
+}
+
+/** True while the file still holds exactly the damaged content that was confirmed. */
+function stillDamaged(fs: DataBackupFs, path: string, damaged: string): boolean {
+  const current = readStoreFile(fs, path)
+  return current.state === 'invalid' && current.content === damaged
 }
 
 function restoreDamagedFile(
@@ -124,6 +146,8 @@ function restoreDamagedFile(
   const source = newestSnapshotWith(fs, backupRoot, listSnapshots(fs, backupRoot), file)
   const aside = freePath(fs, `${path}.damaged-${tag}`)
   if (!source) {
+    // Something replaced the file while the copies were searched: it is no longer ours to move.
+    if (!stillDamaged(fs, path, damaged)) return
     fs.renameSync(path, aside)
     report.setAside.push(file)
     return
@@ -133,9 +157,8 @@ function restoreDamagedFile(
   try {
     fs.copyFileSync(join(backupRoot, source, file), staged)
     if (readStoreFile(fs, staged).state !== 'usable') throw new Error('the restored copy could not be verified')
-    const current = readStoreFile(fs, path)
     // Something replaced the file while the copy was prepared: it is no longer ours to move.
-    if (current.state !== 'invalid' || current.content !== damaged) return
+    if (!stillDamaged(fs, path, damaged)) return
     fs.renameSync(path, aside)
     try {
       fs.renameSync(staged, path)
@@ -158,6 +181,7 @@ function restoreDamagedFile(
 function takeSnapshot(fs: DataBackupFs, userData: string, backupRoot: string, today: string, tag: string): boolean {
   const usable = DATA_BACKUP_FILES.filter((file) => readStoreFile(fs, join(userData, file)).state === 'usable')
   if (usable.length === 0) return false
+  if (fs.existsSync(backupRoot) && !isPlainDirectory(fs, backupRoot)) throw new Error('the backups path is not a plain folder')
   const staging = freePath(fs, join(backupRoot, `${STAGING_PREFIX}${tag}`))
   try {
     fs.mkdirSync(staging, { recursive: true })
@@ -179,14 +203,12 @@ function takeSnapshot(fs: DataBackupFs, userData: string, backupRoot: string, to
 
 function pruneSnapshots(fs: DataBackupFs, backupRoot: string, report: DataBackupReport): void {
   const snapshots = listSnapshots(fs, backupRoot)
+  // The usual start has nothing to prune: no snapshot is read for it.
+  if (snapshots.length <= DATA_BACKUP_KEEP) return
   // The newest good copy of every file survives, however old its snapshot is.
-  const protectedNames = DATA_BACKUP_FILES
-    .map((file) => newestSnapshotWith(fs, backupRoot, snapshots, file))
-    .filter((name): name is string => name !== undefined)
+  const protectedNames = DATA_BACKUP_FILES.flatMap((file) => snapshotsToKeepFor(fs, backupRoot, snapshots, file))
   for (const name of dataBackupSnapshotsToPrune(snapshots, DATA_BACKUP_KEEP, protectedNames)) {
-    const path = join(backupRoot, name)
-    if (!isPlainDirectory(fs, path)) continue
-    fs.rmSync(path, { recursive: true, force: true })
+    fs.rmSync(join(backupRoot, name), { recursive: true, force: true })
     report.pruned.push(name)
   }
 }
@@ -213,25 +235,22 @@ export function runStartupDataBackup(
     }
   }
 
-  // Snapshots are written and pruned only inside a real folder of the profile.
-  if (fs.existsSync(backupRoot) && !isPlainDirectory(fs, backupRoot)) {
-    report.errors.push('snapshot: the backups path is not a plain folder')
-    return report
-  }
-
   const today = dataBackupDayKey(now)
-  let snapshotFailed = false
+  // Old copies are deleted only in a run that leaves a copy for today behind:
+  // if today's could not be written, or there was nothing good to copy, they may be all there is.
+  let todayIsCovered = false
   try {
-    if (!fs.existsSync(join(backupRoot, today)) && takeSnapshot(fs, userData, backupRoot, today, tag)) {
+    if (isPlainDirectory(fs, join(backupRoot, today))) {
+      todayIsCovered = true
+    } else if (takeSnapshot(fs, userData, backupRoot, today, tag)) {
       report.snapshot = today
+      todayIsCovered = true
     }
   } catch (error) {
-    snapshotFailed = true
     report.errors.push(`snapshot: ${errorText(error)}`)
   }
 
-  // Nothing is deleted in a run that could not write: the old copies may be all there is.
-  if (snapshotFailed) return report
+  if (!todayIsCovered) return report
   try {
     pruneSnapshots(fs, backupRoot, report)
   } catch (error) {
