@@ -35,11 +35,17 @@ export function sortDataBackupSnapshots(names: readonly string[]): string[] {
   return names.filter(isDataBackupSnapshotName).sort((a, b) => b.localeCompare(a))
 }
 
+/**
+ * Everything past the newest `keep`, except the snapshots named in
+ * `protectedNames`: the ones holding the newest good copy of some file.
+ */
 export function dataBackupSnapshotsToPrune(
   names: readonly string[],
-  keep: number = DATA_BACKUP_KEEP
+  keep: number = DATA_BACKUP_KEEP,
+  protectedNames: readonly string[] = []
 ): string[] {
-  return sortDataBackupSnapshots(names).slice(Math.max(0, keep))
+  const kept = new Set(protectedNames)
+  return sortDataBackupSnapshots(names).slice(Math.max(0, keep)).filter((name) => !kept.has(name))
 }
 
 /** A store file is usable only when it holds a JSON object, as the store library requires. */

@@ -1,25 +1,20 @@
 import './legacyUserDataPath'
 import { app } from 'electron'
 import { diagnosticLog } from './diagnosticLogStartup'
-import { runStartupDataBackup, type DataBackupReport } from './dataBackup'
-import {
-  ORBIT_AGENT_ARGUMENT,
-  ORBIT_AGENT_SHUTDOWN_ARGUMENT,
-  hasOrbitProcessArgument
-} from './orbitServiceProtocol'
+import { runStartupDataBackup } from './dataBackup'
 
-// Imported before any module that opens a store, and only in the launcher
-// itself: the background agent shares the same data folder.
-const isAgentProcess =
-  hasOrbitProcessArgument(process.argv, ORBIT_AGENT_ARGUMENT) ||
-  hasOrbitProcessArgument(process.argv, ORBIT_AGENT_SHUTDOWN_ARGUMENT)
+let done = false
 
-export const startupDataBackup: DataBackupReport | undefined = isAgentProcess
-  ? undefined
-  : runStartupDataBackup(app.getPath('userData'), new Date())
-
-if (startupDataBackup) {
-  const { restored, setAside, snapshot, pruned, errors } = startupDataBackup
+/**
+ * Called by the process that won the single-instance lock, before it opens any
+ * store: that process is the only one that goes on to open the launcher, also
+ * when Windows started it as the background agent. A second process never
+ * reaches this, so two of them cannot repair the same file at once.
+ */
+export function runStartupDataBackupAfterLock(): void {
+  if (done) return
+  done = true
+  const { restored, setAside, snapshot, pruned, errors } = runStartupDataBackup(app.getPath('userData'), new Date())
   const needsAttention = restored.length > 0 || setAside.length > 0 || errors.length > 0
   void diagnosticLog.write(
     needsAttention ? 'warn' : 'info',

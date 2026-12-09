@@ -8,7 +8,15 @@ Base: ORBIT 0.1.4 con los cambios de 0.1.4-mt3k.23.
 
 ### Arreglos
 
-- **El mando ya no se queda muerto si una ventana invisible se queda con el foco.** Si otro programa deja una ventana oculta con el foco mientras estás en MT3K (por ejemplo un diálogo de error que nunca llega a mostrarse), MT3K lo recupera solo en unos segundos. También lo hace cuando una ventana visible le pasa el foco a una oculta. Nunca le quita el foco a una ventana que se ve ni al teclado táctil, y no actúa mientras hay un juego abierto.
+- **El mando ya no se queda muerto si una ventana invisible se queda con el foco.** Si otro programa deja una ventana oculta con el foco mientras estás en MT3K (por ejemplo un diálogo de error que nunca llega a mostrarse), MT3K lo recupera solo en unos segundos. También lo hace cuando una ventana visible le pasa el foco a una oculta. Antes de actuar comprueba dos veces que la ventana sigue oculta; nunca le quita el foco a una ventana que se ve ni al teclado táctil, y no actúa mientras hay un juego abierto.
+
+### Tus datos, más protegidos
+
+- **La copia automática de datos es más prudente.** Tras una revisión del código de la 0.1.4-mt3k.23:
+  - Un archivo que no se puede leer en ese momento (bloqueado por otro programa o por el antivirus) ya no se trata como dañado: se deja donde está.
+  - La copia buena se prepara y se comprueba antes de mover el archivo dañado; si algo falla a mitad, el original vuelve a su sitio y se reintenta en el siguiente arranque.
+  - La limpieza de copias antiguas nunca borra la última copia buena de un archivo, y no borra nada si ese día no se pudo guardar la copia nueva.
+  - La copia y la recuperación se hacen una sola vez por arranque, también cuando Windows abre el launcher al iniciar sesión.
 
 ## 0.1.4-mt3k.23
 

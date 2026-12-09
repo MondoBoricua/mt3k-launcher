@@ -1,6 +1,6 @@
 import { profileMigrationAllowed } from './legacyUserDataPath'
 import { diagnosticLog, logReadyDiagnostics } from './diagnosticLogStartup'
-import './dataBackupStartup'
+import { runStartupDataBackupAfterLock } from './dataBackupStartup'
 import * as migrationFs from 'node:fs/promises'
 import { migrateDocuments } from './renameMigrationPolicy'
 import { app, shell, protocol, net, BrowserWindow } from 'electron'
@@ -373,6 +373,8 @@ if (isBackgroundAgentShutdown) {
   if (!hasSingleInstanceLock) {
     app.quit()
   } else {
+    // Only the process that owns the lock repairs and copies the data, before any store opens.
+    runStartupDataBackupAfterLock()
     void app
       .whenReady()
       .then(startOrbitUi)
