@@ -298,7 +298,10 @@ async function verifyExitFocusGuard({ load, mocks, logs }) {
         if (helperResult !== 'rejected') {
           if (state.focused) output = 'ORBIT_ACTIVATED'
           else if (foreground !== 'orbit' && foreground.pid === expectedPid &&
-            foreground.windowHandle === expectedWindow && foreground.className === expectedClass) {
+            foreground.windowHandle === expectedWindow && foreground.className === expectedClass &&
+            // The orphan watch asks the helper to re-check that the window is still hidden or zero-sized.
+            !(/\$onlyIfUnseen = \$true/.test(script) && foreground.visible !== false &&
+              (foreground.width ?? 1) > 0 && (foreground.height ?? 1) > 0)) {
             state.focused = true
             state.foreground = 'orbit'
             state.nativeActivations++
@@ -323,8 +326,10 @@ async function verifyExitFocusGuard({ load, mocks, logs }) {
     const { GameSessionManager } = load('../src/main/gameSessionManager.ts', context, modules)
     if (orphan) {
       if (thief) arm({ ...thief }, thief.after)
-      for (const [after, action] of at) clock.setTimeout(() => action(null, state), after)
+      const created = {}
+      for (const [after, action] of at) clock.setTimeout(() => action(created.manager ?? null, state), after)
       const manager = new GameSessionManager(win)
+      created.manager = manager
       Object.assign(manager, orphan.manager ?? {})
       const first = logs.length
       await clock.advance(orphan.runMs ?? 40_000)
@@ -559,6 +564,25 @@ async function verifyExitFocusGuard({ load, mocks, logs }) {
     }]] })
   assert.equal(handover.reclaims.length, 1, 'an invisible window that inherits the foreground from a visible one is reclaimed')
   assert.equal(handover.state.focused, true)
+  // Round 6 (cross-review): Windows passes the foreground through hidden helper windows for an instant.
+  const transient = await scenario({ orphan: {}, thief: { ...asusDialog, after: 2_000 },
+    at: [[3_900, (_manager, state) => {
+      state.foreground = { pid: 501, name: 'chrome.exe', className: 'Chrome_WidgetWin_1', windowHandle: '7001', visible: true, width: 800, height: 600 }
+    }]] })
+  assert.equal(transient.state.nativeActivations, 0, 'an invisible owner that is gone before the confirmation is not reclaimed')
+  const shownMeanwhile = await scenario({ orphan: {}, helperDelay: 500, thief: { ...asusDialog, after: 2_000 },
+    at: [[4_700, (_manager, state) => { state.foreground = { ...state.foreground, visible: true } }]] })
+  assert.equal(shownMeanwhile.state.nativeActivations, 0, 'the helper re-checks that the window is still hidden right before activating')
+  assert.equal(shownMeanwhile.reclaims.length, 0)
+  const cancelledAfterFocus = await scenario({ orphan: {}, helperDelay: 1_500, thief: { ...asusDialog, after: 2_000 },
+    at: [[4_800, (manager, state) => {
+      // ORBIT gets the focus by another path while the helper is still running, then a launch starts.
+      state.focused = true
+      state.emit('focus')
+      manager.orphanForegroundWatch.cancel()
+    }]] })
+  assert.equal(cancelledAfterFocus.helper.aborted, 1, 'cancel() aborts a native activation whose episode already ended on focus')
+  assert.equal(cancelledAfterFocus.state.nativeActivations, 0)
   const keyboard = await scenario({ orphan: {}, thief: { name: 'textinputhost.exe', className: 'Windows.UI.Core.CoreWindow', visible: false, after: 2_000 } })
   assert.equal(keyboard.state.nativeActivations, 0, 'the touch keyboard is never taken over')
   const inSession = await scenario({ orphan: { manager: { status: { phase: 'running', gameId: 'g', provider: 'steam' } } },

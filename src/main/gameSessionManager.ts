@@ -989,7 +989,9 @@ function powerShellUtf8Literal(value: string): string {
  * style (no TOPMOST), so killing it can leave nothing behind. `signal` cancels a pending helper.
  */
 export function activateOrbitWindowIfForeground(
-  window: BrowserWindow, expected: ForegroundProcess, signal?: AbortSignal
+  window: BrowserWindow, expected: ForegroundProcess, signal?: AbortSignal,
+  /** Orphan watch: activate only while the sampled window is still hidden or zero-sized at activation time. */
+  onlyIfUnseen = false
 ): Promise<GuardedActivationResult> {
   const handle = nativeWindowHandle(window)
   if (handle === null || handle <= 0n || !/^\d+$/.test(expected.windowHandle) ||
@@ -1010,9 +1012,22 @@ public static class OrbitGuardedActivation {
   [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr hWnd);
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr hWnd);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out Rect rect);
+
+  [StructLayout(LayoutKind.Sequential)]
+  public struct Rect { public int Left, Top, Right, Bottom; }
+
+  // A window nobody can see: hidden, or measured with no area. An unreadable size counts as seen.
+  static bool Unseen(IntPtr window) {
+    if (!IsWindowVisible(window)) return true;
+    Rect rect;
+    if (!GetWindowRect(window, out rect)) return false;
+    return rect.Right - rect.Left <= 0 || rect.Bottom - rect.Top <= 0;
+  }
 
   // 1: ORBIT is already in front; 0: the sampled window still holds the foreground; -1: anything else.
-  public static int Check(IntPtr target, IntPtr expectedWindow, uint expectedOwner, string expectedClass) {
+  public static int Check(IntPtr target, IntPtr expectedWindow, uint expectedOwner, string expectedClass, bool onlyIfUnseen) {
     IntPtr foreground = GetForegroundWindow();
     if (foreground == target) return 1;
     if (foreground == IntPtr.Zero || foreground != expectedWindow) return -1;
@@ -1021,11 +1036,14 @@ public static class OrbitGuardedActivation {
     if (owner != expectedOwner) return -1;
     StringBuilder name = new StringBuilder(256);
     GetClassName(foreground, name, name.Capacity);
-    return name.ToString() == expectedClass ? 0 : -1;
+    if (name.ToString() != expectedClass) return -1;
+    return onlyIfUnseen && !Unseen(foreground) ? -1 : 0;
   }
 
-  public static bool Activate(IntPtr target) {
+  // The foreground is read once more here: nothing is attached or activated if it moved after Check.
+  public static bool Activate(IntPtr target, IntPtr expectedWindow) {
     IntPtr foreground = GetForegroundWindow();
+    if (foreground != expectedWindow) return foreground == target;
     uint currentThread = GetCurrentThreadId();
     uint ignored;
     uint foregroundThread = GetWindowThreadProcessId(foreground, out ignored);
@@ -1052,11 +1070,12 @@ $target = [IntPtr]::new([Int64]${handle.toString()})
 $expectedWindow = [IntPtr]::new([Int64]${expected.windowHandle})
 $expectedPid = ${expected.pid}
 $expectedClass = ${powerShellUtf8Literal(expected.className)}
+$onlyIfUnseen = $${onlyIfUnseen ? 'true' : 'false'}
 for ($attempt = 0; $attempt -lt 3; $attempt++) {
-  $state = [OrbitGuardedActivation]::Check($target, $expectedWindow, [uint32]$expectedPid, $expectedClass)
+  $state = [OrbitGuardedActivation]::Check($target, $expectedWindow, [uint32]$expectedPid, $expectedClass, $onlyIfUnseen)
   if ($state -eq 1) { [Console]::Out.Write('ORBIT_ACTIVATED'); exit 0 }
   if ($state -lt 0) { [Console]::Out.Write('ORBIT_REJECTED'); exit 0 }
-  if ([OrbitGuardedActivation]::Activate($target)) { [Console]::Out.Write('ORBIT_ACTIVATED'); exit 0 }
+  if ([OrbitGuardedActivation]::Activate($target, $expectedWindow)) { [Console]::Out.Write('ORBIT_ACTIVATED'); exit 0 }
   Start-Sleep -Milliseconds 120
 }
 [Console]::Out.Write('ORBIT_FAILED')
@@ -1155,7 +1174,7 @@ export class GameSessionManager extends EventEmitter {
       busy: () => this.externalOpensInFlight > 0 ||
         Boolean(this.returnFocusGuard && !this.returnFocusGuard.outcome && this.returnFocusGuard.token === this.activeToken),
       readForeground: readForegroundProcess,
-      activate: (owner, signal) => activateOrbitWindowIfForeground(this.mainWindow, owner, signal),
+      activate: (owner, signal) => activateOrbitWindowIfForeground(this.mainWindow, owner, signal, true),
       trace: (event, detail, failed) => this.trace(event, detail, failed),
       orbitProcessId: process.pid
     })

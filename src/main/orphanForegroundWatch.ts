@@ -6,8 +6,10 @@ export const ORPHAN_FOCUS_FIRST_CHECK_MS = 1_500
 export const ORPHAN_FOCUS_BACKOFF_FACTOR = 2
 /** Checks per lost-focus episode (1.5 s, 3 s, 6 s, 12 s). */
 export const ORPHAN_FOCUS_MAX_CHECKS = 4
-/** Reclaims from one foreground window before it is left alone for the rest of the run. */
+/** Successful reclaims from one foreground window before it is left alone for the rest of the run. */
 export const ORPHAN_FOCUS_MAX_RECLAIMS_PER_WINDOW = 2
+/** An invisible owner must still be the same window after this pause before it is reclaimed. */
+export const ORPHAN_FOCUS_CONFIRM_MS = 1_000
 
 const TOUCH_KEYBOARD_PROCESSES = new Set(['tabtip.exe', 'textinputhost.exe'])
 
@@ -87,6 +89,8 @@ export interface OrphanForegroundWatchOptions {
 export class OrphanForegroundWatch {
   private episode: OrphanEpisode | null = null
   private readonly reclaimsByWindow = new Map<string, number>()
+  /** Every native activation still running, so cancel() and dispose() reach one whose episode already ended. */
+  private readonly activations = new Set<AbortController>()
   private started = false
   private readonly onBlur = (): void => this.beginEpisode()
   // The watch starts before the window is first shown; a window shown without the foreground is checked too.
@@ -113,10 +117,12 @@ export class OrphanForegroundWatch {
   /** A session, launch or explicit open took over: stop the current episode and any pending activation. */
   cancel(): void {
     this.endEpisode()
+    this.abortActivations()
   }
 
   dispose(): void {
     this.endEpisode()
+    this.abortActivations()
     if (!this.started) return
     this.started = false
     if (this.options.window.isDestroyed()) return
@@ -137,6 +143,24 @@ export class OrphanForegroundWatch {
     this.episode = null
     if (episode.timer) clearTimeout(episode.timer)
     if (abortActivation) episode.activation?.abort()
+  }
+
+  private abortActivations(): void {
+    for (const activation of [...this.activations]) activation.abort()
+    this.activations.clear()
+  }
+
+  private static windowKey(owner: ForegroundProcess): string {
+    return `${owner.windowHandle}:${owner.pid}`
+  }
+
+  private wait(episode: OrphanEpisode, ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      episode.timer = setTimeout(() => {
+        episode.timer = undefined
+        resolve()
+      }, ms)
+    })
   }
 
   private schedule(episode: OrphanEpisode): void {
@@ -164,7 +188,7 @@ export class OrphanForegroundWatch {
       busy: this.options.busy(),
       owner,
       orbitProcessId: this.options.orbitProcessId,
-      reclaimsFromWindow: owner ? this.reclaimsByWindow.get(owner.windowHandle) ?? 0 : 0
+      reclaimsFromWindow: owner ? this.reclaimsByWindow.get(OrphanForegroundWatch.windowKey(owner)) ?? 0 : 0
     }
   }
 
@@ -184,8 +208,21 @@ export class OrphanForegroundWatch {
     if (decision === 'done') return this.finish(episode)
     this.traceCheck(episode, decision, owner)
     // A visible owner is left alone but still watched: it can hand the foreground to an invisible window.
-    if (decision === 'reclaim' && owner) await this.reclaim(episode, owner)
+    if (decision === 'reclaim' && owner && await this.confirmed(episode, owner)) await this.reclaim(episode, owner)
     if (this.episode === episode) this.schedule(episode)
+  }
+
+  /**
+   * Windows passes the foreground through hidden helper windows for an instant while apps start.
+   * Only an invisible owner that is still the same window after a pause is an orphan.
+   */
+  private async confirmed(episode: OrphanEpisode, first: ForegroundProcess): Promise<boolean> {
+    await this.wait(episode, ORPHAN_FOCUS_CONFIRM_MS)
+    if (this.episode !== episode) return false
+    const owner = this.options.busy() ? null : await this.options.readForeground()
+    if (this.episode !== episode) return false
+    return orphanForegroundDecision(this.input(owner)) === 'reclaim' &&
+      owner !== null && OrphanForegroundWatch.windowKey(owner) === OrphanForegroundWatch.windowKey(first)
   }
 
   private traceCheck(episode: OrphanEpisode, decision: OrphanForegroundDecision, owner: ForegroundProcess | null): void {
@@ -200,17 +237,25 @@ export class OrphanForegroundWatch {
   }
 
   private async reclaim(episode: OrphanEpisode, owner: ForegroundProcess): Promise<void> {
-    this.reclaimsByWindow.set(owner.windowHandle, (this.reclaimsByWindow.get(owner.windowHandle) ?? 0) + 1)
     const activation = new AbortController()
     episode.activation = activation
-    const result = await this.options.activate(owner, activation.signal)
-    if (episode.activation === activation) episode.activation = undefined
+    this.activations.add(activation)
+    let result: 'activated' | 'rejected' | 'error'
+    try {
+      result = await this.options.activate(owner, activation.signal)
+    } finally {
+      this.activations.delete(activation)
+      if (episode.activation === activation) episode.activation = undefined
+    }
     const detail = `foreground=${owner.name}(${owner.className}) visible=${owner.visible} size=${owner.width}x${owner.height}`
-    if (activation.signal.aborted) return
+    if (activation.signal.aborted || this.options.window.isDestroyed()) return
     if (result !== 'activated') {
       this.options.trace('orphan-foreground-rejected', `${detail} result=${result}`, result === 'error')
       return
     }
+    // Only a completed reclaim counts toward the cap: a rejected helper changed nothing.
+    const key = OrphanForegroundWatch.windowKey(owner)
+    this.reclaimsByWindow.set(key, (this.reclaimsByWindow.get(key) ?? 0) + 1)
     const focused = this.options.window.isFocused()
     this.options.trace('orphan-foreground-reclaimed', `${detail} method=native-activation focused=${focused}`, !focused)
     if (focused) this.finish(episode)

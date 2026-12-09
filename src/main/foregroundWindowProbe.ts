@@ -51,7 +51,8 @@ public static class OrbitForegroundProbe {
     StringBuilder name = new StringBuilder(256);
     GetClassName(window, name, name.Capacity);
     Rect rect;
-    int width = 0, height = 0;
+    // -1: the size could not be read; the caller then treats the window as possibly on screen.
+    int width = -1, height = -1;
     if (GetWindowRect(window, out rect)) {
       width = Math.Max(0, rect.Right - rect.Left);
       height = Math.Max(0, rect.Bottom - rect.Top);
@@ -65,7 +66,9 @@ $owner = [OrbitForegroundProbe]::Describe()
 if (-not $owner) { exit 2 }
 $processId, $windowHandle, $visible, $width, $height, $className = $owner -split '\\|', 6
 $process = Get-Process -Id ([int]$processId)
-[Console]::Out.Write("$processId|$($process.ProcessName).exe|$className|$windowHandle|$visible|$width|$height")
+$base = "$processId|$($process.ProcessName).exe|$className|$windowHandle"
+if ([int]$width -lt 0 -or [int]$height -lt 0) { [Console]::Out.Write($base) }
+else { [Console]::Out.Write("$base|$visible|$width|$height") }
 `
 
 function encodedPowerShell(script: string): string {
