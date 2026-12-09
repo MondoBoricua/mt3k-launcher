@@ -17,6 +17,7 @@ Base: ORBIT 0.1.4 con los cambios de 0.1.4-mt3k.23.
   - La copia buena se prepara y se comprueba antes de mover el archivo dañado; si algo falla a mitad, el original vuelve a su sitio y se reintenta en el siguiente arranque.
   - La limpieza de copias antiguas nunca borra la última copia buena de un archivo, y no borra nada si ese día no se pudo guardar la copia nueva.
   - La copia y la recuperación se hacen una sola vez por arranque, también cuando Windows abre el launcher al iniciar sesión.
+  - Si las copias no se pueden consultar en ese momento, no se toca nada y se vuelve a intentar en el siguiente arranque. Al reparar, nunca se reemplaza un archivo que se acabe de guardar.
 
 ## 0.1.4-mt3k.23
 
