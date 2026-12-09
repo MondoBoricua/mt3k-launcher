@@ -50,6 +50,10 @@ export function orphanCheckDelay(check: number): number {
 
 interface OrphanEpisode {
   check: number
+  /** An invisible owner was seen at least once, so running out of checks is worth a trace. */
+  orphanSeen?: boolean
+  /** Last owner written to the trace, so a visible window that stays is logged once. */
+  tracedOwner?: string
   timer?: ReturnType<typeof setTimeout>
   activation?: AbortController
 }
@@ -137,7 +141,7 @@ export class OrphanForegroundWatch {
 
   private schedule(episode: OrphanEpisode): void {
     if (episode.check >= ORPHAN_FOCUS_MAX_CHECKS) {
-      this.options.trace('orphan-foreground-exhausted', `checks=${episode.check}`)
+      if (episode.orphanSeen) this.options.trace('orphan-foreground-exhausted', `checks=${episode.check}`)
       if (this.episode === episode) this.episode = null
       return
     }
@@ -177,9 +181,22 @@ export class OrphanForegroundWatch {
         `reason=window-cap foreground=${owner?.name}(${owner?.className}) reclaims=${ORPHAN_FOCUS_MAX_RECLAIMS_PER_WINDOW}`)
       return this.finish(episode)
     }
-    if (decision === 'done' || decision === 'leave') return this.finish(episode)
+    if (decision === 'done') return this.finish(episode)
+    this.traceCheck(episode, decision, owner)
+    // A visible owner is left alone but still watched: it can hand the foreground to an invisible window.
     if (decision === 'reclaim' && owner) await this.reclaim(episode, owner)
     if (this.episode === episode) this.schedule(episode)
+  }
+
+  private traceCheck(episode: OrphanEpisode, decision: OrphanForegroundDecision, owner: ForegroundProcess | null): void {
+    if (decision === 'reclaim') episode.orphanSeen = true
+    const key = owner ? `${owner.windowHandle}:${decision}` : decision
+    if (episode.tracedOwner === key) return
+    episode.tracedOwner = key
+    const foreground = owner
+      ? `${owner.name}(${owner.className}) visible=${owner.visible} size=${owner.width}x${owner.height}`
+      : 'unknown'
+    this.options.trace('orphan-foreground-check', `check=${episode.check} decision=${decision} foreground=${foreground}`)
   }
 
   private async reclaim(episode: OrphanEpisode, owner: ForegroundProcess): Promise<void> {
