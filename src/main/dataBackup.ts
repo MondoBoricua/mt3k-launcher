@@ -24,7 +24,7 @@ export interface DataBackupReport {
 /** The file system calls the backup makes; a test replaces them to inject failures. */
 export type DataBackupFs = Pick<
   typeof nodeFs,
-  'copyFileSync' | 'existsSync' | 'lstatSync' | 'mkdirSync' | 'readdirSync' | 'readFileSync' | 'renameSync' | 'rmSync'
+  'copyFileSync' | 'existsSync' | 'linkSync' | 'lstatSync' | 'mkdirSync' | 'readdirSync' | 'readFileSync' | 'renameSync' | 'rmSync'
 >
 
 /**
@@ -175,12 +175,37 @@ function stillDamaged(fs: DataBackupFs, path: string, damaged: string): boolean 
  * replaced the file between the last read and the move, its file goes back, unless a newer
  * one already took the place. False when nothing damaged ended up set aside.
  */
-function setAsideDamaged(fs: DataBackupFs, path: string, aside: string, damaged: string): boolean {
+function setAsideDamaged(
+  fs: DataBackupFs, path: string, aside: string, damaged: string, file: string, report: DataBackupReport
+): boolean {
   if (!stillDamaged(fs, path, damaged)) return false
   fs.renameSync(path, aside)
-  if (stillDamaged(fs, aside, damaged)) return true
-  if (!fs.existsSync(path)) fs.renameSync(aside, path)
+  const moved = readStoreFile(fs, aside)
+  if (moved.state === 'invalid' && moved.content === damaged) return true
+  if (moved.state === 'unreadable') report.errors.push(`${file}: the file set aside could not be checked, it was put back`)
+  placeWithoutReplacing(fs, aside, path)
   return false
+}
+
+/**
+ * Moves `from` to `to` only if nothing is there: a file another writer published in the meantime
+ * is never replaced. A hard link is the one step that fails when the name is taken; where links
+ * are not supported, an exclusive copy does the same. False when `to` already exists.
+ */
+function placeWithoutReplacing(fs: DataBackupFs, from: string, to: string): boolean {
+  try {
+    fs.linkSync(from, to)
+  } catch (linkError) {
+    if (errorCode(linkError) === 'EEXIST') return false
+    try {
+      fs.copyFileSync(from, to, nodeFs.constants.COPYFILE_EXCL)
+    } catch (copyError) {
+      if (errorCode(copyError) === 'EEXIST') return false
+      throw copyError
+    }
+  }
+  removeQuietly(fs, from)
+  return true
 }
 
 function restoreDamagedFile(
@@ -197,7 +222,7 @@ function restoreDamagedFile(
   }
   const aside = freePath(fs, `${path}.damaged-${tag}`)
   if (!source) {
-    if (setAsideDamaged(fs, path, aside, damaged)) report.setAside.push(file)
+    if (setAsideDamaged(fs, path, aside, damaged, file, report)) report.setAside.push(file)
     return
   }
   // The copy is prepared and checked next to the original before the original moves.
@@ -206,19 +231,23 @@ function restoreDamagedFile(
     fs.copyFileSync(join(backupRoot, source, file), staged)
     if (readStoreFile(fs, staged).state !== 'usable') throw new Error('the restored copy could not be verified')
     // Something replaced the file while the copy was prepared: it is no longer ours to move.
-    if (!setAsideDamaged(fs, path, aside, damaged)) return
+    if (!setAsideDamaged(fs, path, aside, damaged, file, report)) return
+    let placed: boolean
     try {
-      fs.renameSync(staged, path)
+      placed = placeWithoutReplacing(fs, staged, path)
     } catch (error) {
-      // Put the original back so the next start can try again instead of finding no file.
+      // Put the original back so the next start can try again instead of finding no file,
+      // unless another writer has published a file there by now.
       try {
-        fs.renameSync(aside, path)
+        placeWithoutReplacing(fs, aside, path)
       } catch {
         // The damaged original stays under its set-aside name.
       }
       throw error
     }
-    report.restored.push({ file, snapshot: source })
+    // Another writer published a file after the damaged one moved: theirs stays.
+    if (placed) report.restored.push({ file, snapshot: source })
+    else report.setAside.push(file)
   } finally {
     if (fs.existsSync(staged)) removeQuietly(fs, staged)
   }

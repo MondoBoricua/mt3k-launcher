@@ -133,6 +133,18 @@ const seed = (dir: string, snapshotDay: string, content: string): void => {
   mkdirSync(join(dir, 'backups', snapshotDay), { recursive: true })
   writeFileSync(join(dir, 'backups', snapshotDay, 'orbit-settings.json'), content)
 }
+/** The prepared copy cannot be put in place; `before` runs at the moment it is attempted. */
+const failingPublish = (before: () => void): Partial<DataBackupFs> => ({
+  linkSync: ((from: nodeFs.PathLike, to: nodeFs.PathLike) => {
+    if (!String(from).includes('.restore-')) return nodeFs.linkSync(from, to)
+    before()
+    throw failure('EBUSY')
+  }) as typeof nodeFs.linkSync,
+  copyFileSync: ((from: nodeFs.PathLike, to: nodeFs.PathLike, mode?: number) => {
+    if (String(from).includes('.restore-')) throw failure('EBUSY')
+    nodeFs.copyFileSync(from, to, mode)
+  }) as typeof nodeFs.copyFileSync
+})
 const cases: (() => void)[] = [
   // 9. A file that cannot be read is not a damaged file: it stays where it is.
   () => {
@@ -176,12 +188,7 @@ const cases: (() => void)[] = [
     const live = join(dir, 'orbit-settings.json')
     writeFileSync(live, 'broken')
     seed(dir, '2026-12-01', '{"v":1}')
-    const failed = runStartupDataBackup(dir, day(2), withFs({
-      renameSync: ((from: nodeFs.PathLike, to: nodeFs.PathLike) => {
-        if (String(from).includes('.restore-')) throw failure('ENOSPC')
-        nodeFs.renameSync(from, to)
-      }) as typeof nodeFs.renameSync
-    }))
+    const failed = runStartupDataBackup(dir, day(2), withFs(failingPublish(() => undefined)))
     assert.deepEqual(failed.restored, [])
     assert.equal(failed.errors.length, 1)
     assert.equal(readFileSync(live, 'utf8'), 'broken', 'the original is back in place, not missing')
@@ -396,11 +403,69 @@ const cases: (() => void)[] = [
       assert.deepEqual(read(live), { new: 2 }, 'the file the writer published is live again')
       rmSync(dir, { recursive: true, force: true })
     }
+  },
+  // 25. A file another writer publishes after the damaged one moved is never replaced:
+  //     not by the restored copy, and not by putting the damaged original back.
+  () => {
+    const dir = scratch('published-after')
+    const live = join(dir, 'orbit-settings.json')
+    writeFileSync(live, 'broken')
+    seed(dir, '2026-12-01', '{"v":1}')
+    const report = runStartupDataBackup(dir, day(2), withFs({
+      linkSync: ((from: nodeFs.PathLike, to: nodeFs.PathLike) => {
+        if (String(from).includes('.restore-')) nodeFs.writeFileSync(live, '{"v":3}')
+        nodeFs.linkSync(from, to)
+      }) as typeof nodeFs.linkSync
+    }))
+    assert.deepEqual(read(live), { v: 3 }, 'the restored copy does not replace it')
+    assert.deepEqual(report.restored, [])
+    assert.deepEqual(report.setAside, ['orbit-settings.json'])
+    rmSync(dir, { recursive: true, force: true })
+
+    const second = scratch('published-after-failure')
+    const liveSecond = join(second, 'orbit-settings.json')
+    writeFileSync(liveSecond, 'broken')
+    seed(second, '2026-12-01', '{"v":1}')
+    const failed = runStartupDataBackup(second, day(2), withFs(failingPublish(() => writeFileSync(liveSecond, '{"v":3}'))))
+    assert.deepEqual(read(liveSecond), { v: 3 }, 'the damaged original does not replace it')
+    assert.equal(failed.errors.length, 1)
+    assert.equal(readdirSync(second).some((name) => name.includes('.damaged-')), true, 'the damaged file is kept aside')
+    rmSync(second, { recursive: true, force: true })
+  },
+  // 26. Where hard links are not supported the copy is still published, and still never over a file.
+  () => {
+    const dir = scratch('no-links')
+    const live = join(dir, 'orbit-settings.json')
+    writeFileSync(live, 'broken')
+    seed(dir, '2026-12-01', '{"v":1}')
+    const report = runStartupDataBackup(dir, day(2), withFs({
+      linkSync: (() => { throw failure('EPERM') }) as unknown as typeof nodeFs.linkSync
+    }))
+    assert.deepEqual(report.restored, [{ file: 'orbit-settings.json', snapshot: '2026-12-01' }])
+    assert.deepEqual(read(live), { v: 1 })
+    assert.equal(readdirSync(dir).some((name) => name.includes('.restore-')), false)
+    rmSync(dir, { recursive: true, force: true })
+  },
+  // 27. A set-aside file that cannot be checked goes back, and the report says why nothing was repaired.
+  () => {
+    const dir = scratch('aside-unreadable')
+    const live = join(dir, 'orbit-settings.json')
+    writeFileSync(live, 'broken')
+    seed(dir, '2026-12-01', '{"v":1}')
+    const report = runStartupDataBackup(dir, day(2), withFs({
+      readFileSync: ((path: nodeFs.PathOrFileDescriptor, options?: unknown) => {
+        if (String(path).includes('.damaged-')) throw failure('EBUSY')
+        return nodeFs.readFileSync(path, options as 'utf8')
+      }) as typeof nodeFs.readFileSync
+    }))
+    assert.equal(readFileSync(live, 'utf8'), 'broken')
+    assert.equal(report.errors.length, 1)
+    rmSync(dir, { recursive: true, force: true })
   }
 ]
 for (const run of cases) run()
 
-// 25. The backup runs in the process that owns the single-instance lock, before the launcher opens,
+// 28. The backup runs in the process that owns the single-instance lock, before the launcher opens,
 //     for every way that process can be started (the background agent included).
 const mainDir = join(dirname(fileURLToPath(import.meta.url)), '../src/main')
 const index = readFileSync(join(mainDir, 'index.ts'), 'utf8')
@@ -410,7 +475,7 @@ const uiAt = index.indexOf('.then(startOrbitUi)', lockAt)
 assert.ok(lockAt > 0 && backupAt > lockAt && uiAt > backupAt, 'lock, then backup, then the launcher')
 assert.doesNotMatch(readFileSync(join(mainDir, 'dataBackupStartup.ts'), 'utf8'), /ORBIT_AGENT/u)
 
-// 26. No module that index.ts loads at import time opens a store: stores open after the backup.
+// 29. No module that index.ts loads at import time opens a store: stores open after the backup.
 const visited = new Set<string>()
 const storeModules: string[] = []
 const resolveImport = (from: string, spec: string): string | undefined => {
