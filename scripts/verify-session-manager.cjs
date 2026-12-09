@@ -2,6 +2,8 @@
 const assert = require('node:assert/strict')
 const { readFileSync } = require('node:fs')
 const { runInNewContext } = require('node:vm')
+const { existsSync } = require('node:fs')
+const orphanWatchPath = require('node:path').join(__dirname, '../src/main/orphanForegroundWatch.ts')
 const ts = require('typescript')
 
 module.exports = async function verifySessionManager(policy) {
@@ -18,7 +20,9 @@ module.exports = async function verifySessionManager(policy) {
     '@shared/launchProfilePolicy': { shouldRestoreLaunchProfile: () => false },
     './saveRestoreService': { isRestoreInProgress: () => true },
     './i18n': { t: key => key },
-    'node:child_process': { execFile: (_exe, _args, _options, done) => { finishCommand = done } }
+    'node:child_process': { execFile: (_exe, _args, _options, done) => { finishCommand = done } },
+    // Inert by default; the exit focus scenarios load the real watch with the virtual clock.
+    './orphanForegroundWatch': { OrphanForegroundWatch: class { start() {} cancel() {} dispose() {} } }
   }
   function load(file, context = {}, modules = {}) {
     const exports = {}
@@ -41,7 +45,7 @@ module.exports = async function verifySessionManager(policy) {
   mocks['./geforceNow/geforceNowGameActivity'].isGeForceNowGameWindow = () => false
   const { GameSessionManager } = load('../src/main/gameSessionManager.ts')
   const win = { isDestroyed: () => false, isFocused: () => true, isVisible: () => true,
-    isMinimized: () => false, setAlwaysOnTop() {} }
+    isMinimized: () => false, setAlwaysOnTop() {}, on() {}, off() {} }
   const manager = new GameSessionManager(win)
   Object.assign(manager, { status: { phase: 'running' }, recoveryOpen: true,
     activeToken: 7, closeRoot: { pid: 32, created: 1700 } })
@@ -205,14 +209,19 @@ function createForegroundWindow(clock) {
   const state = { focused: true, visible: true, minimized: false, alwaysOnTop: false,
     foreground: 'orbit', thief: null, steals: 0, focusCalls: 0, topmostCalls: 0, nativeActivations: 0, nativeTopmost: false,
     nativeHandle: Buffer.from([1, 0, 0, 0, 0, 0, 0, 0]) }
+  const listeners = new Map()
+  const emit = event => { for (const listener of listeners.get(event) ?? []) listener() }
+  state.emit = emit
   const takeForegroundIfDue = () => {
     const thief = state.thief
     if (!thief || !thief.active || thief.done || !state.focused) return
     state.focused = false
     state.foreground = { pid: thief.pid ?? 77, name: thief.name, className: thief.className ?? 'SDL_app',
-      windowHandle: String(thief.hwnd ?? 9001) }
+      windowHandle: String(thief.hwnd ?? 9001), visible: thief.visible ?? true,
+      width: thief.width ?? 1920, height: thief.height ?? 1080 }
     state.steals++
     if (!thief.persistent) thief.done = true
+    emit('blur')
   }
   const win = {
     isDestroyed: () => false,
@@ -223,7 +232,9 @@ function createForegroundWindow(clock) {
     minimize() { state.minimized = true },
     show() {}, moveTop() {}, setFullScreen() {},
     setAlwaysOnTop: value => { state.alwaysOnTop = value; if (value) state.topmostCalls++ },
-    focus() { state.focusCalls++; state.focused = true; state.foreground = 'orbit' },
+    focus() { state.focusCalls++; state.focused = true; state.foreground = 'orbit'; emit('focus') },
+    on: (event, listener) => { listeners.set(event, [...(listeners.get(event) ?? []), listener]) },
+    off: (event, listener) => { listeners.set(event, (listeners.get(event) ?? []).filter(entry => entry !== listener)) },
     getNativeWindowHandle: () => state.nativeHandle
   }
   const arm = (thief, after) => {
@@ -238,6 +249,8 @@ async function verifyExitFocusGuard({ load, mocks, logs }) {
   mocks['./foregroundWindowProbe'] = {
     // Samples the owner when called and answers after probe.delay, like the real PowerShell helper.
     readForegroundProcess: () => {
+      if (probe.state) probe.state.probes = (probe.state.probes ?? 0) + 1
+      if (probe.state?.probeUnavailable) return Promise.resolve(null)
       const foreground = probe.state?.foreground
       const owner = foreground && foreground !== 'orbit' ? { ...foreground } : null
       if (!probe.delay) return Promise.resolve(owner)
@@ -248,7 +261,7 @@ async function verifyExitFocusGuard({ load, mocks, logs }) {
     name: 'Gunslinger', metadata: {} }
 
   async function scenario({ thief, path = 'process-exited', at = [], provider = 'steam', probeDelay = 0,
-    helperDelay = 0, helperResult, loseFocusAfterActivation = false }) {
+    helperDelay = 0, helperResult, loseFocusAfterActivation = false, orphan }) {
     const clock = createVirtualClock(1_700_000_000_000)
     const { win, state, arm } = createForegroundWindow(clock)
     Object.assign(probe, { state, clock, delay: probeDelay })
@@ -289,6 +302,7 @@ async function verifyExitFocusGuard({ load, mocks, logs }) {
             state.focused = true
             state.foreground = 'orbit'
             state.nativeActivations++
+            state.emit('focus')
             output = 'ORBIT_ACTIVATED'
             if (loseFocusAfterActivation) {
               state.focused = false
@@ -301,10 +315,22 @@ async function verifyExitFocusGuard({ load, mocks, logs }) {
       }, helperDelay)
       return { kill() {} }
     } } }
-    const { GameSessionManager } = load('../src/main/gameSessionManager.ts', {
+    const context = {
       Date: class extends Date { static now() { return clock.now } },
       setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout
-    }, modules)
+    }
+    if (existsSync(orphanWatchPath)) modules['./orphanForegroundWatch'] = load(orphanWatchPath, context, modules)
+    const { GameSessionManager } = load('../src/main/gameSessionManager.ts', context, modules)
+    if (orphan) {
+      if (thief) arm({ ...thief }, thief.after)
+      for (const [after, action] of at) clock.setTimeout(() => action(null, state), after)
+      const manager = new GameSessionManager(win)
+      Object.assign(manager, orphan.manager ?? {})
+      const first = logs.length
+      await clock.advance(orphan.runMs ?? 40_000)
+      const lines = logs.slice(first).filter(line => typeof line === 'string')
+      return { state, lines, helper, manager, reclaims: lines.filter(line => line.includes('orphan-foreground-reclaimed')) }
+    }
     const manager = new GameSessionManager(win)
     const game = { ...baseGame, provider, id: `${provider}:204450` }
     const startedAt = clock.now - 60_000
@@ -509,6 +535,47 @@ async function verifyExitFocusGuard({ load, mocks, logs }) {
   assert.ok(!abortedBracket.helperScripts.some(script => script.includes('OrbitGuardedActivation') && /HWND_TOPMOST|SetWindowPos/.test(script)),
     'the guarded helper does not change the native z-order style')
   console.log('Exit focus guard: open during a pending activation, failed open resumes without a consumed attempt, stale open scoping, single native focus and no residual TOPMOST passed.')
+
+  // Round 5 (measured on the Ally): an invisible ASUS "Error" dialog (#32770) keeps the foreground after startup.
+  const asusDialog = { name: 'asus_framework.exe', className: '#32770', pid: 16736, hwnd: 3311, visible: false, width: 300, height: 120 }
+  const orphanDialog = await scenario({ orphan: {}, thief: { ...asusDialog, after: 2_000 } })
+  assert.equal(orphanDialog.state.nativeActivations, 1, 'an invisible foreground window is reclaimed natively')
+  assert.equal(orphanDialog.state.focused, true)
+  assert.equal(orphanDialog.reclaims.length, 1)
+  assert.match(orphanDialog.reclaims[0], /foreground=asus_framework\.exe\(#32770\)/)
+  assert.equal(orphanDialog.state.focusCalls, 0, 'only the native activation focuses ORBIT')
+  const zeroSized = await scenario({ orphan: {}, thief: { name: 'helper.exe', className: 'Ghost', visible: true, width: 0, height: 0, after: 2_000 } })
+  assert.equal(zeroSized.reclaims.length, 1, 'a zero-sized foreground window is reclaimed')
+
+  const visibleApp = await scenario({ orphan: {}, thief: { name: 'chrome.exe', className: 'Chrome_WidgetWin_1', after: 2_000 } })
+  assert.equal(visibleApp.state.nativeActivations, 0, 'a visible window the user sees is never taken over')
+  assert.equal(visibleApp.reclaims.length, 0)
+  const keyboard = await scenario({ orphan: {}, thief: { name: 'textinputhost.exe', className: 'Windows.UI.Core.CoreWindow', visible: false, after: 2_000 } })
+  assert.equal(keyboard.state.nativeActivations, 0, 'the touch keyboard is never taken over')
+  const inSession = await scenario({ orphan: { manager: { status: { phase: 'running', gameId: 'g', provider: 'steam' } } },
+    thief: { ...asusDialog, after: 2_000 } })
+  assert.equal(inSession.state.nativeActivations, 0, 'no orphan reclaim while a session is active')
+  const hiddenToTray = await scenario({ orphan: {}, thief: { ...asusDialog, after: 2_000 },
+    at: [[2_500, (_manager, state) => { state.visible = false }]] })
+  assert.equal(hiddenToTray.state.nativeActivations, 0, 'not while ORBIT is hidden to the tray')
+  const sticky = await scenario({ orphan: {}, thief: { ...asusDialog, after: 2_000, persistent: true } })
+  assert.ok(sticky.state.nativeActivations >= 1)
+  assert.ok(sticky.state.nativeActivations <= 3, `orphan reclaims are bounded (${sticky.state.nativeActivations})`)
+  assert.ok(sticky.lines.some(line => line.includes('orphan-foreground-exhausted')))
+  const unreadable = await scenario({ orphan: {}, thief: { ...asusDialog, after: 2_000 },
+    at: [[1_000, (_manager, state) => { state.probeUnavailable = true }]] })
+  assert.equal(unreadable.state.nativeActivations, 0)
+  assert.ok(unreadable.state.probes <= 4, `checks are bounded with backoff (${unreadable.state.probes})`)
+  const shownLate = await scenario({ orphan: {}, at: [
+    [0, (_manager, state) => { state.visible = false }],
+    [1_000, (_manager, state) => {
+      state.focused = false
+      state.foreground = { pid: 16736, name: 'asus_framework.exe', className: '#32770', windowHandle: '3311', visible: false, width: 0, height: 0 }
+    }],
+    [2_000, (_manager, state) => { state.visible = true; state.emit('show') }]
+  ] })
+  assert.equal(shownLate.reclaims.length, 1, 'a window first shown without the foreground is checked too')
+  console.log('Orphan foreground: invisible/zero-sized owner reclaimed natively; visible app, touch keyboard, active session and tray left alone; retries bounded.')
 
   const userWindow = await scenario({ thief: { name: 'chrome.exe', after: 3_000 } })
   assert.equal(userWindow.reclaims.length, 0, 'a non-launcher foreground window belongs to the user')
