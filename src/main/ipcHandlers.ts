@@ -857,11 +857,21 @@ function findArtworkGame(gameId: string): LibraryGame | null {
 
 // LICENSE has no extension and Windows has no default app for .md, so shell.openPath would
 // show the "open with" picker. Notepad ships with Windows and reads both.
+// Called only once the open is authorized and validated, right before handing over to Windows.
+function yieldForegroundToOpenedApp(target: string): void {
+  if (process.platform !== 'win32' || allowForegroundHandoff()) return
+  void diagnosticLog.write('warn', `[external-open] Windows refused the foreground hand-off for ${target}`)
+}
+
 async function openTextDocument(path: string): Promise<boolean> {
   if (!existsSync(path)) return false
   if (process.platform !== 'win32') return (await shell.openPath(path)) === ''
+  // Absolute path: a bare name would be resolved through the working directory and PATH.
+  const notepad = join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'notepad.exe')
+  if (!existsSync(notepad)) return false
+  yieldForegroundToOpenedApp('legal-document')
   return new Promise<boolean>((resolve) => {
-    const viewer = spawn('notepad.exe', [path], { detached: true, stdio: 'ignore', windowsHide: false })
+    const viewer = spawn(notepad, [path], { detached: true, stdio: 'ignore', windowsHide: false })
     viewer.once('error', () => resolve(false))
     viewer.once('spawn', () => {
       viewer.unref()
@@ -882,11 +892,7 @@ export function registerIpcHandlers(
   // runs and yields only if the handler (validation included) succeeded.
   function handleExternalOpen(channel: string, handler: Parameters<typeof ipcMain.handle>[1]): void {
     ipcMain.handle(channel, (event, ...args) =>
-      gameSessionManager.runExternalOpen(channel, () => {
-        const handoff = allowForegroundHandoff()
-        void diagnosticLog.write('info', `[external-open] channel=${channel} foregroundHandoff=${handoff}`)
-        return handler(event, ...args)
-      }))
+      gameSessionManager.runExternalOpen(channel, () => handler(event, ...args)))
   }
   ipcMain.handle(IPC.attractArtwork, (): Record<string, string> => {
     if (settingsStore.get('attractModeEnabled') !== true) return {}
@@ -2634,6 +2640,7 @@ export function registerIpcHandlers(
   handleExternalOpen(IPC.openExternal, async (_e, value: unknown) => {
     const url = safeExternalHttpsUrl(value)
     if (!url) throw new Error('Invalid external URL')
+    yieldForegroundToOpenedApp('url')
     await shell.openExternal(url)
   })
 }
