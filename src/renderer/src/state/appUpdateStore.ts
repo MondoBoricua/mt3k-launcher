@@ -49,6 +49,18 @@ let dismissedVersion: string | undefined
 let dismissedPromptVersion: string | undefined
 let installWhenReady = false
 
+/** The request itself never reached the updater, so there is no snapshot to describe it. */
+function notifyInstallerActionFailed(): void {
+  notify({
+    tone: 'error',
+    titleKey: 'appUpdate.notification.installerFailedTitle',
+    messageKey: 'appUpdate.installer.failed',
+    durationMs: 7_000,
+    force: true,
+    replace: true
+  })
+}
+
 function announceInstaller(next: AppUpdateSnapshot): void {
   const state = next.installerDownload?.state
   if (state === previousSnapshot.installerDownload?.state) return
@@ -211,10 +223,19 @@ export const useAppUpdateStore = create<AppUpdateState>((set, get) => {
       set({ promptVisible: false })
     },
     downloadInstaller: async () => {
-      applySnapshot(await window.api.app.updates.downloadInstaller())
+      try {
+        applySnapshot(await window.api.app.updates.downloadInstaller())
+      } catch {
+        notifyInstallerActionFailed()
+      }
     },
     revealInstaller: async () => {
-      applySnapshot(await window.api.app.updates.revealInstaller())
+      try {
+        // A missing file comes back as a fresh snapshot through onStatus.
+        await window.api.app.updates.revealInstaller()
+      } catch {
+        notifyInstallerActionFailed()
+      }
     }
   }
 })

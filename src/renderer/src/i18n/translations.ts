@@ -2450,7 +2450,7 @@ export const translations = {
     'appUpdate.prompt.close': 'Update-Hinweis schließen',
     'appUpdate.prompt.security': 'Der Download wird mit dem SHA-256-Hash geprüft, den GitHub für dieses Release veröffentlicht.',
     'appUpdate.prompt.bodyChoice': 'Ein neues Update der MT3K Edition ist bereit. Wähle, wie du es installieren möchtest.',
-    'appUpdate.prompt.updateHint': 'MT3K Launcher lädt es herunter, prüft es und startet selbst neu.',
+    'appUpdate.prompt.updateHint': 'MT3K Launcher lädt es herunter, prüft es und startet automatisch neu.',
     'appUpdate.prompt.installerHint': 'Speichert das Installationsprogramm von GitHub in deinem Download-Ordner, damit du es selbst ausführen kannst.',
     'appUpdate.prompt.done': 'Schließen',
     'appUpdate.action.downloadInstaller': 'Installationsprogramm herunterladen',

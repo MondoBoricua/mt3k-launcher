@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { constants as fsConstants, createReadStream } from 'node:fs'
 import { copyFile, link, mkdir, open, rm, stat } from 'node:fs/promises'
 import { join, parse } from 'node:path'
@@ -28,6 +28,10 @@ export interface InstallerDownloadRequest {
   asset: InstallerAsset
   /** Folder the user can reach, normally Downloads. */
   directory: string
+  /** Private folder of the app where the download is written and checked before it is published. */
+  stagingDirectory: string
+  /** Replaceable for tests; a volume without hard links makes `link` fail and `copyFile` take over. */
+  fileSystem?: Partial<Pick<typeof import('node:fs/promises'), 'link' | 'copyFile'>>
   userAgent: string
   signal: AbortSignal
   /** Resolves redirects to a URL on an allowed host, or rejects. */
@@ -55,6 +59,8 @@ const DEFAULT_STALL_TIMEOUT_MS = 45_000
 const DEFAULT_CONNECT_TIMEOUT_MS = 30_000
 const DEFAULT_RETRY_DELAYS_MS: readonly number[] = [2_000, 6_000]
 const MAX_NAME_ATTEMPTS = 50
+/** Name of the staged download; the update cache cleanup recognises it. */
+export const MANUAL_INSTALLER_PART_PATTERN = /^manual-installer-[a-f0-9-]{36}\.part$/
 
 function errorCode(error: unknown): string | undefined {
   return error && typeof error === 'object' && 'code' in error
@@ -214,23 +220,46 @@ async function transferOnce(request: InstallerDownloadRequest, partialPath: stri
   }
 }
 
+/** Gives the staged file its place in the folder. A hard link is the same
+ * verified file under a second name; where the volume cannot link, the copy is
+ * exclusive and is checked again before it counts. Throws EEXIST when the name is taken. */
+async function placeVerified(
+  request: InstallerDownloadRequest,
+  stagedPath: string,
+  path: string
+): Promise<void> {
+  const linkFile = request.fileSystem?.link ?? link
+  const copy = request.fileSystem?.copyFile ?? copyFile
+  try {
+    await linkFile(stagedPath, path)
+    return
+  } catch (error) {
+    if (errorCode(error) === 'EEXIST') throw error
+  }
+  try {
+    await copy(stagedPath, path, fsConstants.COPYFILE_EXCL)
+  } catch (error) {
+    // EEXIST means the file was there before and is not ours to touch.
+    if (errorCode(error) !== 'EEXIST') await rm(path, { force: true }).catch(() => undefined)
+    throw error
+  }
+  if (!(await matchesAsset(path, request.asset))) {
+    await rm(path, { force: true }).catch(() => undefined)
+    throw new Error('The copied installer does not match the verified download')
+  }
+}
+
 /** Publishes the verified file under a name nothing else holds; never replaces a file. */
 async function publishWithoutReplacing(
-  partialPath: string,
-  directory: string,
-  asset: InstallerAsset
+  request: InstallerDownloadRequest,
+  stagedPath: string
 ): Promise<InstallerDownloadResult> {
+  const { asset, directory } = request
   for (let index = 0; index < MAX_NAME_ATTEMPTS; index++) {
     const fileName = numberedName(asset.name, index)
     const path = join(directory, fileName)
     try {
-      try {
-        await link(partialPath, path)
-      } catch (error) {
-        if (errorCode(error) === 'EEXIST') throw error
-        // Volumes without hard links (exFAT, some network shares) still get an exclusive copy.
-        await copyFile(partialPath, path, fsConstants.COPYFILE_EXCL)
-      }
+      await placeVerified(request, stagedPath, path)
       return { path, fileName, reused: false }
     } catch (error) {
       if (errorCode(error) !== 'EEXIST') throw error
@@ -241,35 +270,47 @@ async function publishWithoutReplacing(
 }
 
 /**
- * Saves the release installer where the user can run it by hand. The file is
- * written under a temporary name, compared with the size and SHA-256 GitHub
- * publishes for the asset, and only then given its real name. A failed or
- * tampered download never leaves a runnable file behind.
+ * Saves the release installer where the user can run it by hand. The download
+ * is written to a private file of the app, the closed file is compared with the
+ * size and SHA-256 GitHub publishes for the asset, and only then does it appear
+ * in the folder under its real name. A failed, cancelled or tampered download
+ * never leaves a runnable file behind, and no existing file is replaced.
  */
 export async function downloadVerifiedInstaller(
   request: InstallerDownloadRequest
 ): Promise<InstallerDownloadResult> {
   const { asset, directory, signal } = request
+  const aborted = (): InstallerDownloadError =>
+    new InstallerDownloadError('download-failed', 'Installer download aborted')
   if (!SAFE_INSTALLER_NAME.test(asset.name) || !/^[a-f0-9]{64}$/.test(asset.digest)) {
     throw new InstallerDownloadError('download-failed', 'Unsafe installer asset')
   }
+  if (signal.aborted) throw aborted()
   try {
     await mkdir(directory, { recursive: true })
+    await mkdir(request.stagingDirectory, { recursive: true })
   } catch {
     throw new InstallerDownloadError('save-failed', 'The download folder is not available')
   }
   const existing = join(directory, asset.name)
   if (await matchesAsset(existing, asset)) {
+    if (signal.aborted) throw aborted()
     return { path: existing, fileName: asset.name, reused: true }
   }
 
-  const partialPath = join(directory, `${asset.name}.${process.pid}.part`)
+  // A fresh name per download, created exclusively: nothing that was already there is ever written or removed.
+  const stagedPath = join(request.stagingDirectory, `manual-installer-${randomUUID()}.part`)
+  try {
+    await (await open(stagedPath, 'wx')).close()
+  } catch {
+    throw new InstallerDownloadError('save-failed', 'The installer could not be written')
+  }
   const retryDelays = request.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS
   try {
-    let digest: string | undefined
-    for (let attemptIndex = 0; digest === undefined; attemptIndex++) {
+    let streamDigest: string | undefined
+    for (let attemptIndex = 0; streamDigest === undefined; attemptIndex++) {
       try {
-        digest = await transferOnce(request, partialPath)
+        streamDigest = await transferOnce(request, stagedPath)
       } catch (error) {
         const code = errorCode(error)
         if (code === 'EACCES' || code === 'EPERM' || code === 'ENOSPC' || code === 'EROFS') {
@@ -283,23 +324,25 @@ export async function downloadVerifiedInstaller(
           )
         }
         await wait(delay, signal).catch(() => {
-          throw new InstallerDownloadError('download-failed', 'Installer download aborted')
+          throw aborted()
         })
       }
     }
     request.onVerifying?.()
-    if (digest !== asset.digest) {
+    // The closed file is what gets published, so it is the file that is checked, not only the stream.
+    if (streamDigest !== asset.digest || !(await matchesAsset(stagedPath, asset))) {
       throw new InstallerDownloadError(
         'verification-failed',
         'The installer does not match the published SHA-256'
       )
     }
+    if (signal.aborted) throw aborted()
     try {
-      return await publishWithoutReplacing(partialPath, directory, asset)
+      return await publishWithoutReplacing(request, stagedPath)
     } catch {
       throw new InstallerDownloadError('save-failed', 'The installer could not be saved')
     }
   } finally {
-    await rm(partialPath, { force: true }).catch(() => undefined)
+    await rm(stagedPath, { force: true }).catch(() => undefined)
   }
 }

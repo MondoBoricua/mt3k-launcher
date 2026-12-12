@@ -27,6 +27,9 @@ export function AppUpdatePrompt(): JSX.Element | null {
   const downloadInstaller = useAppUpdateStore((state) => state.downloadInstaller)
   const revealInstaller = useAppUpdateStore((state) => state.revealInstaller)
   const updateButtonRef = useRef<HTMLButtonElement>(null)
+  const installerButtonRef = useRef<HTMLButtonElement>(null)
+  const revealButtonRef = useRef<HTMLButtonElement>(null)
+  const laterButtonRef = useRef<HTMLButtonElement>(null)
   const working = snapshot.stage === 'downloading' || snapshot.stage === 'verifying'
   const percent = Math.max(0, Math.min(100, Math.round(snapshot.percent ?? 0)))
   const installer = snapshot.installerDownload
@@ -34,6 +37,32 @@ export function AppUpdatePrompt(): JSX.Element | null {
   const installerPercent = Math.max(0, Math.min(100, Math.round(installer?.percent ?? 0)))
 
   useBackHandler(dismissPrompt)
+
+  // Pressing an action disables it (and "saved" swaps the button), which would leave the
+  // controller with nothing focused. Hand the focus to the action that makes sense next,
+  // but only when the user has not already moved it somewhere else in the prompt.
+  const installerState = installer?.state
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const active = document.activeElement
+      const focusIsUsable =
+        active instanceof HTMLElement &&
+        active !== document.body &&
+        active.isConnected &&
+        !active.matches(':disabled')
+      if (focusIsUsable) return
+      const target =
+        installerState === 'saved'
+          ? revealButtonRef.current
+          : installerState === 'failed'
+            ? installerButtonRef.current
+            : working || installerBusy
+              ? laterButtonRef.current
+              : updateButtonRef.current
+      focusElement(target ?? laterButtonRef.current, { ensureVisible: false })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [installerState, installerBusy, working])
 
   useEffect(() => {
     const previousFocus = document.activeElement as HTMLElement | null
@@ -188,6 +217,7 @@ export function AppUpdatePrompt(): JSX.Element | null {
             </button>
             {installer && installer.state !== 'saved' && (
               <button
+                ref={installerButtonRef}
                 data-focusable
                 type="button"
                 disabled={working || installerBusy}
@@ -216,6 +246,7 @@ export function AppUpdatePrompt(): JSX.Element | null {
             )}
             {installer?.state === 'saved' && (
               <button
+                ref={revealButtonRef}
                 data-focusable
                 type="button"
                 onClick={() => void revealInstaller()}
@@ -231,6 +262,7 @@ export function AppUpdatePrompt(): JSX.Element | null {
               </button>
             )}
             <button
+              ref={laterButtonRef}
               data-focusable
               type="button"
               onClick={dismissPrompt}

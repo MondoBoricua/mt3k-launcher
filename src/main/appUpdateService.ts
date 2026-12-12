@@ -41,7 +41,11 @@ import {
   type AppUpdateReleaseCandidate
 } from '@shared/appUpdatePolicy'
 import { fetchWithElectronNet } from './networkFetch'
-import { InstallerDownloadError, downloadVerifiedInstaller } from './appUpdateInstallerDownload'
+import {
+  InstallerDownloadError,
+  MANUAL_INSTALLER_PART_PATTERN,
+  downloadVerifiedInstaller
+} from './appUpdateInstallerDownload'
 import {
   PENDING_INSTALL_LAUNCH_GRACE_MS,
   PENDING_INSTALL_MAX_RUNTIME_MS,
@@ -436,6 +440,8 @@ export class AppUpdateService {
   private installerRelease: AppUpdateReleaseCandidate | null = null
   private installerDownloadAbort: AbortController | null = null
   private installerPath: string | null = null
+  /** Which exact asset the installer state in the snapshot belongs to. */
+  private installerDownloadIdentity: string | null = null
   private lastInstallerProgressEmittedAt = 0
   private expectedNsisVersion: string | null = null
   private automaticCheckTimer: NodeJS.Timeout | null = null
@@ -587,17 +593,18 @@ export class AppUpdateService {
     return this.getSnapshot()
   }
 
-  /** Shows the saved installer in the file manager; forgets it when it is gone. */
-  revealInstaller(): AppUpdateSnapshot {
+  /** Shows the saved installer in the file manager; forgets it when it is gone.
+   * Returns whether a window was opened, so the caller knows if focus really left. */
+  revealInstaller(): boolean {
     const current = this.snapshot.installerDownload
-    if (this.disposed || current?.state !== 'saved') return this.getSnapshot()
+    if (this.disposed || current?.state !== 'saved') return false
     if (!this.installerPath || !existsSync(this.installerPath)) {
       this.installerPath = null
       this.setSnapshot({ installerDownload: { state: 'idle', version: current.version } })
-      return this.getSnapshot()
+      return false
     }
     shell.showItemInFolder(this.installerPath)
-    return this.getSnapshot()
+    return true
   }
 
   private async performInstallerDownload(release: AppUpdateReleaseCandidate): Promise<void> {
@@ -614,6 +621,7 @@ export class AppUpdateService {
       const result = await downloadVerifiedInstaller({
         asset: release.asset,
         directory: app.getPath('downloads'),
+        stagingDirectory: this.updatesDirectory,
         userAgent: `ORBIT/${this.snapshot.currentVersion}`,
         signal: controller.signal,
         resolveUrl: resolveAllowedDownloadUrl,
@@ -648,16 +656,31 @@ export class AppUpdateService {
     }
   }
 
-  /** Keeps a finished or running installer download when the same version is found again. */
+  /** Keeps a finished or running installer download only when the very same asset is found again. */
   private installerDownloadFor(
     installer: AppUpdateReleaseCandidate | null
   ): AppUpdateInstallerDownload | undefined {
     const current = this.snapshot.installerDownload
-    if (installer && current?.version === installer.version) return current
+    const identity = installer
+      ? [installer.version, installer.asset.name, installer.asset.size, installer.asset.digest].join('|')
+      : null
+    if (identity && current && identity === this.installerDownloadIdentity) return current
+    this.cancelInstallerDownload()
+    this.installerDownloadIdentity = identity
+    return installer ? { state: 'idle', version: installer.version } : undefined
+  }
+
+  /** Stops a running manual download and disowns it, so a late result cannot change the snapshot. */
+  private cancelInstallerDownload(): void {
     this.installerDownloadAbort?.abort()
     this.installerDownloadAbort = null
     this.installerPath = null
-    return installer ? { state: 'idle', version: installer.version } : undefined
+  }
+
+  /** A release that no longer validates must not keep offering the installer found before it. */
+  private withdrawInstallerOffer(): void {
+    this.installerRelease = null
+    this.setSnapshot({ installerDownload: this.installerDownloadFor(null) })
   }
 
   refreshBlockers(): void {
@@ -1012,11 +1035,13 @@ export class AppUpdateService {
           ? selectLatestBetaRelease(payload)
           : parseGitHubAppUpdateRelease(payload, 'stable')
       if (!release) {
+        this.withdrawInstallerOffer()
         this.setError('release-invalid')
         return this.getSnapshot()
       }
       const comparison = this.compareVersions(release.version, this.snapshot.currentVersion)
       if (comparison === null) {
+        this.withdrawInstallerOffer()
         this.setError('release-invalid')
         return this.getSnapshot()
       }
@@ -1501,9 +1526,14 @@ export class AppUpdateService {
     this.activeInstallTransactionId = transactionId
     this.installFailureHandled = false
     this.installerLaunchConfirmed = false
-    // The app is about to quit; a half-written manual download would only be left behind.
-    this.installerDownloadAbort?.abort()
+    // The app is about to quit: a manual download still running is stopped and disowned,
+    // so it can neither publish a file nor report a result while the installer takes over.
+    const interruptedInstaller = this.installerDownloadAbort ? this.snapshot.installerDownload : undefined
+    this.cancelInstallerDownload()
     this.setSnapshot({
+      ...(interruptedInstaller
+        ? { installerDownload: { state: 'idle' as const, version: interruptedInstaller.version } }
+        : {}),
       stage: 'installing',
       installScheduled: false,
       installCountdownEndsAt: undefined,
@@ -1763,6 +1793,13 @@ export class AppUpdateService {
       const entries = await readdir(this.updatesDirectory, { withFileTypes: true })
       await Promise.all(
         entries.map(async (entry) => {
+          if (MANUAL_INSTALLER_PART_PATTERN.test(entry.name)) {
+            // Left behind only when the app was closed mid-download; never while one is being written.
+            if (entry.isFile() && !this.installerDownloadAbort) {
+              await rm(this.updatePath(entry.name), { force: true })
+            }
+            return
+          }
           if (
             !entry.isFile() ||
             keepNames.has(entry.name) ||

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
   InstallerDownloadError,
+  MANUAL_INSTALLER_PART_PATTERN,
   downloadVerifiedInstaller,
   type InstallerAsset,
   type InstallerDownloadRequest
@@ -44,7 +46,10 @@ function bodyOf(data: Buffer, chunkSize = 64_000): ReadableStream<Uint8Array> {
   })
 }
 
+const stagingDirectories: string[] = []
+
 interface Harness {
+  staging: string
   request: InstallerDownloadRequest
   fetches: () => number
   progress: number[]
@@ -58,10 +63,13 @@ function harness(
   overrides: Partial<InstallerDownloadRequest> = {}
 ): Harness {
   const controller = new AbortController()
+  const staging = scratch()
+  stagingDirectories.push(staging)
   let fetches = 0
   let verifying = 0
   const progress: number[] = []
   return {
+    staging,
     fetches: () => fetches,
     verifying: () => verifying,
     progress,
@@ -69,6 +77,7 @@ function harness(
     request: {
       asset,
       directory,
+      stagingDirectory: staging,
       userAgent: 'ORBIT/test',
       signal: controller.signal,
       resolveUrl: async (url) => url.replace('github.com', 'objects.githubusercontent.com'),
@@ -309,6 +318,109 @@ for (const name of ['..\\evil.exe', '../evil.exe', 'setup.zip', 'a b.exe', '', `
   assert.equal(error.reason, 'save-failed')
 }
 
+// 16. The file on disk is what gets checked: bytes that change after the transfer are caught.
+{
+  const directory = scratch()
+  let run: Harness
+  run = harness(directory, () => ok(), {
+    onVerifying: () => {
+      const [staged] = files(run.staging)
+      assert.match(staged, MANUAL_INSTALLER_PART_PATTERN, 'the download is staged in the private folder')
+      const corrupted = Buffer.from(payload)
+      corrupted[5] ^= 0xff
+      writeFileSync(join(run.staging, staged), corrupted)
+    }
+  })
+  const error = await failure(downloadVerifiedInstaller(run.request))
+  assert.equal(error.reason, 'verification-failed')
+  assert.deepEqual(files(directory), [], 'a file that changed on disk is never published')
+}
+
+// 17. Cancelling while the file is being checked publishes nothing.
+{
+  const directory = scratch()
+  let run: Harness
+  run = harness(directory, () => ok(), { onVerifying: () => run.abort() })
+  const error = await failure(downloadVerifiedInstaller(run.request))
+  assert.equal(error.reason, 'download-failed')
+  assert.deepEqual(files(directory), [])
+}
+{
+  // Already cancelled: not even a verified copy that is in the folder is handed back.
+  const directory = scratch()
+  writeFileSync(join(directory, NAME), payload)
+  const run = harness(directory, () => assert.fail('a cancelled request must not fetch'))
+  run.abort()
+  const error = await failure(downloadVerifiedInstaller(run.request))
+  assert.equal(error.reason, 'download-failed')
+  assert.equal(run.fetches(), 0)
+}
+
+// 18. Files that were already there, in either folder, are never written or removed.
+{
+  const directory = scratch()
+  const foreign = [`${NAME}.part`, `${NAME}.${process.pid}.part`, 'manual-installer-not-a-uuid.part']
+  for (const name of foreign) writeFileSync(join(directory, name), 'someone else')
+  const run = harness(directory, () => new Response('down', { status: 503 }), { retryDelaysMs: [] })
+  for (const name of foreign) writeFileSync(join(run.staging, name), 'someone else')
+  await failure(downloadVerifiedInstaller(run.request))
+  const good = harness(directory, () => ok())
+  for (const name of foreign) writeFileSync(join(good.staging, name), 'someone else')
+  await downloadVerifiedInstaller(good.request)
+  for (const folder of [directory, run.staging, good.staging]) {
+    for (const name of foreign) {
+      assert.equal(readFileSync(join(folder, name), 'utf8'), 'someone else', `${name} is untouched`)
+    }
+  }
+  for (const name of foreign) {
+    rmSync(join(run.staging, name))
+    rmSync(join(good.staging, name))
+  }
+}
+
+// 19. A volume without hard links gets an exclusive copy that is checked again.
+{
+  const noLink = async (): Promise<void> => {
+    throw Object.assign(new Error('EXDEV: cross-device link not permitted'), { code: 'EXDEV' })
+  }
+  const directory = scratch()
+  const run = harness(directory, () => ok(), { fileSystem: { link: noLink } })
+  const result = await downloadVerifiedInstaller(run.request)
+  assert.deepEqual(files(directory), [NAME])
+  assert.equal(sha(readFileSync(result.path)), asset.digest)
+
+  // The copy is exclusive too: an existing different file is kept and a new name is used.
+  const taken = scratch()
+  writeFileSync(join(taken, NAME), 'kept')
+  const second = harness(taken, () => ok(), { fileSystem: { link: noLink } })
+  const numbered = await downloadVerifiedInstaller(second.request)
+  assert.equal(numbered.fileName, 'MT3K-Launcher-Setup-0.1.4-mt3k.25-x64-2.exe')
+  assert.equal(readFileSync(join(taken, NAME), 'utf8'), 'kept')
+
+  // A copy that comes out wrong, or breaks halfway, leaves no installer behind.
+  for (const brokenCopy of [
+    async (_from: string, to: string): Promise<void> => {
+      writeFileSync(to, payload.subarray(0, 1000))
+    },
+    async (from: string, to: string, mode?: number): Promise<void> => {
+      await copyFile(from, to, mode)
+      writeFileSync(to, Buffer.alloc(payload.byteLength, 9))
+    },
+    async (_from: string, to: string): Promise<void> => {
+      writeFileSync(to, 'half')
+      throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' })
+    }
+  ]) {
+    const broken = scratch()
+    const attempt = harness(broken, () => ok(), {
+      fileSystem: { link: noLink, copyFile: brokenCopy as typeof copyFile }
+    })
+    const error = await failure(downloadVerifiedInstaller(attempt.request))
+    assert.equal(error.reason, 'save-failed')
+    assert.deepEqual(files(broken), [], 'a bad copy is removed')
+  }
+}
+
 // 14. The Xbox Mode build (which updates from the zip) can still find the installer asset.
 {
   const digest = (character: string): string => `sha256:${character.repeat(64)}`
@@ -357,6 +469,20 @@ for (const name of ['..\\evil.exe', '../evil.exe', 'setup.zip', 'a b.exe', '', `
     assert.ok(preload.includes(`IPC.${channel}`), `${channel} is exposed`)
   }
   assert.match(service, /app\.getPath\('downloads'\)/)
+  assert.match(service, /stagingDirectory: this\.updatesDirectory/)
+  assert.match(
+    handlers,
+    /handleExternalOpen\(IPC\.appUpdateRevealInstaller, \(\) => appUpdateService\.revealInstaller\(\)\)/,
+    'the reveal result (false when nothing opened) reaches the focus guard'
+  )
+  assert.match(service, /revealInstaller\(\): boolean \{/)
+  // An invalid release withdraws the installer that an earlier release offered.
+  const check = service.slice(service.indexOf('private async performCheck('), service.indexOf('private downloadAppxUpdate('))
+  const invalid = check.match(/this\.setError\('release-invalid'\)/g) ?? []
+  const withdrawn = check.match(/this\.withdrawInstallerOffer\(\)\n\s+this\.setError\('release-invalid'\)/g) ?? []
+  assert.ok(invalid.length > 0 && invalid.length === withdrawn.length)
+  // The same tag with a different asset is a different installer.
+  assert.match(service, /installer\.asset\.name, installer\.asset\.size, installer\.asset\.digest/)
   assert.match(service, /resolveUrl: resolveAllowedDownloadUrl/)
   assert.match(service, /redirect: 'error'/)
   assert.match(service, /parseCommunityAppUpdateRelease\(payload, 'installer'\)/)
@@ -375,5 +501,10 @@ for (const name of ['..\\evil.exe', '../evil.exe', 'setup.zip', 'a b.exe', '', `
   }
 }
 
+// Whatever happened above, the private staging folders end up empty.
+for (const staging of stagingDirectories) {
+  assert.deepEqual(files(staging), [], 'no staged download is left behind')
+}
+
 for (const directory of scratchDirectories) rmSync(directory, { recursive: true, force: true })
-console.log('verify-update-installer-download: ok (16 groups)')
+console.log('verify-update-installer-download: ok (20 groups)')

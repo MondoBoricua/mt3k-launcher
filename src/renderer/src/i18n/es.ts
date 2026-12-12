@@ -2273,7 +2273,7 @@ export const spanish = {
   "appUpdate.installer.revealHint": "Abre Descargas con el instalador seleccionado.",
   "appUpdate.notification.installerSavedTitle": "Instalador descargado",
   "appUpdate.notification.installerSavedBody": "{file} está en tu carpeta Descargas.",
-  "appUpdate.notification.installerFailedTitle": "Instalador sin descargar",
+  "appUpdate.notification.installerFailedTitle": "No se descargó el instalador",
   "appUpdate.action.check": "Comprobar ahora",
   "appUpdate.action.checking": "Comprobando…",
   "appUpdate.action.download": "Descargar actualización",

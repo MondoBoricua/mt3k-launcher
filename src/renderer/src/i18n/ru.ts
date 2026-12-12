@@ -2258,7 +2258,7 @@ export const russian = {
   "appUpdate.prompt.close": "Закрыть уведомление об обновлении",
   "appUpdate.prompt.security": "Загрузка проверяется по хешу SHA-256, который GitHub публикует для этого выпуска.",
   "appUpdate.prompt.bodyChoice": "Доступно новое обновление MT3K Edition. Выберите, как его установить.",
-  "appUpdate.prompt.updateHint": "MT3K Launcher сам загрузит, проверит обновление и перезапустится.",
+  "appUpdate.prompt.updateHint": "MT3K Launcher сам загрузит и проверит обновление, затем перезапустится.",
   "appUpdate.prompt.installerHint": "Сохраняет установщик с GitHub в папку «Загрузки», чтобы вы запустили его сами.",
   "appUpdate.prompt.done": "Закрыть",
   "appUpdate.action.downloadInstaller": "Скачать установщик",
