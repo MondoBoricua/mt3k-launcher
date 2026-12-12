@@ -1,9 +1,9 @@
 {
   "name": "mt3k-launcher",
   "version": "0.1.4",
-  "description": "MT3K Launcher — controller-first gaming launcher for Windows, based on ORBIT",
+  "description": "MT3K Launcher — controller-first gaming launcher for Windows",
   "main": "./out/main/index.js",
-  "author": "Luis Garcia",
+  "author": "MT3K",
   "private": true,
   "type": "module",
   "scripts": {

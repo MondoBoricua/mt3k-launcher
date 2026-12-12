@@ -212,17 +212,6 @@ export function OrbitPlusPanel({ context = 'settings' }: { context?: 'onboarding
             </ul>
           </div>
 
-          <div className="mt-6 flex flex-wrap gap-2">
-            <FocusableButton
-              variant="ghost"
-              onClick={() => void window.api.app.openExternal('https://www.getorbitlauncher.com/')}
-            >
-              <span className="flex items-center gap-2">
-                <ExternalLink size={14} />
-                {t('orbitPlus.community.website')}
-              </span>
-            </FocusableButton>
-          </div>
         </div>
       </section>
     )

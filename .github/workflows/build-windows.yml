@@ -126,18 +126,22 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Write release notes from the changelog
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          node scripts/release-notes.mjs $env:RELEASE_TAG release-notes.txt
+          if ($LASTEXITCODE -ne 0) { throw 'No release notes for this tag in CHANGELOG.md' }
+          Get-Content release-notes.txt -Encoding utf8
+
       - name: Publish GitHub release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           name: MT3K Launcher ${{ github.ref_name }}
-          generate_release_notes: true
-          body: |
-            MT3K Launcher is a controller-first game launcher for Windows, based on ORBIT by Luis Garcia (GPL-3.0). See `CHANGELOG.md` for what changed in each version.
-
-            **This installer is not code-signed.** Windows SmartScreen will warn once: click *More info* → *Run anyway*. Verify the download against `SHA256SUMS.txt` before installing.
-
-            Download `MT3K-Launcher-Setup-*.exe`. When setup finishes it offers to register MT3K Launcher as the Xbox Mode home app through Windows Developer Mode; Xbox Mode copies update through `MT3K-Launcher-App-*.zip`. The `ORBIT-MT3K-*` files are identical copies so builds from before the rename can still update. Plus features, Discord (friends, presence and messages) and in-app updates are included. The Discord Social SDK is Discord's proprietary component, shipped only inside the app under Discord's terms. Not included: a signed Xbox Mode AppX.
+          body_path: release-notes.txt
           files: |
             release/*.exe
             release/*.zip

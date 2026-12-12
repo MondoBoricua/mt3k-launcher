@@ -11,7 +11,7 @@ appId: com.orbit.launcher
 productName: MT3K Launcher
 buildVersion: 0.1.4.0
 artifactName: MT3K-Launcher-Setup-${version}-${arch}.${ext}
-copyright: Copyright © 2026 MT3K. Based on ORBIT, © 2026 Luis Garcia. GPL-3.0.
+copyright: Copyright © 2026 MT3K. GPL-3.0.
 forceCodeSigning: false
 npmRebuild: false
 
