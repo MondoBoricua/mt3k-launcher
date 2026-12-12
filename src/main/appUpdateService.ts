@@ -177,7 +177,13 @@ function Write-UpdateLog([string]$Message) {
 }
 function Move-AppDirectoryWithRetry([string]$From, [string]$To) {
   for ($attempt = 1; $attempt -le 5; $attempt++) {
-    try { Move-Item -LiteralPath $From -Destination $To -ErrorAction Stop; return }
+    try {
+      # A rename either happens or it does not. Move-Item on a folder with a file in use
+      # moves what it can and stops halfway, splitting the build (measured on Windows 11).
+      if (Test-Path -LiteralPath $To) { throw "Cannot rename to $To because it already exists." }
+      Rename-Item -LiteralPath $From -NewName (Split-Path -Leaf $To) -ErrorAction Stop
+      return
+    }
     catch {
       Write-UpdateLog ("app directory move attempt $attempt failed: " + $_.Exception.Message)
       if ($attempt -eq 5) { throw }

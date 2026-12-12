@@ -25,7 +25,8 @@ param(
   [int]$WaitForProcessId,
   [switch]$Relaunch,
   [string]$RecoveryAumid,
-  [switch]$Remove
+  [switch]$Remove,
+  [int]$LockWaitSeconds = 30
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -48,20 +49,24 @@ function Stop-StagedOrbit {
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 }
 
-# Move-Item into a folder that exists would nest the source inside it instead of failing.
-function Move-Folder([string]$From, [string]$To) {
-  if (Test-Path -LiteralPath $To) { throw "Cannot move to $To because it already exists." }
-  Move-Item -LiteralPath $From -Destination $To -ErrorAction Stop
+# Rename-Item renames the folder itself, so it either happens or it does not. Move-Item
+# is not used for a build in use: it falls back to moving the contents one by one and
+# stops at the first file that is open, leaving the build split in two (measured on
+# Windows 11, PowerShell 5.1). The registered package folder itself cannot be renamed
+# at all, which is why only its "app" subfolder is swapped.
+function Rename-Folder([string]$From, [string]$NewName) {
+  $target = Join-Path (Split-Path -Parent $From) $NewName
+  if (Test-Path -LiteralPath $target) { throw "Cannot rename to $NewName because it already exists." }
+  Rename-Item -LiteralPath $From -NewName $NewName -ErrorAction Stop
 }
 
-# Renaming a folder fails while any file in it is open, so either the whole folder moves
-# or nothing does: a build in use is never half deleted. With -StopLauncher a launcher
-# that Xbox Mode brought back in the meantime is stopped again before each attempt.
-function Move-FolderWithRetry([string]$From, [string]$To, [switch]$StopLauncher) {
+# With -StopLauncher a launcher that Xbox Mode brought back in the meantime is stopped
+# again before each attempt.
+function Rename-FolderWithRetry([string]$From, [string]$NewName, [switch]$StopLauncher) {
   $attempts = 10
   for ($attempt = 1; $attempt -le $attempts; $attempt++) {
     if ($StopLauncher) { Stop-StagedOrbit }
-    try { Move-Folder $From $To; return }
+    try { Rename-Folder $From $NewName; return }
     catch {
       if ($attempt -eq $attempts) { throw }
       Write-Step "The folder is still in use (attempt $attempt): $($_.Exception.Message)"
@@ -79,11 +84,6 @@ function Test-CompleteApp([string]$App) {
   return @(Get-ChildItem -LiteralPath $locales -Filter '*.pak' -File -ErrorAction SilentlyContinue).Count -gt 0
 }
 
-function Test-CompleteBuild([string]$Root) {
-  if (!(Test-Path -LiteralPath (Join-Path $Root 'AppxManifest.xml') -PathType Leaf)) { return $false }
-  return (Test-CompleteApp (Join-Path $Root 'app'))
-}
-
 # Every file of the installed build must be in the copy with the same size.
 function Assert-SameFiles([string]$From, [string]$To) {
   $base = [System.IO.Path]::GetFullPath($From).TrimEnd('\', '/')
@@ -96,35 +96,83 @@ function Assert-SameFiles([string]$From, [string]$To) {
   }
 }
 
-# Folders this script set aside: "<stage>.retired-<32 hex>" (the build before a swap) and
-# "<stage>.failed-<32 hex>" (a build that could not be registered). Anything else next to
-# the stage belongs to someone else and is never touched.
-function Get-StageLeftovers([string]$Kind) {
-  $parent = Split-Path -Parent $Stage
-  if (!(Test-Path -LiteralPath $parent)) { return @() }
-  $pattern = '^' + [regex]::Escape((Split-Path -Leaf $Stage)) + '\.' + $Kind + '-[0-9a-f]{32}$'
-  return @(Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue |
+# Folders this script set aside inside the stage: "app.retired-<32 hex>" (the build before
+# a swap) and "app.failed-<32 hex>" (a build that could not be registered). Anything else
+# belongs to someone else (the in-app updater keeps its own "app.previous") and is never touched.
+function Get-AppLeftovers([string]$Kind) {
+  if (!(Test-Path -LiteralPath $Stage -PathType Container)) { return @() }
+  $pattern = '^app\.' + $Kind + '-[0-9a-f]{32}$'
+  return @(Get-ChildItem -LiteralPath $Stage -Directory -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -match $pattern } |
     Sort-Object LastWriteTimeUtc -Descending)
 }
 
-# A run that failed and could not put the previous build back left it under a retired
-# name. It is the only good copy, so it returns to its place before anything else happens.
-function Restore-InterruptedStage {
-  if (Test-CompleteBuild $Stage) { return }
-  $candidate = Get-StageLeftovers 'retired' | Where-Object { Test-CompleteBuild $_.FullName } | Select-Object -First 1
-  if (!$candidate) { return }
-  if (Test-Path -LiteralPath $Stage) {
-    Move-FolderWithRetry $Stage ("$Stage.failed-" + [guid]::NewGuid().ToString('N')) -StopLauncher
+# The journal of a swap that has not been confirmed yet. It names the folder that holds
+# the previous build, keeps the previous manifest and remembers whether this device had a
+# registration, so a later run can finish or undo the work without guessing from leftovers.
+function Get-PendingPath { return (Join-Path $Stage 'registration-pending.json') }
+
+function Get-PendingOperation {
+  $path = Get-PendingPath
+  if (!(Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+  try { $pending = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return $null }
+  if (!$pending) { return $null }
+  foreach ($name in 'package', 'retired', 'manifest', 'wasRegistered') {
+    if ($null -eq $pending.PSObject.Properties[$name]) { return $null }
   }
-  Move-FolderWithRetry $candidate.FullName $Stage
-  Write-Step "Recovered the previous Xbox Mode build from $($candidate.Name)."
+  if ("$($pending.package)" -ne $packageName) { return $null }
+  if ("$($pending.retired)" -and "$($pending.retired)" -notmatch '^app\.retired-[0-9a-f]{32}$') { return $null }
+  return $pending
 }
 
-# Only while a complete build is in place: until then a leftover may be the only good copy.
-function Remove-StageLeftovers {
-  if (!(Test-CompleteBuild $Stage)) { return }
-  foreach ($folder in @(Get-StageLeftovers 'retired') + @(Get-StageLeftovers 'failed')) {
+function Set-PendingOperation([string]$Retired, [string]$Manifest, [bool]$WasRegistered) {
+  $pending = [ordered]@{ schemaVersion = 1; package = $packageName; retired = $Retired; manifest = $Manifest; wasRegistered = $WasRegistered }
+  $pending | ConvertTo-Json | Set-Content -LiteralPath (Get-PendingPath) -Encoding UTF8
+}
+
+function Clear-PendingOperation {
+  $path = Get-PendingPath
+  if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force }
+}
+
+function Test-RegisteredHere {
+  $current = @(Get-AppxPackage -Name $packageName)
+  if ($current.Count -ne 1 -or !$current[0].InstallLocation) { return $false }
+  return [System.IO.Path]::GetFullPath("$($current[0].InstallLocation)").TrimEnd('\', '/') -eq [System.IO.Path]::GetFullPath($Stage).TrimEnd('\', '/')
+}
+
+# An earlier run that could not finish left its journal. The build it set aside is the
+# one named there, never one picked by date or by looks, and it returns to its place
+# together with its manifest before anything else happens.
+function Restore-InterruptedApp {
+  $pending = Get-PendingOperation
+  if (!$pending) { return }
+  if ("$($pending.retired)") {
+    $retiredPath = Join-Path $Stage "$($pending.retired)"
+    if ((Test-Path -LiteralPath $retiredPath -PathType Container) -and (Test-CompleteApp $retiredPath)) {
+      $app = Join-Path $Stage 'app'
+      if (Test-Path -LiteralPath $app) { Rename-FolderWithRetry $app ('app.failed-' + [guid]::NewGuid().ToString('N')) -StopLauncher }
+      Rename-FolderWithRetry $retiredPath 'app'
+      if ("$($pending.manifest)") {
+        [System.IO.File]::WriteAllText((Join-Path $Stage 'AppxManifest.xml'), "$($pending.manifest)", [System.Text.UTF8Encoding]::new($false))
+      }
+      Write-Step "Recovered the previous Xbox Mode build from $($pending.retired)."
+    }
+  }
+  # Files and registration agree again: nothing is pending. Without a registration the
+  # journal stays, as the note that this device had one and it still has to be repaired.
+  if (Test-RegisteredHere) { Clear-PendingOperation }
+  elseif ($pending.wasRegistered -eq $true) { Set-PendingOperation '' "$($pending.manifest)" $true }
+  else { Clear-PendingOperation }
+}
+
+# Set-aside folders are only removed when no operation is pending and a complete build is
+# in place; until then one of them may be the only good copy.
+function Remove-AppLeftovers {
+  if (Get-PendingOperation) { return }
+  if (Test-Path -LiteralPath (Get-PendingPath)) { return }
+  if (!(Test-CompleteApp (Join-Path $Stage 'app'))) { return }
+  foreach ($folder in @(Get-AppLeftovers 'retired') + @(Get-AppLeftovers 'failed')) {
     try { Remove-Item -LiteralPath $folder.FullName -Recurse -Force -ErrorAction Stop }
     catch { Write-Step "Leftover $($folder.Name) could not be removed yet: $($_.Exception.Message)" }
   }
@@ -191,13 +239,20 @@ function New-LauncherManifest([string]$ManifestTemplate, [string]$LauncherExe,
 }
 
 $refreshHandled = $false
+# One run at a time, whatever its mode: two runs working on the same folders and the same
+# registration would undo each other. The installer waits for a run that is finishing.
+$lock = New-Object System.Threading.Mutex($false, 'MT3KLauncherXboxModeRegistration')
+$lockHeld = $false
 try {
+  try { $lockHeld = $lock.WaitOne([Math]::Max(0, $LockWaitSeconds) * 1000) } catch [System.Threading.AbandonedMutexException] { $lockHeld = $true }
+  if (!$lockHeld) { throw 'Another MT3K Launcher registration is still running.' }
   $existing = @(Get-AppxPackage -Name $packageName)
-  # A registration that an earlier failed run lost is repaired by the next install: the
-  # staged copy and its marker (or a set-aside build) show that this device had one.
-  $lostRegistration = $OnlyIfRegistered -and !$RefreshManifestOnly -and !$Remove -and $existing.Count -eq 0 -and (
-    (Test-Path -LiteralPath (Join-Path (Join-Path $Stage 'Public') 'registration.json') -PathType Leaf) -or
-    @(Get-StageLeftovers 'retired').Count -gt 0)
+  # Only the journal of an unfinished swap says that this device had a registration and
+  # lost it. A device that never registered, or that removed its registration on purpose
+  # (-Remove deletes the stage and the journal with it), is not registered silently.
+  $pendingRepair = Get-PendingOperation
+  $lostRegistration = $OnlyIfRegistered -and !$RefreshManifestOnly -and !$Remove -and $existing.Count -eq 0 -and
+    $pendingRepair -and ($pendingRepair.wasRegistered -eq $true)
   if ($lostRegistration) { Write-Step 'The Xbox Mode registration is missing; registering it again.' }
   if (($OnlyIfRegistered -or $RefreshManifestOnly) -and !$Remove -and $existing.Count -eq 0 -and !$lostRegistration) {
     Write-Step 'MT3K Launcher is not registered for Xbox Mode; nothing to refresh.'
@@ -291,96 +346,141 @@ try {
     exit 0
   }
 
-  # One registration at a time: two runs sharing the same work folders would destroy each other's copy.
-  $lock = New-Object System.Threading.Mutex($false, 'MT3KLauncherXboxModeRegistration')
-  $lockHeld = $false
-  try { $lockHeld = $lock.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $lockHeld = $true }
-  if (!$lockHeld) { $lock.Dispose(); throw 'Another MT3K Launcher registration is still running.' }
+  Restore-InterruptedApp
+  Remove-AppLeftovers
+  $pendingBefore = Get-PendingOperation
+  $wasRegistered = $existing.Count -gt 0 -or ($pendingBefore -and $pendingBefore.wasRegistered -eq $true)
+
+  # The new build is copied into the stage under another name. Until that copy is
+  # complete and the swap succeeds, the "app" folder Xbox Mode starts stays as it was.
+  $app = Join-Path $Stage 'app'
+  $incoming = Join-Path $Stage 'app.incoming'
+  $retiredName = 'app.retired-' + [guid]::NewGuid().ToString('N')
+  $manifestPath = Join-Path $Stage 'AppxManifest.xml'
+  New-Item -ItemType Directory -Force -Path $Stage | Out-Null
+  if (Test-Path -LiteralPath $incoming) { Remove-Item -LiteralPath $incoming -Recurse -Force }
+  Write-Step "Staging $Source into $Stage"
+  $hadApp = $false
+  $originalManifest = ''
   try {
-    Restore-InterruptedStage
-    Remove-StageLeftovers
+    New-Item -ItemType Directory -Force -Path $incoming | Out-Null
+    Copy-Item -Path (Join-Path $Source '*') -Destination $incoming -Recurse -Force
+    Assert-SameFiles $Source $incoming
+    if (!(Test-CompleteApp $incoming)) { throw 'The staged copy is incomplete.' }
+    $manifest = New-LauncherManifest $manifestTemplate $launcherExe $packageVersion
+    if (Test-Path -LiteralPath $manifestPath -PathType Leaf) { $originalManifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 }
 
-    # The new build is prepared next to the live one. Until it is complete and the swap
-    # succeeds, the copy Xbox Mode starts stays exactly as it was.
-    $incoming = "$Stage.incoming"
-    $retired = "$Stage.retired-" + [guid]::NewGuid().ToString('N')
-    if (Test-Path -LiteralPath $incoming) { Remove-Item -LiteralPath $incoming -Recurse -Force }
-    Write-Step "Staging $Source into $Stage"
-    $hadStage = $false
-    try {
-      foreach ($dir in 'app', 'assets', 'Public') { New-Item -ItemType Directory -Force -Path (Join-Path $incoming $dir) | Out-Null }
-      Copy-Item -Path (Join-Path $Source '*') -Destination (Join-Path $incoming 'app') -Recurse -Force
-      Copy-Item -Path (Join-Path $logos '*') -Destination (Join-Path $incoming 'assets') -Recurse -Force
-      Copy-Item -LiteralPath $capability -Destination (Join-Path $incoming 'CustomCapability.SCCD') -Force
-
-      $manifest = New-LauncherManifest $manifestTemplate $launcherExe $packageVersion
-      $manifest.Save((Join-Path $incoming 'AppxManifest.xml'))
-
-      # product is a protocol discriminator checked by Install/Verify-OrbitXboxPackage;
-      # applicationId is the persistent AUMID. Neither is display copy.
-      $registration = [ordered]@{ schemaVersion = 1; product = 'ORBIT'; role = 'gaming-home'; applicationId = 'ORBIT'; version = $packageVersion; channel = 'stable' }
-      $registration | ConvertTo-Json | Set-Content -LiteralPath (Join-Path (Join-Path $incoming 'Public') 'registration.json') -Encoding UTF8
-      Assert-SameFiles $Source (Join-Path $incoming 'app')
-      if (!(Test-CompleteBuild $incoming)) { throw 'The staged copy is incomplete.' }
-
-      $hadStage = Test-Path -LiteralPath $Stage
-      if ($hadStage) { Move-FolderWithRetry $Stage $retired -StopLauncher }
-      try { Move-FolderWithRetry $incoming $Stage }
+    $hadApp = Test-Path -LiteralPath $app
+    if ($hadApp) {
+      # From here until the result is confirmed, the journal says where the previous build is.
+      Set-PendingOperation $retiredName $originalManifest $wasRegistered
+      try { Rename-FolderWithRetry $app $retiredName -StopLauncher }
       catch {
-        # The live folder is free at this point; the previous build goes straight back.
-        if ($hadStage) { Move-FolderWithRetry $retired $Stage }
+        # Nothing moved. The journal goes back to what it said before this run.
+        if ($pendingBefore) { Set-PendingOperation '' "$($pendingBefore.manifest)" ($pendingBefore.wasRegistered -eq $true) } else { Clear-PendingOperation }
         throw
       }
-    } catch {
-      if (Test-Path -LiteralPath $incoming) { Remove-Item -LiteralPath $incoming -Recurse -Force -ErrorAction SilentlyContinue }
+    } elseif ($wasRegistered) {
+      Set-PendingOperation '' $originalManifest $true
+    }
+    try { Rename-FolderWithRetry $incoming 'app' }
+    catch {
+      # Nothing holds the previous build at this point; it goes straight back. If even
+      # that fails, the journal still names it for the next run.
+      if ($hadApp) {
+        Rename-FolderWithRetry (Join-Path $Stage $retiredName) 'app'
+        if ($pendingBefore) { Set-PendingOperation '' "$($pendingBefore.manifest)" ($pendingBefore.wasRegistered -eq $true) } else { Clear-PendingOperation }
+      }
       throw
     }
-
-    # A registration that lives in another folder can only be restored from its own manifest.
-    $previousManifest = $null
-    if ($existing.Count -gt 0 -and $existing[0].InstallLocation) {
-      $candidateManifest = Join-Path $existing[0].InstallLocation 'AppxManifest.xml'
-      $sameFolder = [System.IO.Path]::GetFullPath($existing[0].InstallLocation).TrimEnd('\', '/') -eq [System.IO.Path]::GetFullPath($Stage).TrimEnd('\', '/')
-      if (!$sameFolder -and (Test-Path -LiteralPath $candidateManifest -PathType Leaf)) { $previousManifest = $candidateManifest }
-    }
-    try {
-      foreach ($pkg in $existing) {
-        Write-Step "Removing previous registration $($pkg.PackageFullName)"
-        Remove-AppxPackage -Package $pkg.PackageFullName
-      }
-      Write-Step "Registering $packageName $packageVersion"
-      Add-AppxPackage -Register (Join-Path $Stage 'AppxManifest.xml')
-      $registeredNow = @(Get-AppxPackage -Name $packageName)
-      if ($registeredNow.Count -ne 1) { throw 'Windows did not report the registration.' }
-      $registered = $registeredNow[0]
-      $registeredFolder = [System.IO.Path]::GetFullPath("$($registered.InstallLocation)").TrimEnd('\', '/')
-      if ($registeredFolder -ne [System.IO.Path]::GetFullPath($Stage).TrimEnd('\', '/')) { throw "Windows registered $registeredFolder instead of $Stage." }
-      if ("$($registered.Version)" -ne $packageVersion) { throw "Windows registered version $($registered.Version) instead of $packageVersion." }
-    } catch {
-      $registrationError = $_
-      # Put the build that worked back, and register it again when it had been registered.
-      try {
-        foreach ($pkg in @(Get-AppxPackage -Name $packageName)) { Remove-AppxPackage -Package $pkg.PackageFullName }
-        $restoreManifest = $previousManifest
-        if ($hadStage) {
-          Move-FolderWithRetry $Stage ("$Stage.failed-" + [guid]::NewGuid().ToString('N')) -StopLauncher
-          Move-FolderWithRetry $retired $Stage
-          $restoreManifest = Join-Path $Stage 'AppxManifest.xml'
-          Write-Step 'The previous Xbox Mode build was put back.'
-        }
-        if ($existing.Count -gt 0 -and $restoreManifest -and (Test-Path -LiteralPath $restoreManifest -PathType Leaf)) {
-          Add-AppxPackage -Register $restoreManifest
-          Write-Step 'The previous Xbox Mode build is registered again.'
-        }
-        Remove-StageLeftovers
-      } catch { Write-Step "The previous build could not be restored: $($_.Exception.Message)" }
-      throw $registrationError
-    }
-    Remove-StageLeftovers
-  } finally {
-    $lock.ReleaseMutex()
-    $lock.Dispose()
+  } catch {
+    if (Test-Path -LiteralPath $incoming) { Remove-Item -LiteralPath $incoming -Recurse -Force -ErrorAction SilentlyContinue }
+    throw
   }
+
+  # A registration that lives in another folder can only be restored from its own manifest.
+  $previousManifest = $null
+  $previousFullName = $null
+  if ($existing.Count -gt 0) {
+    $previousFullName = "$($existing[0].PackageFullName)"
+    if ($existing[0].InstallLocation) {
+      $candidateManifest = Join-Path $existing[0].InstallLocation 'AppxManifest.xml'
+      $sameFolder = [System.IO.Path]::GetFullPath("$($existing[0].InstallLocation)").TrimEnd('\', '/') -eq [System.IO.Path]::GetFullPath($Stage).TrimEnd('\', '/')
+      if (!$sameFolder) {
+        if (Test-Path -LiteralPath $candidateManifest -PathType Leaf) { $previousManifest = $candidateManifest }
+        else { Write-Step "The registration in $($existing[0].InstallLocation) has no manifest; it cannot be restored if the new one is refused." }
+      }
+    }
+  }
+  try {
+    foreach ($dir in 'assets', 'Public') { New-Item -ItemType Directory -Force -Path (Join-Path $Stage $dir) | Out-Null }
+    Copy-Item -Path (Join-Path $logos '*') -Destination (Join-Path $Stage 'assets') -Recurse -Force
+    Copy-Item -LiteralPath $capability -Destination (Join-Path $Stage 'CustomCapability.SCCD') -Force
+    $manifest.Save($manifestPath)
+
+    # product is a protocol discriminator checked by Install/Verify-OrbitXboxPackage;
+    # applicationId is the persistent AUMID. Neither is display copy.
+    $registration = [ordered]@{ schemaVersion = 1; product = 'ORBIT'; role = 'gaming-home'; applicationId = 'ORBIT'; version = $packageVersion; channel = 'stable' }
+    $registration | ConvertTo-Json | Set-Content -LiteralPath (Join-Path (Join-Path $Stage 'Public') 'registration.json') -Encoding UTF8
+
+    foreach ($pkg in $existing) {
+      Write-Step "Removing previous registration $($pkg.PackageFullName)"
+      Remove-AppxPackage -Package $pkg.PackageFullName
+    }
+    Write-Step "Registering $packageName $packageVersion"
+    Add-AppxPackage -Register $manifestPath
+    $registeredNow = @(Get-AppxPackage -Name $packageName)
+    if ($registeredNow.Count -ne 1) { throw 'Windows did not report the registration.' }
+    $registered = $registeredNow[0]
+    $registeredFolder = [System.IO.Path]::GetFullPath("$($registered.InstallLocation)").TrimEnd('\', '/')
+    if ($registeredFolder -ne [System.IO.Path]::GetFullPath($Stage).TrimEnd('\', '/')) { throw "Windows registered $registeredFolder instead of $Stage." }
+    if ("$($registered.Version)" -ne $packageVersion) { throw "Windows registered version $($registered.Version) instead of $packageVersion." }
+  } catch {
+    $registrationError = $_
+    # Undo in three independent steps, so that a failure in one does not skip the others:
+    # the registration that was refused, the files, and the registration that worked.
+    $previousStillRegistered = $false
+    try {
+      $current = @(Get-AppxPackage -Name $packageName)
+      $previousStillRegistered = $previousFullName -and $current.Count -eq 1 -and "$($current[0].PackageFullName)" -eq $previousFullName
+      if (!$previousStillRegistered) {
+        foreach ($pkg in $current) { Remove-AppxPackage -Package $pkg.PackageFullName }
+      }
+    } catch { Write-Step "The refused registration could not be removed: $($_.Exception.Message)" }
+
+    $filesRestored = !$hadApp
+    if ($hadApp) {
+      try {
+        Rename-FolderWithRetry $app ('app.failed-' + [guid]::NewGuid().ToString('N')) -StopLauncher
+        Rename-FolderWithRetry (Join-Path $Stage $retiredName) 'app'
+        if ($originalManifest) { [System.IO.File]::WriteAllText($manifestPath, $originalManifest, [System.Text.UTF8Encoding]::new($false)) }
+        $filesRestored = $true
+        Write-Step 'The previous Xbox Mode build was put back.'
+      } catch { Write-Step "The previous build could not be put back; it stays in $retiredName for the next run: $($_.Exception.Message)" }
+    }
+
+    # The registration goes back to where it was: its own folder when it lived elsewhere.
+    $restoreManifest = if ($previousManifest) { $previousManifest } elseif ($hadApp -and $filesRestored -and $originalManifest) { $manifestPath } else { $null }
+    $registrationRestored = $previousStillRegistered -or $existing.Count -eq 0
+    if (!$registrationRestored -and $restoreManifest -and (Test-Path -LiteralPath $restoreManifest -PathType Leaf)) {
+      try {
+        Add-AppxPackage -Register $restoreManifest
+        $registrationRestored = @(Get-AppxPackage -Name $packageName).Count -eq 1
+        if ($registrationRestored) { Write-Step 'The previous Xbox Mode build is registered again.' }
+      } catch { Write-Step "The previous build could not be registered again: $($_.Exception.Message)" }
+    }
+
+    if ($filesRestored -and $registrationRestored -and !($wasRegistered -and $existing.Count -eq 0)) {
+      Clear-PendingOperation
+      Remove-AppLeftovers
+    } elseif ($filesRestored) {
+      # The files are back but the registration is not: the next install repairs it.
+      Set-PendingOperation '' $originalManifest $true
+    }
+    throw $registrationError
+  }
+  Clear-PendingOperation
+  Remove-AppLeftovers
   Write-Step "Registered $($registered.PackageFullName) at $($registered.InstallLocation)"
   Write-Step 'Done. Open Settings > Gaming > Xbox mode > Choose home app and pick MT3K Launcher.'
   exit 0
@@ -397,4 +497,8 @@ try {
   }
   Write-Step "Failed: $($_.Exception.Message)"
   exit 1
+} finally {
+  # Runs on every way out, "exit" included.
+  if ($lockHeld) { $lock.ReleaseMutex() }
+  $lock.Dispose()
 }
