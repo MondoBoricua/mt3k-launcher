@@ -278,8 +278,10 @@ async function publishWithoutReplacing(
  * is written next to its destination under a fresh name that is not runnable,
  * the closed file is compared with the size and SHA-256 GitHub publishes for
  * the asset, and only then does it get its real name. A failed, cancelled or
- * tampered download never leaves a runnable file behind, and nothing that was
- * already in the folder is written, replaced or removed.
+ * tampered download never leaves a runnable file behind, and no file of the
+ * folder is written or replaced. The only files ever removed are staged
+ * downloads with this exact generated name: the one this call created, and
+ * ones abandoned more than a day ago.
  */
 export async function downloadVerifiedInstaller(
   request: InstallerDownloadRequest

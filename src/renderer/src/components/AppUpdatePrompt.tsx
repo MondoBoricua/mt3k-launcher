@@ -14,7 +14,7 @@ import {
 import { installerFailureKey, useAppUpdateStore } from '@renderer/state/appUpdateStore'
 import { useBackHandler } from '@renderer/hooks/useBackHandler'
 import { useT } from '@renderer/i18n/useT'
-import { focusElement } from '@renderer/lib/spatialNavigation'
+import { focusElement, isElementWithinActiveFocusScope } from '@renderer/lib/spatialNavigation'
 
 const CHOICE_CLASS =
   'flex w-full items-center gap-3.5 rounded-2xl border px-4 py-3 text-left transition-colors disabled:opacity-55'
@@ -55,7 +55,11 @@ export function AppUpdatePrompt(): JSX.Element | null {
   useEffect(() => {
     const previousFocus = document.activeElement as HTMLElement | null
     return () => {
-      if (previousFocus?.isConnected) requestAnimationFrame(() => focusElement(previousFocus))
+      requestAnimationFrame(() => {
+        if (previousFocus?.isConnected && isElementWithinActiveFocusScope(previousFocus)) {
+          focusElement(previousFocus)
+        }
+      })
     }
   }, [])
 
@@ -69,7 +73,11 @@ export function AppUpdatePrompt(): JSX.Element | null {
         active instanceof HTMLElement &&
         dialogRef.current?.contains(active) === true &&
         !active.matches(':disabled')
-      if (!focusIsUsable) focusElement(preferredAction(), { ensureVisible: false })
+      const target = preferredAction()
+      // Another dialog opened on top owns the controller; this prompt does not pull it back.
+      if (!focusIsUsable && target && isElementWithinActiveFocusScope(target)) {
+        focusElement(target, { ensureVisible: false })
+      }
     })
     return () => cancelAnimationFrame(frame)
     // preferredAction only reads the three values below and refs.
