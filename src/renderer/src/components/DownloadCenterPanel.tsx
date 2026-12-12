@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import {
   ArrowDownToLine,
@@ -144,6 +144,7 @@ export function DownloadCenterPanel(): JSX.Element {
   const closeRef = useRef<HTMLButtonElement>(null)
   const infoTriggerRef = useRef<HTMLButtonElement>(null)
   const infoCloseRef = useRef<HTMLButtonElement>(null)
+  const controlGeneration = useRef(0)
   const [busyAction, setBusyAction] = useState<LauncherDownloadControlAction | null>(null)
   const [controlError, setControlError] = useState(false)
   const [confirmCancel, setConfirmCancel] = useState(false)
@@ -179,7 +180,8 @@ export function DownloadCenterPanel(): JSX.Element {
       closeRef.current
   })
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    controlGeneration.current++
     setBusyAction(null)
     setControlError(false)
     setConfirmCancel(false)
@@ -210,16 +212,18 @@ export function DownloadCenterPanel(): JSX.Element {
       setConfirmCancel(true)
       return
     }
+    const request = ++controlGeneration.current
     setBusyAction(action)
     setControlError(false)
     try {
       const result = await window.api.downloads.control(selected.id, action)
+      if (request !== controlGeneration.current) return
       if (result.state === 'unsupported') setControlError(true)
       if (action === 'cancel') setConfirmCancel(false)
     } catch {
-      setControlError(true)
+      if (request === controlGeneration.current) setControlError(true)
     } finally {
-      setBusyAction(null)
+      if (request === controlGeneration.current) setBusyAction(null)
     }
   }
 

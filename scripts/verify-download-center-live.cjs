@@ -23,6 +23,7 @@ import { triggerBack } from '@renderer/lib/backHandlerStack'
 
 const errors = []
 let downloadGets = 0
+const pendingControls = []
 window.addEventListener('error', (event) => errors.push(event.message))
 window.addEventListener('unhandledrejection', (event) => errors.push(String(event.reason)))
 
@@ -56,7 +57,7 @@ function api(parts = []) {
         downloadGets += 1
         return Promise.resolve({ ...snapshot, checkedAt: Date.now() })
       }
-      if (name === 'downloads.control') return Promise.resolve({ state: 'accepted' })
+      if (name === 'downloads.control') return new Promise(resolve => pendingControls.push(resolve))
       if (name === 'image.resolve') return Promise.resolve(null)
       if (parts.at(-1).startsWith('on')) return () => {}
       errors.push('Unexpected API call: ' + name + ' ' + JSON.stringify(args))
@@ -83,6 +84,14 @@ window.downloadCenterQA = {
   errors,
   back: triggerBack,
   moveFocus,
+  finishControl: state => pendingControls.shift()({ state }),
+  selectOther: () => {
+    const other = { ...activity, id: 'xbox:other', title: 'Other download' }
+    useDownloadStore.setState({
+      snapshot: { ...snapshot, activities: [activity, other] },
+      selectedActivityId: other.id
+    })
+  },
   getCalls: () => downloadGets,
   setPresentation: (language, density, theme) => {
     usePreferencesStore.setState({ language })
@@ -152,6 +161,21 @@ async function main() {
     /Pausieren/u,
     'The primary Xbox action receives initial focus'
   )
+
+  const pause = 'document.querySelector("[data-download-primary-action=true]")'
+  await js(pause + '.click()')
+  await settle()
+  await js('downloadCenterQA.selectOther()')
+  await settle()
+  await js(pause + '.click()')
+  await settle()
+  await js('downloadCenterQA.finishControl("unsupported")')
+  await settle()
+  assert.equal(await js(pause + '.disabled'), true, 'Late result must not unlock another pending download')
+  assert.equal(await js('Boolean(document.querySelector("[role=alert]"))'), false, 'Do not report another download’s error')
+  await js('downloadCenterQA.finishControl("accepted")')
+  await settle()
+  assert.equal(await js(pause + '.disabled'), false, 'The current result unlocks the action')
 
   await js('document.querySelector("[aria-controls=download-center-info-panel]").click()')
   await settle()
