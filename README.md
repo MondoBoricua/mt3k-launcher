@@ -68,7 +68,7 @@ Requisitos: Windows 11 x64. Mando recomendado, teclado y ratón soportados.
 
 - **Sin firma de código.** Las actualizaciones se verifican con el SHA-256 que GitHub publica para cada archivo.
 - **Discord incluido.** Amigos, presencia, mensajes y servidores funcionan con la cuenta de Discord de cada usuario. El Social SDK es un componente cerrado de Discord: no está en este repositorio y el build oficial lo agrega al compilar.
-- **Funciones Plus.** En ORBIT, Plus es una membresía de pago. MT3K Launcher las activa en local, sin contactar Patreon, Gumroad ni ningún servidor, así que no hay pestaña de Plus ni nada que activar.
+- **Funciones Plus.** MT3K Launcher las activa en local, sin cuenta ni pago. En **Ajustes > Plus** puedes ver las funciones incluidas y, si quieres, [apoyar a MT3K en Patreon](https://www.patreon.com/MT3K).
 
 ## Xbox Mode (experimental)
 
@@ -152,4 +152,4 @@ MT3K Launcher es software libre bajo la [GNU GPL v3](LICENSE), con la [excepció
 
 ---
 
-**English.** MT3K Launcher is a controller-first game launcher for Windows, developed and maintained by MT3K. It started as a fork of ORBIT 0.1.4 (© 2026 Luis Garcia, GPL-3.0) and has continued independently since ORBIT's public repository disappeared in September 2026; it is not affiliated with ORBIT or its author. It adds ultrawide / 32:9 Home support, Steam removable-drive fixes, Steam metadata search, locally unlocked Plus features, in-app updates verified against GitHub's SHA-256 digests, and an experimental Xbox Mode registration through Windows Developer Mode that the installer offers. Updating from the MT3K Edition keeps your library, settings and Xbox Mode registration. GPL-3.0; the proprietary Discord Social SDK is added at build time and is not part of this repository. See [CHANGELOG.md](CHANGELOG.md).
+**English.** MT3K Launcher is a controller-first game launcher for Windows, developed and maintained by MT3K. It started as a fork of ORBIT 0.1.4 and has continued independently since ORBIT's public repository disappeared in September 2026; it is not affiliated with ORBIT or its author. It adds ultrawide / 32:9 Home support, Steam removable-drive fixes, Steam metadata search, locally unlocked Plus features, in-app updates verified against GitHub's SHA-256 digests, and an experimental Xbox Mode registration through Windows Developer Mode that the installer offers. Updating from the MT3K Edition keeps your library, settings and Xbox Mode registration. GPL-3.0; the proprietary Discord Social SDK is added at build time and is not part of this repository. See [CHANGELOG.md](CHANGELOG.md).

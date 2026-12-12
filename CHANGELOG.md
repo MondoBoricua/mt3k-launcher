@@ -2,6 +2,20 @@
 
 MT3K Launcher lo desarrolla y mantiene MT3K. Empezó como la MT3K Edition, un fork de ORBIT 0.1.4. Las versiones mantienen el formato `X.Y.Z-mt3k.N` para que las actualizaciones dentro de la app sigan funcionando.
 
+## 0.1.4-mt3k.27
+
+Base: ORBIT 0.1.4 con los cambios de 0.1.4-mt3k.26.
+
+### Novedades
+
+- **Plus y Patreon.** En *Ajustes > Plus* puedes consultar las funciones incluidas y apoyar a MT3K en Patreon. El apoyo es opcional. No necesitas una cuenta ni una licencia para usar Plus.
+- **Licencia y avisos.** En *Ajustes > Sistema > Acerca de* puedes abrir con el mando la licencia GPL v3 y los avisos de terceros. Si Windows no puede abrir un archivo, verás un aviso.
+
+### Arreglos
+
+- **Inicio de Plus.** Si falla la primera consulta de acceso, ya no aparecen opciones de compra.
+- **Notas de actualización.** Se conservan los comodines de los nombres de archivo y se muestran correctamente los enlaces que llevan paréntesis.
+
 ## 0.1.4-mt3k.26
 
 Base: ORBIT 0.1.4 con los cambios de 0.1.4-mt3k.25.
