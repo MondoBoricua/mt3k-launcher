@@ -211,6 +211,10 @@ try {
   if (!$failed -or !(Test-Path (Join-Path $AppDir 'new.txt')) -or !(Test-Path (Join-Path $previous 'old.txt'))) { throw 'Exhausted rollback damaged a build' }
   if ($script -notmatch 'try \{ Restore-PreviousApp \}' -or $script -notmatch 'rollback failed; retained app.previous') { throw 'Rollback errors are not caught/logged by updater' }
   if ($script -notmatch '\$originalManifest = Get-Content[^\r\n]+-Encoding UTF8') { throw 'Manifest snapshot encoding missing' }
+  # A folder with a file in use is moved piece by piece by Move-Item; the updater must only rename.
+  $updaterCode = @($script -split '\r?\n' | Where-Object { $_ -notmatch '^\s*#' }) -join ' '
+  if ($updaterCode -cmatch '(?<![A-Za-z])Move-Item') { throw 'The updater moves a build with Move-Item' }
+  if ($script -notmatch '\[System\.IO\.Directory\]::Move\(\$newRoot, \$AppDir\)') { throw 'The updater does not promote the new build with a single rename' }
 } finally {
   Remove-Item Function:Move-Item, Function:Rename-Item, Function:Start-Sleep, Function:Get-AppxPackage, Function:Add-AppxPackage, Function:Write-UpdateLog
   Remove-Item $rollbackFixture -Recurse -Force
@@ -286,6 +290,7 @@ try {
       Packages = 1; Version = '0.1.4.24'; Location = $swapStage; Removed = 0; Registered = @(); FailRegister = 0
       FailRenames = @{ app = 0; incoming = 0; retired = 0 }; Renames = @{ app = 0; incoming = 0; retired = 0 }
       Stops = 0; FailCopy = $false; SkipCopy = $null; FailLeftoverRemoval = $false; LieAbout = $null; FailRemove = 0
+      FailStageRemoval = $false; FailJournalRemoval = $false
     }
     foreach ($key in $With.Keys) { $global:mt3kSwap[$key] = $With[$key] }
   }
@@ -306,8 +311,8 @@ try {
     if ($global:mt3kSwap.FailRemove -gt 0) { $global:mt3kSwap.FailRemove--; throw 'Simulated removal error' }
     $global:mt3kSwap.Removed++; $global:mt3kSwap.Packages = 0
   }
-  function Set-Journal([string]$Retired, [bool]$WasRegistered) {
-    [ordered]@{ schemaVersion = 1; package = 'MT3K.OrbitGamingHome'; retired = $Retired; manifest = $oldManifest; wasRegistered = $WasRegistered } |
+  function Set-Journal([string]$Retired, [bool]$WasRegistered, [string]$Target = '0.1.4.25') {
+    [ordered]@{ schemaVersion = 1; package = 'MT3K.OrbitGamingHome'; retired = $Retired; manifest = $oldManifest; wasRegistered = $WasRegistered; target = $Target } |
       ConvertTo-Json | Set-Content (Join-Path $swapStage 'registration-pending.json')
   }
   function Assert-NoJournal([string]$Case) { if (Test-Path (Join-Path $swapStage 'registration-pending.json')) { throw "$Case : the journal of the operation was left behind" } }
@@ -349,6 +354,8 @@ try {
     param($LiteralPath, $Path, [switch]$Recurse, [switch]$Force, $ErrorAction)
     $target = if ($LiteralPath) { $LiteralPath } else { $Path }
     if ($global:mt3kSwap -and $global:mt3kSwap.FailLeftoverRemoval -and $target -match 'app\.(retired|failed)-[0-9a-f]{32}$') { throw 'Simulated sharing violation' }
+    if ($global:mt3kSwap -and $global:mt3kSwap.FailStageRemoval -and $target -eq $swapStage) { throw 'Simulated sharing violation' }
+    if ($global:mt3kSwap -and $global:mt3kSwap.FailJournalRemoval -and $target -like '*registration-pending.json') { throw 'Simulated sharing violation' }
     if ($LiteralPath) { Microsoft.PowerShell.Management\Remove-Item -LiteralPath $LiteralPath -Recurse:$Recurse -Force:$Force -ErrorAction Stop }
     else { Microsoft.PowerShell.Management\Remove-Item -Path $Path -Recurse:$Recurse -Force:$Force -ErrorAction Stop }
   }
@@ -403,6 +410,7 @@ try {
     New-InstalledStage; Reset-Swap $refusal
     if ((Invoke-Register) -ne 1) { throw 'A refused registration must fail' }
     Assert-OldStageIntact 'refused registration'
+    if ((Get-Content (Join-Path $swapStage 'Public/registration.json') -Raw).Trim() -ne '{}') { throw 'The previous registration record was not put back' }
     if ($global:mt3kSwap.Registered[-1].Trim() -ne $oldManifest) { throw 'The previous build was not registered again' }
     if ($global:mt3kSwap.Packages -ne 1 -or $global:mt3kSwap.Version -ne '0.1.4.24') { throw 'The previous registration is not the active one' }
     Assert-NoSwapLeftovers 'refused registration'; Assert-NoJournal 'refused registration'
@@ -423,7 +431,7 @@ try {
   Assert-OldStageIntact 'double refusal'
   if ($global:mt3kSwap.Packages -ne 0) { throw 'The double refusal was meant to leave no registration' }
   $owed = Get-Content (Join-Path $swapStage 'registration-pending.json') -Raw | ConvertFrom-Json
-  if ($owed.wasRegistered -ne $true -or "$($owed.retired)") { throw 'The owed registration was not noted' }
+  if ($owed.wasRegistered -ne $true -or "$($owed.retired)") { throw "The owed registration was not noted: $(Get-Content (Join-Path $swapStage 'registration-pending.json') -Raw) :: $(Get-LastLog)" }
   Reset-Swap @{ Packages = 0 }
   if ((Invoke-Register -OnlyIfRegistered) -ne 0 -or $global:mt3kSwap.Packages -ne 1 -or $global:mt3kSwap.Version -ne '0.1.4.25') { throw "The owed registration was not repaired: $(Get-LastLog)" }
   Assert-NewStage 'repair'; Assert-NoSwapLeftovers 'repair'; Assert-NoJournal 'repair'
@@ -487,13 +495,53 @@ try {
   if (Test-Path (Join-Path $swapApp 'locales')) { throw 'A build was recovered without a journal' }
   if (!(Test-OldApp (Join-Path $swapStage "app.retired-$guidA")) -or !(Test-OldApp (Join-Path $swapStage "app.retired-$guidB"))) { throw 'A set-aside build was deleted while the live copy is broken' }
   # A journal that is not this script's (wrong package, a path instead of a folder name) is ignored.
-  foreach ($bogus in ('{"package":"Other.App","retired":"app.retired-' + $guidA + '","manifest":"","wasRegistered":true}'), '{"package":"MT3K.OrbitGamingHome","retired":"..\\..\\elsewhere","manifest":"","wasRegistered":true}', 'not json', '{}') {
+  $journalHead = '{"schemaVersion":1,"package":"MT3K.OrbitGamingHome","manifest":"","target":"0.1.4.25",'
+  foreach ($bogus in ('{"schemaVersion":1,"package":"Other.App","manifest":"","target":"0.1.4.25","retired":"app.retired-' + $guidA + '","wasRegistered":true}'),
+    ($journalHead + '"retired":"..\\..\\elsewhere","wasRegistered":true}'),
+    ($journalHead + '"retired":"","wasRegistered":"true"}'),
+    ($journalHead + '"retired":"","wasRegistered":1}'),
+    ($journalHead + '"retired":7,"wasRegistered":true}'),
+    '{"package":"MT3K.OrbitGamingHome","manifest":"","target":"0.1.4.25","retired":"","wasRegistered":true}',
+    '{"schemaVersion":2,"package":"MT3K.OrbitGamingHome","manifest":"","target":"0.1.4.25","retired":"","wasRegistered":true}',
+    '[{"schemaVersion":1}]', 'not json', '{', '{}') {
     New-InstalledStage
     Set-Content (Join-Path $swapStage 'registration-pending.json') $bogus
     Reset-Swap @{ Packages = 0 }
     if ((Invoke-Register -OnlyIfRegistered) -ne 3) { throw "A bogus journal was trusted: $bogus" }
     Assert-OldStageIntact 'bogus journal'
   }
+
+  # 9b. The install had gone through and only closing the journal failed. The next run must
+  #     not undo it: the live build is the registered one, and it stays.
+  New-InstalledStage; Reset-Swap @{ FailJournalRemoval = $true }
+  if ((Invoke-Register) -ne 1) { throw 'A journal that cannot be closed must be reported' }
+  Assert-NewStage 'confirmed with an open journal'
+  if ($global:mt3kSwap.Version -ne '0.1.4.25' -or !(Test-Path (Join-Path $swapStage 'registration-pending.json'))) { throw 'The scenario did not leave a confirmed install with its journal' }
+  $carry = @{ Version = '0.1.4.25'; FailCopy = $true }
+  Reset-Swap $carry
+  if ((Invoke-Register) -ne 1) { throw 'The run was meant to fail while copying' }
+  Assert-NewStage 'retry after a confirmed install'; Assert-NoJournal 'retry after a confirmed install'
+  if ($global:mt3kSwap.Version -ne '0.1.4.25' -or $global:mt3kSwap.Removed -ne 0) { throw 'A confirmed install was undone by the retry' }
+  Assert-NoSwapLeftovers 'retry after a confirmed install'
+
+  # 9c. The previous folder had been put back but not yet its manifest when the run stopped.
+  New-InstalledStage
+  Set-Content (Join-Path $swapStage 'AppxManifest.xml') '<new manifest Version="0.1.4.25"/>'
+  Set-Journal "app.retired-$guidA" $true
+  Reset-Swap @{ FailCopy = $true }
+  if ((Invoke-Register) -ne 1) { throw 'The run was meant to fail while copying' }
+  Assert-OldStageIntact 'manifest left to restore'; Assert-NoJournal 'manifest left to restore'
+
+  # 9d. A removal that Windows completes but whose folder cannot be deleted still withdraws
+  #     the permission to register again.
+  New-InstalledStage; Set-Journal '' $true; Reset-Swap @{ FailStageRemoval = $true }
+  if ((Invoke-Register -Remove) -ne 1 -or $global:mt3kSwap.Packages -ne 0) { throw 'The removal was meant to unregister and then fail deleting the folder' }
+  Assert-NoJournal 'partial removal'
+  Reset-Swap @{ Packages = 0 }
+  if ((Invoke-Register -OnlyIfRegistered) -ne 3) { throw 'A registration removed on purpose came back after a partial removal' }
+  # And when the journal itself cannot be removed, the registration is not removed either.
+  New-InstalledStage; Set-Journal '' $true; Reset-Swap @{ FailJournalRemoval = $true }
+  if ((Invoke-Register -Remove) -ne 1 -or $global:mt3kSwap.Packages -ne 1 -or $global:mt3kSwap.Removed -ne 0) { throw 'The registration was removed although its journal could not be withdrawn' }
 
   # 10. Folders of other owners inside the stage, and an incomplete set-aside copy, are not touched or used.
   New-InstalledStage; Reset-Swap @{}

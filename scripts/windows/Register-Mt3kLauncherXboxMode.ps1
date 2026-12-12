@@ -116,18 +116,28 @@ function Get-PendingOperation {
   $path = Get-PendingPath
   if (!(Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
   try { $pending = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return $null }
-  if (!$pending) { return $null }
-  foreach ($name in 'package', 'retired', 'manifest', 'wasRegistered') {
+  if (!$pending -or $pending -isnot [System.Management.Automation.PSCustomObject]) { return $null }
+  foreach ($name in 'schemaVersion', 'package', 'retired', 'manifest', 'wasRegistered', 'target') {
     if ($null -eq $pending.PSObject.Properties[$name]) { return $null }
   }
-  if ("$($pending.package)" -ne $packageName) { return $null }
-  if ("$($pending.retired)" -and "$($pending.retired)" -notmatch '^app\.retired-[0-9a-f]{32}$') { return $null }
+  # Exact types: a text "true" or a 1 is not this script's handwriting.
+  if ($pending.schemaVersion -ne 1 -or $pending.wasRegistered -isnot [bool]) { return $null }
+  foreach ($name in 'package', 'retired', 'manifest', 'target') {
+    if ($pending.$name -isnot [string]) { return $null }
+  }
+  if ($pending.package -ne $packageName) { return $null }
+  if ($pending.retired -and $pending.retired -notmatch '^app\.retired-[0-9a-f]{32}$') { return $null }
   return $pending
 }
 
-function Set-PendingOperation([string]$Retired, [string]$Manifest, [bool]$WasRegistered) {
-  $pending = [ordered]@{ schemaVersion = 1; package = $packageName; retired = $Retired; manifest = $Manifest; wasRegistered = $WasRegistered }
-  $pending | ConvertTo-Json | Set-Content -LiteralPath (Get-PendingPath) -Encoding UTF8
+# Written to a temporary file and swapped in, so a crash never leaves half a journal.
+function Set-PendingOperation([string]$Retired, [string]$Manifest, [bool]$WasRegistered, [string]$Target) {
+  $pending = [ordered]@{ schemaVersion = 1; package = $packageName; retired = $Retired; manifest = $Manifest; wasRegistered = $WasRegistered; target = $Target }
+  $path = Get-PendingPath
+  $temporary = "$path.tmp"
+  $pending | ConvertTo-Json | Set-Content -LiteralPath $temporary -Encoding UTF8
+  if (Test-Path -LiteralPath $path -PathType Leaf) { [System.IO.File]::Replace($temporary, $path, [NullString]::Value) }
+  else { [System.IO.File]::Move($temporary, $path) }
 }
 
 function Clear-PendingOperation {
@@ -135,34 +145,45 @@ function Clear-PendingOperation {
   if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force }
 }
 
-function Test-RegisteredHere {
+function Get-RegisteredHere {
   $current = @(Get-AppxPackage -Name $packageName)
-  if ($current.Count -ne 1 -or !$current[0].InstallLocation) { return $false }
-  return [System.IO.Path]::GetFullPath("$($current[0].InstallLocation)").TrimEnd('\', '/') -eq [System.IO.Path]::GetFullPath($Stage).TrimEnd('\', '/')
+  if ($current.Count -ne 1 -or !$current[0].InstallLocation) { return $null }
+  $here = [System.IO.Path]::GetFullPath("$($current[0].InstallLocation)").TrimEnd('\', '/') -eq [System.IO.Path]::GetFullPath($Stage).TrimEnd('\', '/')
+  if ($here) { return $current[0] }
+  return $null
 }
 
 # An earlier run that could not finish left its journal. The build it set aside is the
-# one named there, never one picked by date or by looks, and it returns to its place
-# together with its manifest before anything else happens.
+# one named there, never one picked by date or by looks.
 function Restore-InterruptedApp {
   $pending = Get-PendingOperation
   if (!$pending) { return }
-  if ("$($pending.retired)") {
-    $retiredPath = Join-Path $Stage "$($pending.retired)"
+  $app = Join-Path $Stage 'app'
+  $registeredHere = Get-RegisteredHere
+  # The swap AND the registration had already gone through; only closing the journal was
+  # left. The live build is the right one: nothing is undone.
+  if ($registeredHere -and $pending.target -and "$($registeredHere.Version)" -eq $pending.target -and (Test-CompleteApp $app)) {
+    Clear-PendingOperation
+    return
+  }
+  if ($pending.retired) {
+    $retiredPath = Join-Path $Stage $pending.retired
     if ((Test-Path -LiteralPath $retiredPath -PathType Container) -and (Test-CompleteApp $retiredPath)) {
-      $app = Join-Path $Stage 'app'
       if (Test-Path -LiteralPath $app) { Rename-FolderWithRetry $app ('app.failed-' + [guid]::NewGuid().ToString('N')) -StopLauncher }
       Rename-FolderWithRetry $retiredPath 'app'
-      if ("$($pending.manifest)") {
-        [System.IO.File]::WriteAllText((Join-Path $Stage 'AppxManifest.xml'), "$($pending.manifest)", [System.Text.UTF8Encoding]::new($false))
-      }
       Write-Step "Recovered the previous Xbox Mode build from $($pending.retired)."
     }
   }
-  # Files and registration agree again: nothing is pending. Without a registration the
-  # journal stays, as the note that this device had one and it still has to be repaired.
-  if (Test-RegisteredHere) { Clear-PendingOperation }
-  elseif ($pending.wasRegistered -eq $true) { Set-PendingOperation '' "$($pending.manifest)" $true }
+  # The previous manifest belongs with the previous build, also when the folder had
+  # already been put back and only the manifest was left to restore.
+  if ($pending.manifest -and (Test-CompleteApp $app)) {
+    [System.IO.File]::WriteAllText((Join-Path $Stage 'AppxManifest.xml'), $pending.manifest, [System.Text.UTF8Encoding]::new($false))
+  }
+  # Files and registration agree again: nothing is pending. Otherwise the journal stays,
+  # as the note that this device had a registration and it still has to be repaired.
+  $registeredHere = Get-RegisteredHere
+  if ($registeredHere -and "$($registeredHere.Version)" -ne $pending.target) { Clear-PendingOperation }
+  elseif ($pending.wasRegistered -or $registeredHere) { Set-PendingOperation '' $pending.manifest $true $pending.target }
   else { Clear-PendingOperation }
 }
 
@@ -252,7 +273,7 @@ try {
   # (-Remove deletes the stage and the journal with it), is not registered silently.
   $pendingRepair = Get-PendingOperation
   $lostRegistration = $OnlyIfRegistered -and !$RefreshManifestOnly -and !$Remove -and $existing.Count -eq 0 -and
-    $pendingRepair -and ($pendingRepair.wasRegistered -eq $true)
+    $pendingRepair -and $pendingRepair.wasRegistered
   if ($lostRegistration) { Write-Step 'The Xbox Mode registration is missing; registering it again.' }
   if (($OnlyIfRegistered -or $RefreshManifestOnly) -and !$Remove -and $existing.Count -eq 0 -and !$lostRegistration) {
     Write-Step 'MT3K Launcher is not registered for Xbox Mode; nothing to refresh.'
@@ -337,6 +358,9 @@ try {
 
   if ($Remove) {
     Stop-StagedOrbit
+    # The journal is what lets a later silent install register again. It goes first: if it
+    # cannot be removed, the registration is not removed either.
+    Clear-PendingOperation
     foreach ($pkg in $existing) {
       Write-Step "Removing previous registration $($pkg.PackageFullName)"
       Remove-AppxPackage -Package $pkg.PackageFullName
@@ -349,7 +373,12 @@ try {
   Restore-InterruptedApp
   Remove-AppLeftovers
   $pendingBefore = Get-PendingOperation
-  $wasRegistered = $existing.Count -gt 0 -or ($pendingBefore -and $pendingBefore.wasRegistered -eq $true)
+  $wasRegistered = $existing.Count -gt 0 -or ($pendingBefore -and $pendingBefore.wasRegistered)
+  # What the journal said before this run, for the ways out on which nothing changed.
+  function Reset-PendingOperation {
+    if ($pendingBefore) { Set-PendingOperation '' $pendingBefore.manifest $pendingBefore.wasRegistered $pendingBefore.target }
+    else { Clear-PendingOperation }
+  }
 
   # The new build is copied into the stage under another name. Until that copy is
   # complete and the swap succeeds, the "app" folder Xbox Mode starts stays as it was.
@@ -373,15 +402,13 @@ try {
     $hadApp = Test-Path -LiteralPath $app
     if ($hadApp) {
       # From here until the result is confirmed, the journal says where the previous build is.
-      Set-PendingOperation $retiredName $originalManifest $wasRegistered
+      Set-PendingOperation $retiredName $originalManifest $wasRegistered $packageVersion
       try { Rename-FolderWithRetry $app $retiredName -StopLauncher }
       catch {
         # Nothing moved. The journal goes back to what it said before this run.
-        if ($pendingBefore) { Set-PendingOperation '' "$($pendingBefore.manifest)" ($pendingBefore.wasRegistered -eq $true) } else { Clear-PendingOperation }
+        Reset-PendingOperation
         throw
       }
-    } elseif ($wasRegistered) {
-      Set-PendingOperation '' $originalManifest $true
     }
     try { Rename-FolderWithRetry $incoming 'app' }
     catch {
@@ -389,7 +416,7 @@ try {
       # that fails, the journal still names it for the next run.
       if ($hadApp) {
         Rename-FolderWithRetry (Join-Path $Stage $retiredName) 'app'
-        if ($pendingBefore) { Set-PendingOperation '' "$($pendingBefore.manifest)" ($pendingBefore.wasRegistered -eq $true) } else { Clear-PendingOperation }
+        Reset-PendingOperation
       }
       throw
     }
@@ -412,7 +439,12 @@ try {
       }
     }
   }
+  $registrationPath = Join-Path (Join-Path $Stage 'Public') 'registration.json'
+  $originalRegistration = if (Test-Path -LiteralPath $registrationPath -PathType Leaf) { Get-Content -LiteralPath $registrationPath -Raw -Encoding UTF8 } else { $null }
   try {
+    # Without a previous build there is nothing to put back, but the registration that is
+    # about to be replaced is still owed to this device if the new one is refused.
+    if (!$hadApp -and $wasRegistered) { Set-PendingOperation '' $originalManifest $true $packageVersion }
     foreach ($dir in 'assets', 'Public') { New-Item -ItemType Directory -Force -Path (Join-Path $Stage $dir) | Out-Null }
     Copy-Item -Path (Join-Path $logos '*') -Destination (Join-Path $Stage 'assets') -Recurse -Force
     Copy-Item -LiteralPath $capability -Destination (Join-Path $Stage 'CustomCapability.SCCD') -Force
@@ -421,7 +453,7 @@ try {
     # product is a protocol discriminator checked by Install/Verify-OrbitXboxPackage;
     # applicationId is the persistent AUMID. Neither is display copy.
     $registration = [ordered]@{ schemaVersion = 1; product = 'ORBIT'; role = 'gaming-home'; applicationId = 'ORBIT'; version = $packageVersion; channel = 'stable' }
-    $registration | ConvertTo-Json | Set-Content -LiteralPath (Join-Path (Join-Path $Stage 'Public') 'registration.json') -Encoding UTF8
+    $registration | ConvertTo-Json | Set-Content -LiteralPath $registrationPath -Encoding UTF8
 
     foreach ($pkg in $existing) {
       Write-Step "Removing previous registration $($pkg.PackageFullName)"
@@ -454,6 +486,7 @@ try {
         Rename-FolderWithRetry $app ('app.failed-' + [guid]::NewGuid().ToString('N')) -StopLauncher
         Rename-FolderWithRetry (Join-Path $Stage $retiredName) 'app'
         if ($originalManifest) { [System.IO.File]::WriteAllText($manifestPath, $originalManifest, [System.Text.UTF8Encoding]::new($false)) }
+        if ($null -ne $originalRegistration) { [System.IO.File]::WriteAllText($registrationPath, $originalRegistration, [System.Text.UTF8Encoding]::new($false)) }
         $filesRestored = $true
         Write-Step 'The previous Xbox Mode build was put back.'
       } catch { Write-Step "The previous build could not be put back; it stays in $retiredName for the next run: $($_.Exception.Message)" }
@@ -475,7 +508,7 @@ try {
       Remove-AppLeftovers
     } elseif ($filesRestored) {
       # The files are back but the registration is not: the next install repairs it.
-      Set-PendingOperation '' $originalManifest $true
+      Set-PendingOperation '' $originalManifest $true $packageVersion
     }
     throw $registrationError
   }

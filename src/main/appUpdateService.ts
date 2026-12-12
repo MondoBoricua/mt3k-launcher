@@ -268,7 +268,9 @@ try {
   Write-UpdateLog 'swapping app folders'
   Rename-Item -LiteralPath $AppDir -NewName 'app.previous'
   try {
-    Move-Item -LiteralPath $newRoot -Destination $AppDir
+    # One rename: the new build is in place whole or not at all. Move-Item moves a folder
+    # piece by piece when it cannot rename it and would leave a partial app behind.
+    [System.IO.Directory]::Move($newRoot, $AppDir)
     $swapped = $true
   } catch {
     Rename-Item -LiteralPath $previous -NewName (Split-Path -Leaf $AppDir)
