@@ -27,6 +27,8 @@ export function AppUpdatePrompt(): JSX.Element | null {
   const downloadInstaller = useAppUpdateStore((state) => state.downloadInstaller)
   const revealInstaller = useAppUpdateStore((state) => state.revealInstaller)
   const dialogRef = useRef<HTMLDivElement>(null)
+  /** The control this prompt focused by itself; focus still resting there was not the user's choice. */
+  const placedFocusRef = useRef<HTMLElement | null>(null)
   const updateButtonRef = useRef<HTMLButtonElement>(null)
   const installerButtonRef = useRef<HTMLButtonElement>(null)
   const revealButtonRef = useRef<HTMLButtonElement>(null)
@@ -63,19 +65,22 @@ export function AppUpdatePrompt(): JSX.Element | null {
     }
   }, [])
 
-  // Runs on entry and on every state change. Focus that is already on an enabled control
-  // of this prompt is the user's choice and stays; anything else (the page behind, a
-  // control that just became disabled, nothing at all) is replaced.
+  // Runs on entry and on every state change. Focus the user moved to an enabled control
+  // of this prompt stays; anything else (the page behind, a control that just became
+  // disabled, nothing at all, or the control this prompt chose for the previous state)
+  // moves to the action that fits the new state.
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
       const active = document.activeElement
-      const focusIsUsable =
+      const userChoseFocus =
         active instanceof HTMLElement &&
         dialogRef.current?.contains(active) === true &&
-        !active.matches(':disabled')
+        !active.matches(':disabled') &&
+        active !== placedFocusRef.current
       const target = preferredAction()
       // Another dialog opened on top owns the controller; this prompt does not pull it back.
-      if (!focusIsUsable && target && isElementWithinActiveFocusScope(target)) {
+      if (!userChoseFocus && target && isElementWithinActiveFocusScope(target)) {
+        placedFocusRef.current = target
         focusElement(target, { ensureVisible: false })
       }
     })
