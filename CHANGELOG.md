@@ -9,7 +9,7 @@ Base: ORBIT 0.1.4 con los cambios de 0.1.4-mt3k.25.
 ### Arreglos
 
 - **El aviso de actualización muestra las novedades.** Antes enseñaba un texto fijo en inglés sobre cómo instalar; ahora muestra los cambios de la versión, en español, sacados de este archivo.
-- **MT3K figura como mantenedor.** *Ajustes > Acerca de*, el panel de Plus y los datos del instalador ya no presentan el launcher como un proyecto de ORBIT, y se quitó el botón que abría el sitio de ORBIT. El aviso de copyright del código de origen sigue en la licencia y en los avisos de terceros, como pide la GPL-3.0.
+- **MT3K figura como mantenedor.** *Ajustes > Acerca de*, el panel de Plus y los datos del instalador ya no presentan el launcher como un proyecto de ORBIT, y se quitó el botón que abría el sitio de ORBIT. El aviso de copyright de ORBIT se conserva en los avisos de terceros que se instalan con la aplicación y en la sección Licencia del README, como pide la GPL-3.0.
 
 ## 0.1.4-mt3k.25
 

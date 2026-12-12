@@ -134,6 +134,7 @@ jobs:
         run: |
           node scripts/release-notes.mjs $env:RELEASE_TAG release-notes.txt
           if ($LASTEXITCODE -ne 0) { throw 'No release notes for this tag in CHANGELOG.md' }
+          if (!(Test-Path release-notes.txt) -or (Get-Item release-notes.txt).Length -eq 0) { throw 'release-notes.txt is missing or empty' }
           Get-Content release-notes.txt -Encoding utf8
 
       - name: Publish GitHub release
