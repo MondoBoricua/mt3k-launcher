@@ -18,6 +18,7 @@ import { createRoot } from 'react-dom/client'
 import { DownloadCenterPanel } from '@renderer/components/DownloadCenterPanel'
 import { useDownloadStore } from '@renderer/state/downloadStore'
 import { usePreferencesStore } from '@renderer/state/preferencesStore'
+import { moveFocus } from '@renderer/lib/spatialNavigation'
 import { triggerBack } from '@renderer/lib/backHandlerStack'
 
 const errors = []
@@ -81,6 +82,7 @@ createRoot(document.getElementById('root')).render(<Fixture />)
 window.downloadCenterQA = {
   errors,
   back: triggerBack,
+  moveFocus,
   getCalls: () => downloadGets,
   setPresentation: (language, density, theme) => {
     usePreferencesStore.setState({ language })
@@ -153,6 +155,12 @@ async function main() {
 
   await js('document.querySelector("[aria-controls=download-center-info-panel]").click()')
   await settle()
+  await js('downloadCenterQA.moveFocus("down")')
+  assert.equal(
+    await js('Boolean(document.activeElement?.closest("[data-download-info-panel=true]"))'),
+    true,
+    'D-pad must not reach controls behind download diagnostics'
+  )
   const initialGetCalls = await js('downloadCenterQA.getCalls()')
   assert.ok(initialGetCalls >= 1, 'Opening the info dock refreshes monitor diagnostics')
   await js('new Promise((resolve) => setTimeout(resolve, 2_200))')
@@ -240,5 +248,6 @@ async function main() {
 
 main().then(() => app.quit()).catch((error) => {
   console.error(error)
+  for (const win of BrowserWindow.getAllWindows()) win.destroy()
   app.exit(1)
 })

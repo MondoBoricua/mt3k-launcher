@@ -148,6 +148,8 @@ export function DownloadCenterPanel(): JSX.Element {
   const [controlError, setControlError] = useState(false)
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [infoOpen, setInfoOpen] = useState(false)
+  // The sliding dock covers the actions, but both remain in the same focus scope.
+  const behindInfo = infoOpen ? { inert: '' } : {}
   const activities = useMemo(
     () => orderedLauncherDownloads(snapshot.activities),
     [snapshot.activities]
@@ -172,7 +174,7 @@ export function DownloadCenterPanel(): JSX.Element {
   })
   useFocusScope({
     scopeRef: rootRef,
-    resolveFocusTarget: () =>
+    resolveFocusTarget: () => infoOpen ? infoCloseRef.current :
       rootRef.current?.querySelector<HTMLElement>('[data-download-primary-action="true"]') ??
       closeRef.current
   })
@@ -255,7 +257,7 @@ export function DownloadCenterPanel(): JSX.Element {
         <span aria-hidden="true" className="absolute inset-x-0 top-0 z-40 h-px bg-gradient-to-r from-transparent via-accent/85 to-transparent" />
         <span aria-hidden="true" className="absolute left-0 top-0 z-40 h-12 w-px bg-accent" />
         <span aria-hidden="true" className="absolute right-0 top-0 z-40 h-12 w-px bg-accent" />
-        <aside className="flex w-[clamp(15rem,23vw,20rem)] shrink-0 flex-col border-r border-white/[0.1] bg-[rgb(var(--color-surface)/0.7)]">
+        <aside {...behindInfo} className="flex w-[clamp(15rem,23vw,20rem)] shrink-0 flex-col border-r border-white/[0.1] bg-[rgb(var(--color-surface)/0.7)]">
           <header className="flex min-h-20 items-center justify-between gap-3 border-b border-white/[0.1] px-5">
             <div className="min-w-0">
               <p className="text-[9px] font-black uppercase tracking-[0.24em] text-accent">
@@ -333,7 +335,7 @@ export function DownloadCenterPanel(): JSX.Element {
           <div className="absolute inset-0 bg-[linear-gradient(115deg,rgba(3,5,9,0.985)_10%,rgba(3,5,9,0.82)_58%,rgba(3,5,9,0.96))]" />
           <div aria-hidden="true" className="pointer-events-none absolute -right-[15%] top-[12%] aspect-square w-[62%] rounded-[50%] border border-accent/[0.08]" />
           <div aria-hidden="true" className="pointer-events-none absolute -right-[4%] top-[27%] aspect-square w-[38%] rounded-[50%] border border-white/[0.045]" />
-          <div className="relative z-10 flex h-full flex-col">
+          <div {...behindInfo} className="relative z-10 flex h-full flex-col">
             <header className="flex min-h-20 items-center justify-between gap-3 border-b border-white/[0.07] px-5">
               <button
                 ref={infoTriggerRef}
