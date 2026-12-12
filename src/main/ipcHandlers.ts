@@ -1,5 +1,6 @@
 import { mkdir } from 'node:fs/promises'
 import { diagnosticLog, diagnosticLogDirectory } from './diagnosticLogStartup'
+import { allowForegroundHandoff } from './foregroundHandoff'
 import { listCaptures, openCapture, openCapturesFolder } from './captures/captureLibrary'
 import { ATTRACT_IDLE_MINUTES } from '@shared/attractModePolicy'
 import { OLED_CARE_IDLE_MINUTES, OLED_CARE_MODES } from '@shared/oledCarePolicy'
@@ -881,7 +882,11 @@ export function registerIpcHandlers(
   // runs and yields only if the handler (validation included) succeeded.
   function handleExternalOpen(channel: string, handler: Parameters<typeof ipcMain.handle>[1]): void {
     ipcMain.handle(channel, (event, ...args) =>
-      gameSessionManager.runExternalOpen(channel, () => handler(event, ...args)))
+      gameSessionManager.runExternalOpen(channel, () => {
+        const handoff = allowForegroundHandoff()
+        void diagnosticLog.write('info', `[external-open] channel=${channel} foregroundHandoff=${handoff}`)
+        return handler(event, ...args)
+      }))
   }
   ipcMain.handle(IPC.attractArtwork, (): Record<string, string> => {
     if (settingsStore.get('attractModeEnabled') !== true) return {}
