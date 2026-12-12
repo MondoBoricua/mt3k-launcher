@@ -2271,6 +2271,7 @@ export const spanish = {
   "appUpdate.installer.retry": "Reintentar la descarga",
   "appUpdate.installer.reveal": "Mostrar en la carpeta",
   "appUpdate.installer.revealHint": "Abre Descargas con el instalador seleccionado.",
+  "appUpdate.installer.revealFailed": "No se pudo abrir la carpeta. El instalador sigue en tu carpeta Descargas.",
   "appUpdate.notification.installerSavedTitle": "Instalador descargado",
   "appUpdate.notification.installerSavedBody": "{file} está en tu carpeta Descargas.",
   "appUpdate.notification.installerFailedTitle": "No se descargó el instalador",

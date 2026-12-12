@@ -2449,6 +2449,7 @@ export const english = {
     'appUpdate.installer.retry': 'Retry installer download',
     'appUpdate.installer.reveal': 'Show in folder',
     'appUpdate.installer.revealHint': 'Opens Downloads with the installer selected.',
+    'appUpdate.installer.revealFailed': 'The folder could not be opened. The installer is still in your Downloads folder.',
     'appUpdate.notification.installerSavedTitle': 'Installer downloaded',
     'appUpdate.notification.installerSavedBody': '{file} is in your Downloads folder.',
     'appUpdate.notification.installerFailedTitle': 'Installer not downloaded',

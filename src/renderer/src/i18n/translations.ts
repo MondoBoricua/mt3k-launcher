@@ -2463,6 +2463,7 @@ export const translations = {
     'appUpdate.installer.retry': 'Download erneut versuchen',
     'appUpdate.installer.reveal': 'Im Ordner anzeigen',
     'appUpdate.installer.revealHint': 'Öffnet Downloads mit dem ausgewählten Installationsprogramm.',
+    'appUpdate.installer.revealFailed': 'Der Ordner konnte nicht geöffnet werden. Das Installationsprogramm liegt weiterhin in deinem Download-Ordner.',
     'appUpdate.notification.installerSavedTitle': 'Installationsprogramm heruntergeladen',
     'appUpdate.notification.installerSavedBody': '{file} liegt in deinem Download-Ordner.',
     'appUpdate.notification.installerFailedTitle': 'Installationsprogramm nicht heruntergeladen',

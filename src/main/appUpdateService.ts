@@ -41,11 +41,7 @@ import {
   type AppUpdateReleaseCandidate
 } from '@shared/appUpdatePolicy'
 import { fetchWithElectronNet } from './networkFetch'
-import {
-  InstallerDownloadError,
-  MANUAL_INSTALLER_PART_PATTERN,
-  downloadVerifiedInstaller
-} from './appUpdateInstallerDownload'
+import { InstallerDownloadError, downloadVerifiedInstaller } from './appUpdateInstallerDownload'
 import {
   PENDING_INSTALL_LAUNCH_GRACE_MS,
   PENDING_INSTALL_MAX_RUNTIME_MS,
@@ -621,7 +617,6 @@ export class AppUpdateService {
       const result = await downloadVerifiedInstaller({
         asset: release.asset,
         directory: app.getPath('downloads'),
-        stagingDirectory: this.updatesDirectory,
         userAgent: `ORBIT/${this.snapshot.currentVersion}`,
         signal: controller.signal,
         resolveUrl: resolveAllowedDownloadUrl,
@@ -1528,8 +1523,9 @@ export class AppUpdateService {
     this.installerLaunchConfirmed = false
     // The app is about to quit: a manual download still running is stopped and disowned,
     // so it can neither publish a file nor report a result while the installer takes over.
+    // A finished one keeps its state and its path, so it can still be shown if the install fails.
     const interruptedInstaller = this.installerDownloadAbort ? this.snapshot.installerDownload : undefined
-    this.cancelInstallerDownload()
+    if (interruptedInstaller) this.cancelInstallerDownload()
     this.setSnapshot({
       ...(interruptedInstaller
         ? { installerDownload: { state: 'idle' as const, version: interruptedInstaller.version } }
@@ -1793,13 +1789,6 @@ export class AppUpdateService {
       const entries = await readdir(this.updatesDirectory, { withFileTypes: true })
       await Promise.all(
         entries.map(async (entry) => {
-          if (MANUAL_INSTALLER_PART_PATTERN.test(entry.name)) {
-            // Left behind only when the app was closed mid-download; never while one is being written.
-            if (entry.isFile() && !this.installerDownloadAbort) {
-              await rm(this.updatePath(entry.name), { force: true })
-            }
-            return
-          }
           if (
             !entry.isFile() ||
             keepNames.has(entry.name) ||

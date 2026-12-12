@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { copyFile } from 'node:fs/promises'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
   InstallerDownloadError,
-  MANUAL_INSTALLER_PART_PATTERN,
   downloadVerifiedInstaller,
+  stagedInstallerPattern,
   type InstallerAsset,
   type InstallerDownloadRequest
 } from '../src/main/appUpdateInstallerDownload.ts'
@@ -46,10 +45,7 @@ function bodyOf(data: Buffer, chunkSize = 64_000): ReadableStream<Uint8Array> {
   })
 }
 
-const stagingDirectories: string[] = []
-
 interface Harness {
-  staging: string
   request: InstallerDownloadRequest
   fetches: () => number
   progress: number[]
@@ -63,13 +59,10 @@ function harness(
   overrides: Partial<InstallerDownloadRequest> = {}
 ): Harness {
   const controller = new AbortController()
-  const staging = scratch()
-  stagingDirectories.push(staging)
   let fetches = 0
   let verifying = 0
   const progress: number[] = []
   return {
-    staging,
     fetches: () => fetches,
     verifying: () => verifying,
     progress,
@@ -77,7 +70,6 @@ function harness(
     request: {
       asset,
       directory,
-      stagingDirectory: staging,
       userAgent: 'ORBIT/test',
       signal: controller.signal,
       resolveUrl: async (url) => url.replace('github.com', 'objects.githubusercontent.com'),
@@ -321,14 +313,15 @@ for (const name of ['..\\evil.exe', '../evil.exe', 'setup.zip', 'a b.exe', '', `
 // 16. The file on disk is what gets checked: bytes that change after the transfer are caught.
 {
   const directory = scratch()
-  let run: Harness
-  run = harness(directory, () => ok(), {
+  const staged = stagedInstallerPattern(NAME)
+  const run = harness(directory, () => ok(), {
     onVerifying: () => {
-      const [staged] = files(run.staging)
-      assert.match(staged, MANUAL_INSTALLER_PART_PATTERN, 'the download is staged in the private folder')
+      const [name] = files(directory)
+      assert.match(name, staged, 'the download waits under a name that cannot be run')
+      assert.equal(files(directory).length, 1)
       const corrupted = Buffer.from(payload)
       corrupted[5] ^= 0xff
-      writeFileSync(join(run.staging, staged), corrupted)
+      writeFileSync(join(directory, name), corrupted)
     }
   })
   const error = await failure(downloadVerifiedInstaller(run.request))
@@ -336,7 +329,7 @@ for (const name of ['..\\evil.exe', '../evil.exe', 'setup.zip', 'a b.exe', '', `
   assert.deepEqual(files(directory), [], 'a file that changed on disk is never published')
 }
 
-// 17. Cancelling while the file is being checked publishes nothing.
+// 17. Cancelling publishes nothing, whenever it happens.
 {
   const directory = scratch()
   let run: Harness
@@ -344,6 +337,27 @@ for (const name of ['..\\evil.exe', '../evil.exe', 'setup.zip', 'a b.exe', '', `
   const error = await failure(downloadVerifiedInstaller(run.request))
   assert.equal(error.reason, 'download-failed')
   assert.deepEqual(files(directory), [])
+}
+{
+  // Cancelled while the first name turned out to be taken: no second name is tried.
+  const directory = scratch()
+  writeFileSync(join(directory, NAME), 'kept')
+  let run: Harness
+  let links = 0
+  run = harness(directory, () => ok(), {
+    fileSystem: {
+      link: async () => {
+        links += 1
+        run.abort()
+        throw Object.assign(new Error('EEXIST: file already exists'), { code: 'EEXIST' })
+      }
+    }
+  })
+  const error = await failure(downloadVerifiedInstaller(run.request))
+  assert.equal(error.reason, 'download-failed')
+  assert.equal(links, 1)
+  assert.deepEqual(files(directory), [NAME])
+  assert.equal(readFileSync(join(directory, NAME), 'utf8'), 'kept')
 }
 {
   // Already cancelled: not even a verified copy that is in the folder is handed back.
@@ -356,69 +370,87 @@ for (const name of ['..\\evil.exe', '../evil.exe', 'setup.zip', 'a b.exe', '', `
   assert.equal(run.fetches(), 0)
 }
 
-// 18. Files that were already there, in either folder, are never written or removed.
+// 18. Whatever was already in the folder is never written or removed, on success or failure.
 {
   const directory = scratch()
-  const foreign = [`${NAME}.part`, `${NAME}.${process.pid}.part`, 'manual-installer-not-a-uuid.part']
+  const uuid = '11111111-2222-4333-8444-555555555555'
+  const foreign = [
+    `${NAME}.part`,
+    `${NAME}.${process.pid}.part`,
+    `${NAME}.${uuid}.part`, // looks like ours, but it is recent: someone may be writing it
+    `${NAME}.not-a-uuid.part`,
+    `other-${NAME}.${uuid}.part`,
+    'notes.txt'
+  ]
   for (const name of foreign) writeFileSync(join(directory, name), 'someone else')
-  const run = harness(directory, () => new Response('down', { status: 503 }), { retryDelaysMs: [] })
-  for (const name of foreign) writeFileSync(join(run.staging, name), 'someone else')
-  await failure(downloadVerifiedInstaller(run.request))
+  const down = harness(directory, () => new Response('down', { status: 503 }), { retryDelaysMs: [] })
+  await failure(downloadVerifiedInstaller(down.request))
   const good = harness(directory, () => ok())
-  for (const name of foreign) writeFileSync(join(good.staging, name), 'someone else')
   await downloadVerifiedInstaller(good.request)
-  for (const folder of [directory, run.staging, good.staging]) {
-    for (const name of foreign) {
-      assert.equal(readFileSync(join(folder, name), 'utf8'), 'someone else', `${name} is untouched`)
-    }
-  }
+  assert.deepEqual(files(directory), [...foreign, NAME].sort())
   for (const name of foreign) {
-    rmSync(join(run.staging, name))
-    rmSync(join(good.staging, name))
+    assert.equal(readFileSync(join(directory, name), 'utf8'), 'someone else', `${name} is untouched`)
   }
 }
 
-// 19. A volume without hard links gets an exclusive copy that is checked again.
+// 19. A staged download abandoned long ago (the app was closed) is cleared; nothing else is.
 {
-  const noLink = async (): Promise<void> => {
-    throw Object.assign(new Error('EXDEV: cross-device link not permitted'), { code: 'EXDEV' })
-  }
   const directory = scratch()
-  const run = harness(directory, () => ok(), { fileSystem: { link: noLink } })
-  const result = await downloadVerifiedInstaller(run.request)
-  assert.deepEqual(files(directory), [NAME])
-  assert.equal(sha(readFileSync(result.path)), asset.digest)
-
-  // The copy is exclusive too: an existing different file is kept and a new name is used.
-  const taken = scratch()
-  writeFileSync(join(taken, NAME), 'kept')
-  const second = harness(taken, () => ok(), { fileSystem: { link: noLink } })
-  const numbered = await downloadVerifiedInstaller(second.request)
-  assert.equal(numbered.fileName, 'MT3K-Launcher-Setup-0.1.4-mt3k.25-x64-2.exe')
-  assert.equal(readFileSync(join(taken, NAME), 'utf8'), 'kept')
-
-  // A copy that comes out wrong, or breaks halfway, leaves no installer behind.
-  for (const brokenCopy of [
-    async (_from: string, to: string): Promise<void> => {
-      writeFileSync(to, payload.subarray(0, 1000))
-    },
-    async (from: string, to: string, mode?: number): Promise<void> => {
-      await copyFile(from, to, mode)
-      writeFileSync(to, Buffer.alloc(payload.byteLength, 9))
-    },
-    async (_from: string, to: string): Promise<void> => {
-      writeFileSync(to, 'half')
-      throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' })
-    }
-  ]) {
-    const broken = scratch()
-    const attempt = harness(broken, () => ok(), {
-      fileSystem: { link: noLink, copyFile: brokenCopy as typeof copyFile }
-    })
-    const error = await failure(downloadVerifiedInstaller(attempt.request))
-    assert.equal(error.reason, 'save-failed')
-    assert.deepEqual(files(broken), [], 'a bad copy is removed')
+  const abandoned = `${NAME}.aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.part`
+  const lookalikes = [
+    `${NAME}.aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.part.bak`,
+    `${NAME}.aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeef.part`, // right shape, but touched an hour ago
+    `X${NAME}.aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.part`,
+    'MT3K-Launcher-Setup-0x1x4-mt3k.25-x64.exe.aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.part'
+  ]
+  const now = Date.now()
+  const old = new Date(now - 25 * 60 * 60 * 1_000)
+  const recent = new Date(now - 60 * 60 * 1_000)
+  for (const name of [abandoned, ...lookalikes]) {
+    writeFileSync(join(directory, name), 'left behind')
+    utimesSync(join(directory, name), old, old)
   }
+  const touchedRecently = lookalikes.find((name) => name.endsWith('eeeeeeeeeeef.part'))
+  assert.ok(touchedRecently)
+  utimesSync(join(directory, touchedRecently), recent, recent)
+  const run = harness(directory, () => ok(), { now: () => now })
+  await downloadVerifiedInstaller(run.request)
+  assert.deepEqual(files(directory), [...lookalikes, NAME].sort())
+}
+
+// 20. A folder that cannot hold hard links gets nothing: there is no safe way to publish there.
+{
+  for (const code of ['EXDEV', 'EPERM', 'ENOTSUP', 'ENOENT']) {
+    const directory = scratch()
+    writeFileSync(join(directory, 'prior.txt'), 'prior')
+    const run = harness(directory, () => ok(), {
+      fileSystem: {
+        link: async () => {
+          throw Object.assign(new Error(`${code}: link not possible`), { code })
+        }
+      }
+    })
+    const error = await failure(downloadVerifiedInstaller(run.request))
+    assert.equal(error.reason, 'save-failed')
+    assert.deepEqual(files(directory), ['prior.txt'], `${code}: nothing is published or removed`)
+    assert.equal(readFileSync(join(directory, 'prior.txt'), 'utf8'), 'prior')
+  }
+  // A name that is taken by a different file is kept, whatever the link reports afterwards.
+  const taken = scratch()
+  writeFileSync(join(taken, NAME), 'prior')
+  let calls = 0
+  const run = harness(taken, () => ok(), {
+    fileSystem: {
+      link: async () => {
+        calls += 1
+        throw Object.assign(new Error('EEXIST'), { code: calls === 1 ? 'EEXIST' : 'EIO' })
+      }
+    }
+  })
+  const error = await failure(downloadVerifiedInstaller(run.request))
+  assert.equal(error.reason, 'save-failed')
+  assert.deepEqual(files(taken), [NAME])
+  assert.equal(readFileSync(join(taken, NAME), 'utf8'), 'prior')
 }
 
 // 14. The Xbox Mode build (which updates from the zip) can still find the installer asset.
@@ -469,7 +501,6 @@ for (const name of ['..\\evil.exe', '../evil.exe', 'setup.zip', 'a b.exe', '', `
     assert.ok(preload.includes(`IPC.${channel}`), `${channel} is exposed`)
   }
   assert.match(service, /app\.getPath\('downloads'\)/)
-  assert.match(service, /stagingDirectory: this\.updatesDirectory/)
   assert.match(
     handlers,
     /handleExternalOpen\(IPC\.appUpdateRevealInstaller, \(\) => appUpdateService\.revealInstaller\(\)\)/,
@@ -501,10 +532,13 @@ for (const name of ['..\\evil.exe', '../evil.exe', 'setup.zip', 'a b.exe', '', `
   }
 }
 
-// Whatever happened above, the private staging folders end up empty.
-for (const staging of stagingDirectories) {
-  assert.deepEqual(files(staging), [], 'no staged download is left behind')
+// Whatever happened above, no download of this run is left waiting in any folder.
+for (const directory of scratchDirectories) {
+  const waiting = files(directory).filter(
+    (name) => stagedInstallerPattern(NAME).test(name) && name !== `${NAME}.11111111-2222-4333-8444-555555555555.part` && !name.endsWith('eeeeeeeeeeef.part')
+  )
+  assert.deepEqual(waiting, [], 'no staged download is left behind')
 }
 
 for (const directory of scratchDirectories) rmSync(directory, { recursive: true, force: true })
-console.log('verify-update-installer-download: ok (20 groups)')
+console.log('verify-update-installer-download: ok (21 groups)')

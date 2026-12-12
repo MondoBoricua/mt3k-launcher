@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { constants as fsConstants, createReadStream } from 'node:fs'
-import { copyFile, link, mkdir, open, rm, stat } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { link, mkdir, open, readdir, rm, stat } from 'node:fs/promises'
 import { join, parse } from 'node:path'
 
 /** What the release manifest promises about the installer, already validated by the update policy. */
@@ -28,10 +28,10 @@ export interface InstallerDownloadRequest {
   asset: InstallerAsset
   /** Folder the user can reach, normally Downloads. */
   directory: string
-  /** Private folder of the app where the download is written and checked before it is published. */
-  stagingDirectory: string
-  /** Replaceable for tests; a volume without hard links makes `link` fail and `copyFile` take over. */
-  fileSystem?: Partial<Pick<typeof import('node:fs/promises'), 'link' | 'copyFile'>>
+  /** Replaceable for tests: a volume without hard links makes `link` fail. */
+  fileSystem?: Partial<Pick<typeof import('node:fs/promises'), 'link'>>
+  /** Replaceable for tests. */
+  now?: () => number
   userAgent: string
   signal: AbortSignal
   /** Resolves redirects to a URL on an allowed host, or rejects. */
@@ -59,8 +59,36 @@ const DEFAULT_STALL_TIMEOUT_MS = 45_000
 const DEFAULT_CONNECT_TIMEOUT_MS = 30_000
 const DEFAULT_RETRY_DELAYS_MS: readonly number[] = [2_000, 6_000]
 const MAX_NAME_ATTEMPTS = 50
-/** Name of the staged download; the update cache cleanup recognises it. */
-export const MANUAL_INSTALLER_PART_PATTERN = /^manual-installer-[a-f0-9-]{36}\.part$/
+const UUID_PATTERN = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
+/** A staged download that nobody finished (the app was closed) is cleared after this long. */
+const STALE_STAGED_DOWNLOAD_MS = 24 * 60 * 60 * 1_000
+
+/** `<installer name>.<uuid>.part`: the only names this module ever creates besides the installer itself. */
+export function stagedInstallerPattern(assetName: string): RegExp {
+  // Asset names are limited to letters, digits, dot, dash and underscore before they get here.
+  const escapedName = assetName.replace(/[^a-zA-Z0-9_-]/g, (character) => '\\' + character)
+  return new RegExp('^' + escapedName + '\\.' + UUID_PATTERN + '\\.part$')
+}
+
+/** Clears staged downloads of this installer that were abandoned long ago. Only regular
+ * files with the exact generated name and an old modification time are removed. */
+async function removeAbandonedStagedDownloads(
+  directory: string,
+  assetName: string,
+  now: number
+): Promise<void> {
+  try {
+    const pattern = stagedInstallerPattern(assetName)
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      if (!entry.isFile() || !pattern.test(entry.name)) continue
+      const path = join(directory, entry.name)
+      const info = await stat(path)
+      if (now - info.mtimeMs >= STALE_STAGED_DOWNLOAD_MS) await rm(path, { force: true })
+    }
+  } catch {
+    // Tidying up is optional; a folder that cannot be listed just keeps its files.
+  }
+}
 
 function errorCode(error: unknown): string | undefined {
   return error && typeof error === 'object' && 'code' in error
@@ -220,46 +248,22 @@ async function transferOnce(request: InstallerDownloadRequest, partialPath: stri
   }
 }
 
-/** Gives the staged file its place in the folder. A hard link is the same
- * verified file under a second name; where the volume cannot link, the copy is
- * exclusive and is checked again before it counts. Throws EEXIST when the name is taken. */
-async function placeVerified(
-  request: InstallerDownloadRequest,
-  stagedPath: string,
-  path: string
-): Promise<void> {
-  const linkFile = request.fileSystem?.link ?? link
-  const copy = request.fileSystem?.copyFile ?? copyFile
-  try {
-    await linkFile(stagedPath, path)
-    return
-  } catch (error) {
-    if (errorCode(error) === 'EEXIST') throw error
-  }
-  try {
-    await copy(stagedPath, path, fsConstants.COPYFILE_EXCL)
-  } catch (error) {
-    // EEXIST means the file was there before and is not ours to touch.
-    if (errorCode(error) !== 'EEXIST') await rm(path, { force: true }).catch(() => undefined)
-    throw error
-  }
-  if (!(await matchesAsset(path, request.asset))) {
-    await rm(path, { force: true }).catch(() => undefined)
-    throw new Error('The copied installer does not match the verified download')
-  }
-}
-
-/** Publishes the verified file under a name nothing else holds; never replaces a file. */
+/** Publishes the verified file under a name nothing else holds. A hard link is the same
+ * verified file under a second name and cannot replace anything: it either appears whole or
+ * not at all. Where the folder cannot hold hard links nothing is published, because no other
+ * operation gives both guarantees. */
 async function publishWithoutReplacing(
   request: InstallerDownloadRequest,
   stagedPath: string
 ): Promise<InstallerDownloadResult> {
-  const { asset, directory } = request
+  const { asset, directory, signal } = request
+  const linkFile = request.fileSystem?.link ?? link
   for (let index = 0; index < MAX_NAME_ATTEMPTS; index++) {
+    if (signal.aborted) throw new Error('Installer download aborted')
     const fileName = numberedName(asset.name, index)
     const path = join(directory, fileName)
     try {
-      await placeVerified(request, stagedPath, path)
+      await linkFile(stagedPath, path)
       return { path, fileName, reused: false }
     } catch (error) {
       if (errorCode(error) !== 'EEXIST') throw error
@@ -271,10 +275,11 @@ async function publishWithoutReplacing(
 
 /**
  * Saves the release installer where the user can run it by hand. The download
- * is written to a private file of the app, the closed file is compared with the
- * size and SHA-256 GitHub publishes for the asset, and only then does it appear
- * in the folder under its real name. A failed, cancelled or tampered download
- * never leaves a runnable file behind, and no existing file is replaced.
+ * is written next to its destination under a fresh name that is not runnable,
+ * the closed file is compared with the size and SHA-256 GitHub publishes for
+ * the asset, and only then does it get its real name. A failed, cancelled or
+ * tampered download never leaves a runnable file behind, and nothing that was
+ * already in the folder is written, replaced or removed.
  */
 export async function downloadVerifiedInstaller(
   request: InstallerDownloadRequest
@@ -288,7 +293,6 @@ export async function downloadVerifiedInstaller(
   if (signal.aborted) throw aborted()
   try {
     await mkdir(directory, { recursive: true })
-    await mkdir(request.stagingDirectory, { recursive: true })
   } catch {
     throw new InstallerDownloadError('save-failed', 'The download folder is not available')
   }
@@ -297,9 +301,11 @@ export async function downloadVerifiedInstaller(
     if (signal.aborted) throw aborted()
     return { path: existing, fileName: asset.name, reused: true }
   }
+  await removeAbandonedStagedDownloads(directory, asset.name, (request.now ?? Date.now)())
 
-  // A fresh name per download, created exclusively: nothing that was already there is ever written or removed.
-  const stagedPath = join(request.stagingDirectory, `manual-installer-${randomUUID()}.part`)
+  // A fresh name per download, created exclusively. From here on this file is the only
+  // thing the function may remove.
+  const stagedPath = join(directory, `${asset.name}.${randomUUID()}.part`)
   try {
     await (await open(stagedPath, 'wx')).close()
   } catch {
@@ -336,10 +342,10 @@ export async function downloadVerifiedInstaller(
         'The installer does not match the published SHA-256'
       )
     }
-    if (signal.aborted) throw aborted()
     try {
       return await publishWithoutReplacing(request, stagedPath)
     } catch {
+      if (signal.aborted) throw aborted()
       throw new InstallerDownloadError('save-failed', 'The installer could not be saved')
     }
   } finally {

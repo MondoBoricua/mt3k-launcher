@@ -2271,6 +2271,7 @@ export const russian = {
   "appUpdate.installer.retry": "Повторить загрузку",
   "appUpdate.installer.reveal": "Показать в папке",
   "appUpdate.installer.revealHint": "Открывает «Загрузки» с выбранным установщиком.",
+  "appUpdate.installer.revealFailed": "Не удалось открыть папку. Установщик по-прежнему находится в папке «Загрузки».",
   "appUpdate.notification.installerSavedTitle": "Установщик скачан",
   "appUpdate.notification.installerSavedBody": "{file} находится в папке «Загрузки».",
   "appUpdate.notification.installerFailedTitle": "Установщик не скачан",

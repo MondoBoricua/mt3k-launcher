@@ -26,6 +26,7 @@ export function AppUpdatePrompt(): JSX.Element | null {
   const dismissPrompt = useAppUpdateStore((state) => state.dismissPrompt)
   const downloadInstaller = useAppUpdateStore((state) => state.downloadInstaller)
   const revealInstaller = useAppUpdateStore((state) => state.revealInstaller)
+  const dialogRef = useRef<HTMLDivElement>(null)
   const updateButtonRef = useRef<HTMLButtonElement>(null)
   const installerButtonRef = useRef<HTMLButtonElement>(null)
   const revealButtonRef = useRef<HTMLButtonElement>(null)
@@ -38,45 +39,46 @@ export function AppUpdatePrompt(): JSX.Element | null {
 
   useBackHandler(dismissPrompt)
 
-  // Pressing an action disables it (and "saved" swaps the button), which would leave the
-  // controller with nothing focused. Hand the focus to the action that makes sense next,
-  // but only when the user has not already moved it somewhere else in the prompt.
   const installerState = installer?.state
+  // Pressing an action disables it, and "saved" swaps one button for another; either would
+  // leave the controller with nothing usable focused. This names the action that makes
+  // sense in each state.
+  const preferredAction = (): HTMLButtonElement | null =>
+    (installerState === 'saved'
+      ? revealButtonRef.current
+      : installerState === 'failed'
+        ? installerButtonRef.current
+        : working || installerBusy
+          ? laterButtonRef.current
+          : updateButtonRef.current) ?? laterButtonRef.current
+
+  useEffect(() => {
+    const previousFocus = document.activeElement as HTMLElement | null
+    return () => {
+      if (previousFocus?.isConnected) requestAnimationFrame(() => focusElement(previousFocus))
+    }
+  }, [])
+
+  // Runs on entry and on every state change. Focus that is already on an enabled control
+  // of this prompt is the user's choice and stays; anything else (the page behind, a
+  // control that just became disabled, nothing at all) is replaced.
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
       const active = document.activeElement
       const focusIsUsable =
         active instanceof HTMLElement &&
-        active !== document.body &&
-        active.isConnected &&
+        dialogRef.current?.contains(active) === true &&
         !active.matches(':disabled')
-      if (focusIsUsable) return
-      const target =
-        installerState === 'saved'
-          ? revealButtonRef.current
-          : installerState === 'failed'
-            ? installerButtonRef.current
-            : working || installerBusy
-              ? laterButtonRef.current
-              : updateButtonRef.current
-      focusElement(target ?? laterButtonRef.current, { ensureVisible: false })
+      if (!focusIsUsable) focusElement(preferredAction(), { ensureVisible: false })
     })
     return () => cancelAnimationFrame(frame)
+    // preferredAction only reads the three values below and refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [installerState, installerBusy, working])
-
-  useEffect(() => {
-    const previousFocus = document.activeElement as HTMLElement | null
-    const frame = requestAnimationFrame(() =>
-      focusElement(updateButtonRef.current, { ensureVisible: false })
-    )
-    return () => {
-      cancelAnimationFrame(frame)
-      if (previousFocus?.isConnected) requestAnimationFrame(() => focusElement(previousFocus))
-    }
-  }, [])
 
   return createPortal(
     <motion.div
+      ref={dialogRef}
       data-focus-scope="active"
       data-app-update-prompt="true"
       role="dialog"
