@@ -37,6 +37,9 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Verify release notes
+        run: npm run verify:release-notes
+
       - name: Verify rename migration
         run: npm run verify:rename-migration
 

@@ -99,6 +99,7 @@
     "verify:store-releases": "node --experimental-strip-types scripts/verify-store-releases.ts",
     "verify:store-catalog": "node --experimental-strip-types scripts/verify-store-catalog.ts",
     "verify:steam-wishlist": "node --experimental-strip-types scripts/verify-steam-wishlist.ts",
+    "verify:release-notes": "node scripts/verify-release-notes.mjs",
     "verify:updates": "node --experimental-strip-types scripts/verify-app-updates.ts",
     "verify:update-installer": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-update-installer-download.ts",
     "verify:community-updates": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-community-updates.ts",

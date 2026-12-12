@@ -23,9 +23,9 @@ export function releaseNotes(changelog, version) {
       line
         .replace(/^#{3,}\s+/, '')
         .replace(/\*\*([^*]+)\*\*/g, '$1')
-        .replace(/\*([^*\s][^*]*)\*/g, '$1')
+        .replace(/\*(?!\.)([^*\s](?:[^*]*[^*\s])?)\*/g, '$1')
         .replace(/`([^`]+)`/g, '$1')
-        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        .replace(/\[([^\]]+)\]\((?:[^()]|\([^()]*\))+\)/g, '$1')
     )
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
