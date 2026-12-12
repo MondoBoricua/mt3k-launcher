@@ -854,6 +854,21 @@ function findArtworkGame(gameId: string): LibraryGame | null {
   }
 }
 
+// LICENSE has no extension and Windows has no default app for .md, so shell.openPath would
+// show the "open with" picker. Notepad ships with Windows and reads both.
+async function openTextDocument(path: string): Promise<boolean> {
+  if (!existsSync(path)) return false
+  if (process.platform !== 'win32') return (await shell.openPath(path)) === ''
+  return new Promise<boolean>((resolve) => {
+    const viewer = spawn('notepad.exe', [path], { detached: true, stdio: 'ignore', windowsHide: false })
+    viewer.once('error', () => resolve(false))
+    viewer.once('spawn', () => {
+      viewer.unref()
+      resolve(true)
+    })
+  })
+}
+
 export function registerIpcHandlers(
   mainWindow: BrowserWindow,
   options: { setSteamControllerPaused?: (paused: boolean) => void; startedInBackground?: boolean } = {}
@@ -1637,9 +1652,9 @@ export function registerIpcHandlers(
     guestModeService.assertActionAllowed('change-settings')
     const file = document === 'license' ? 'LICENSE' : document === 'notices' ? 'THIRD_PARTY_NOTICES.md' : null
     if (!file) return false
-    const root = app.isPackaged ? process.resourcesPath : app.getAppPath()
+    const path = join(app.isPackaged ? process.resourcesPath : app.getAppPath(), file)
     try {
-      return (await shell.openPath(join(root, file))) === ''
+      return await openTextDocument(path)
     } catch {
       return false
     }
