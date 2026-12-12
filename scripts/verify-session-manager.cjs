@@ -78,6 +78,20 @@ module.exports = async function verifySessionManager(policy) {
     console.log('Sampler pipe failure: child stopped and fresh sample accepted.')
   }
 
+  {
+    const { session, children } = samplerFixture()
+    assert.equal(await session.getProviderPresenceSnapshot(), undefined)
+    assert.equal(children[0].killed, false, 'allow a slow first sample')
+    now += 10_000
+    const retry = session.getProviderPresenceSnapshot()
+    assert.equal(children[0].killed, true, 'replace a silent sampler even before sequence one')
+    children[1].stdout.write('{"Kind":"snapshot","Processes":[]}\n')
+    assert.equal((await retry).sequence, 1)
+    session.finalizeForShutdown()
+    now -= 10_000
+    console.log('Silent sampler: startup grace respected and stalled child replaced.')
+  }
+
   const manager = new GameSessionManager(win)
   Object.assign(manager, { status: { phase: 'running' }, recoveryOpen: true,
     activeToken: 7, closeRoot: { pid: 32, created: 1700 } })

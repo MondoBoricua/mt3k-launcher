@@ -1177,6 +1177,7 @@ export class GameSessionManager extends EventEmitter {
   } | undefined
   private providerPresenceTimer: ReturnType<typeof setTimeout> | null = null
   private providerLivenessTimer: ReturnType<typeof setInterval> | null = null
+  private providerSamplerStartedAt = 0
   private providerPresenceSampler: WindowsProcessSampler | null = null
   private providerPresenceDisposed = false
   private providerAttachedGameId: string | undefined
@@ -2169,6 +2170,7 @@ try {
     const sampler = new WindowsProcessSampler()
     try {
       sampler.start()
+      this.providerSamplerStartedAt = Date.now()
       this.providerPresenceSampler = sampler
       return sampler
     } catch {
@@ -2186,19 +2188,19 @@ try {
   private async getProviderPresenceSnapshot(): Promise<ProcessSnapshot | undefined> {
     let sampler = this.ensureProviderPresenceSampler()
     if (!sampler) return undefined
-    let current = sampler.getLatest()
+    const current = sampler.getLatest()
     if (
       current.sequence > 0 &&
       Date.now() - current.capturedAt <= PROVIDER_PRESENCE_STALL_TIMEOUT_MS
     ) {
       return current
     }
-    if (current.sequence > 0) {
+    // A hung PowerShell startup never advances sequence, so it has no capture time.
+    if (current.sequence > 0 || Date.now() - this.providerSamplerStartedAt >= PROCESS_STALL_TIMEOUT_MS) {
       sampler.stop()
       if (this.providerPresenceSampler === sampler) this.providerPresenceSampler = null
       sampler = this.ensureProviderPresenceSampler()
       if (!sampler) return undefined
-      current = sampler.getLatest()
     }
     try {
       const snapshot = await sampler.waitForNext(0, SNAPSHOT_TIMEOUT_MS)
