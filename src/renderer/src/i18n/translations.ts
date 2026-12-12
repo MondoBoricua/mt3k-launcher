@@ -825,7 +825,7 @@ export const translations = {
       'Steam gibt den Fortschritt an MT3K Launcher weiter; Pausieren und Fortsetzen bleiben jedoch in Steams Downloadverwaltung.',
     'downloads.info.open': 'Transfer-Info',
     'downloads.info.close': 'Infopanel schließen',
-    'downloads.info.eyebrow': 'MT3K // LINK STATUS',
+    'downloads.info.eyebrow': 'MT3K // VERBINDUNGSSTATUS',
     'downloads.info.title': 'Transfer-Telemetrie',
     'downloads.info.live': 'Aktiver Kanal',
     'downloads.info.speed': 'Geschwindigkeit',

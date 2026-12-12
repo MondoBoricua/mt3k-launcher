@@ -231,6 +231,15 @@ async function main() {
     fs.writeFile(path.join(output, 'download-info-1280-de.png'), image.toPNG())
   )
 
+  for (const [language, heading] of [
+    ['en', 'LINK STATUS'], ['es', 'ESTADO DE CONEXIÓN'], ['ru', 'СОСТОЯНИЕ КАНАЛА'], ['de', 'VERBINDUNGSSTATUS']
+  ]) {
+    await js(`downloadCenterQA.setPresentation("${language}", "normal", "midnight")`)
+    await settle()
+    assert.equal(await js('document.querySelector("[data-download-info-panel] header p").textContent'),
+      'MT3K // ' + heading, language + ': localized diagnostics heading')
+  }
+
   await js('downloadCenterQA.back()')
   await settle()
   assert.equal(await js('Boolean(document.querySelector("[data-download-info-panel=true]"))'), false)
