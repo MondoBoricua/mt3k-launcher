@@ -2,6 +2,27 @@
 
 MT3K Launcher empezó como la MT3K Edition, un fork de ORBIT 0.1.4 de Luis Garcia. Las versiones mantienen el formato `X.Y.Z-mt3k.N` para que las actualizaciones dentro de la app sigan funcionando.
 
+## 0.1.4-mt3k.25
+
+Base: ORBIT 0.1.4 con los cambios de 0.1.4-mt3k.24.
+
+### Novedades
+
+- **Tú eliges cómo actualizar.** Cuando sale una versión nueva, el aviso ahora pregunta cómo quieres instalarla:
+  - **Actualizar ahora**: como siempre, MT3K Launcher la descarga, la comprueba y se reinicia solo.
+  - **Descargar instalador**: guarda el instalador de la release de GitHub en tu carpeta Descargas para que lo ejecutes tú cuando quieras. Al terminar puedes abrir la carpeta con el archivo ya seleccionado.
+
+  La misma opción está en Ajustes > Actualizaciones. El instalador se comprueba con el tamaño y el SHA-256 que GitHub publica para ese archivo antes de aparecer en Descargas; si la descarga falla, se cancela o no coincide, no queda ningún archivo a medias, y nunca se reemplaza un archivo que ya tuvieras.
+
+### Arreglos
+
+- **Instalar una versión nueva ya no puede dejar el launcher sin arrancar.** Al instalar, la copia que usa el modo Xbox se borraba antes de copiar la nueva; si Windows volvía a abrir el launcher justo en ese momento, la copia quedaba a medias y el launcher no arrancaba hasta reinstalar. Ahora la copia nueva se prepara aparte y solo se intercambia cuando está completa; si algo falla, se queda (o vuelve) la versión que tenías.
+- **Seguimiento de juegos más firme.** El vigilante de procesos se recupera si su lector se rompe o no llega a dar la primera lectura, y un juego lanzado justo después de reiniciarse el vigilante ya no se compara con una lista de procesos vieja.
+- **Mando.** Al desconectar un mando ya no quedan botones "pulsados" en memoria. El foco ya no cae en botones ocultos o deshabilitados, ni se escapa a los controles tapados por el panel de información de Descargas.
+- **Descargas.** Una respuesta tardía de una descarga ya no desbloquea los botones de otra.
+- **Biblioteca.** Si falla una sincronización que pediste a mano, ahora te avisa en vez de quedarse callada.
+- **Textos.** La cabecera del panel de información de Descargas ya sale traducida en español y alemán.
+
 ## 0.1.4-mt3k.24
 
 Base: ORBIT 0.1.4 con los cambios de 0.1.4-mt3k.23.
