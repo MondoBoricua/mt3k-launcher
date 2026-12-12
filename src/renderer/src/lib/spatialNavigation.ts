@@ -22,11 +22,13 @@ export function isElementWithinActiveFocusScope(element: HTMLElement): boolean {
 }
 
 export function getFocusableElements(): HTMLElement[] {
-  const activeScope = getActiveFocusScope()
-  const root: ParentNode = activeScope ?? document
+  return focusableElementsIn(getActiveFocusScope() ?? document)
+}
+
+function focusableElementsIn(root: ParentNode): HTMLElement[] {
   return Array.from(
     root.querySelectorAll<HTMLElement>('[data-focusable]:not([data-disabled="true"])')
-  ).filter(isVisibleFocusTarget)
+  ).filter((element) => !element.matches(':disabled') && isVisibleFocusTarget(element))
 }
 
 /**
@@ -968,8 +970,7 @@ function animateScrollTo(
 export function focusFirstIn(container: ParentNode = document): void {
   const activeScope = getActiveFocusScope()
   const root = activeScope && container === document ? activeScope : container
-  const el = root.querySelector<HTMLElement>('[data-focusable]:not([data-disabled="true"])')
-  focusElement(el)
+  focusElement(focusableElementsIn(root)[0] ?? null)
 }
 
 export function moveFocus(
