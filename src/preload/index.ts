@@ -873,6 +873,8 @@ const orbitApi = {
   },
   app: {
     getLogPath: (): Promise<string> => ipcRenderer.invoke(IPC.appLogPath),
+    openLegalDocument: (document: 'license' | 'notices'): Promise<boolean> =>
+      ipcRenderer.invoke(IPC.appOpenLegalDocument, document),
     openLogFolder: (): Promise<boolean> => ipcRenderer.invoke(IPC.appOpenLogFolder),
     getVersion: (): Promise<string> => ipcRenderer.invoke(IPC.appVersion),
     updates: {

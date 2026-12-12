@@ -2314,6 +2314,7 @@ export const IPC = {
   customApplicationCancel: 'applications:custom:cancel',
   appVersion: 'app:version',
   appLogPath: 'app:log-path',
+  appOpenLegalDocument: 'app:open-legal-document',
   appOpenLogFolder: 'app:open-log-folder',
   appUpdateGet: 'app:update:get',
   appUpdateCheck: 'app:update:check',

@@ -797,10 +797,7 @@ export function SettingsView(): JSX.Element {
   const direction = useSettingsNavigationStore((s) => s.direction)
   const setPage = useSettingsNavigationStore((s) => s.setPage)
   const hiddenPages = useSettingsNavigationStore((s) => s.hiddenPages)
-  const setHiddenPages = useSettingsNavigationStore((s) => s.setHiddenPages)
   const orbitPlusIncluded = orbitPlusSnapshot.communityEdition === true
-  // MT3K community edition: Plus is unlocked locally, so its settings page is not offered.
-  useEffect(() => setHiddenPages(orbitPlusIncluded ? ['plus'] : []), [orbitPlusIncluded, setHiddenPages])
   const visiblePages = useMemo(
     () => SETTINGS_PAGES.filter((item) => !hiddenPages.includes(item.id)),
     [hiddenPages]
@@ -917,6 +914,16 @@ export function SettingsView(): JSX.Element {
   const [logPath, setLogPath] = useState('')
   const [recoveryError, setRecoveryError] = useState(false)
   const [steamClientError, setSteamClientError] = useState(false)
+  const [legalDocumentError, setLegalDocumentError] = useState(false)
+  const openLegalDocument = async (document: 'license' | 'notices'): Promise<void> => {
+    setLegalDocumentError(false)
+    try {
+      const opened = await window.api.app.openLegalDocument(document)
+      setLegalDocumentError(!opened)
+    } catch {
+      setLegalDocumentError(true)
+    }
+  }
   const [logFolderError, setLogFolderError] = useState(false)
   const [settings, setSettings] = useState<OrbitSettings | null>(null)
   const [achievementSyncError, setAchievementSyncError] = useState(false)
@@ -1054,6 +1061,8 @@ export function SettingsView(): JSX.Element {
               value: t(notificationsEnabled ? 'settings.summary.on' : 'settings.summary.off')
             }
           ]
+        : page === 'plus' && orbitPlusIncluded
+          ? [{ label: t('settings.summary.plusAccess'), value: t('orbitPlus.status.community') }]
         : page === 'plus'
           ? [
               {
@@ -1520,7 +1529,7 @@ export function SettingsView(): JSX.Element {
             <SettingsPageLead
               icon={activePage.icon}
               title={t(activePage.labelKey)}
-              description={t(activePage.bodyKey)}
+              description={t(page === 'plus' && orbitPlusIncluded ? 'orbitPlus.community.title' : activePage.bodyKey)}
               index={activePageIndex + 1}
               total={visiblePages.length}
               highlights={pageHighlights}
@@ -1528,7 +1537,7 @@ export function SettingsView(): JSX.Element {
                 page === 'updates'
                   ? 'settings.updates.localCheck'
                   : page === 'plus'
-                    ? 'orbitPlus.secureLabel'
+                    ? orbitPlusIncluded ? 'orbitPlus.status.community' : 'orbitPlus.secureLabel'
                     : 'settings.autoSave'
               )}
             />
@@ -2212,8 +2221,10 @@ export function SettingsView(): JSX.Element {
                   id="plus"
                   icon={Crown}
                   title={t('settings.page.plus')}
-                  description={t('settings.section.plusBody')}><OrbitPlusPanel /></SettingsSection
+                  description={t(orbitPlusIncluded ? 'orbitPlus.featuresTitle' : 'settings.section.plusBody')}
                 >
+                  <OrbitPlusPanel />
+                </SettingsSection>
               </div>
             )}
 
@@ -3838,7 +3849,6 @@ export function SettingsView(): JSX.Element {
                   <p className="text-sm text-muted">
                     {t('settings.about.version', { version: version || '—' })}
                   </p>
-                  <p className="mt-1 text-xs text-white/45">{t('settings.about.credit')}</p>
                   <FocusableButton
                     variant="ghost"
                     className="mt-4"
@@ -3860,6 +3870,25 @@ export function SettingsView(): JSX.Element {
                       {t('settings.about.logFolderError')}
                     </p>
                   )}
+                  <div className="mt-5 border-t border-white/10 pt-4">
+                    <h3 className="text-base font-semibold text-white">{t('settings.about.legal')}</h3>
+                    <p className="mt-1 text-sm leading-relaxed text-white/75">
+                      {t('settings.about.credit')} {t('settings.about.terms')}
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-3">
+                      <FocusableButton variant="ghost" onClick={() => void openLegalDocument('license')}>
+                        {t('settings.about.license')}
+                      </FocusableButton>
+                      <FocusableButton variant="ghost" onClick={() => void openLegalDocument('notices')}>
+                        {t('settings.about.notices')}
+                      </FocusableButton>
+                    </div>
+                    {legalDocumentError && (
+                      <p role="alert" className="mt-2 text-sm text-red-300">
+                        {t('settings.about.documentError')}
+                      </p>
+                    )}
+                  </div>
                 </SettingsSection>
               </div>
             )}

@@ -1633,6 +1633,17 @@ export function registerIpcHandlers(
 
   ipcMain.handle(IPC.appVersion, () => getDisplayVersion())
   ipcMain.handle(IPC.appLogPath, () => diagnosticLog.path)
+  handleExternalOpen(IPC.appOpenLegalDocument, async (_event, document: unknown) => {
+    guestModeService.assertActionAllowed('change-settings')
+    const file = document === 'license' ? 'LICENSE' : document === 'notices' ? 'THIRD_PARTY_NOTICES.md' : null
+    if (!file) return false
+    const root = app.isPackaged ? process.resourcesPath : app.getAppPath()
+    try {
+      return (await shell.openPath(join(root, file))) === ''
+    } catch {
+      return false
+    }
+  })
   handleExternalOpen(IPC.appOpenLogFolder, async () => {
     guestModeService.assertActionAllowed('change-settings')
     try {

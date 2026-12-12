@@ -62,6 +62,7 @@
     "verify:cloud-plus": "node scripts/verify-cloud-gaming-plus.cjs",
     "verify:cloud-plus:live": "electron scripts/verify-cloud-gaming-plus-live.cjs",
     "verify:spatial-navigation": "node --experimental-strip-types scripts/verify-spatial-navigation.ts",
+    "verify:settings:community": "electron scripts/verify-settings-navigation.cjs --community",
     "verify:settings": "electron scripts/verify-settings-navigation.cjs",
     "verify:text-scale": "node --experimental-strip-types scripts/verify-text-scale.mjs && electron scripts/verify-settings-navigation.cjs --text-scale",
     "verify:web-controller": "node --experimental-strip-types scripts/verify-web-app-controller.ts",
