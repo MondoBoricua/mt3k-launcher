@@ -1651,7 +1651,8 @@ export function registerIpcHandlers(
   ipcMain.handle(IPC.appUpdateInstall, () => appUpdateService.install())
   ipcMain.handle(IPC.appUpdateDefer, () => appUpdateService.defer())
   ipcMain.handle(IPC.appUpdateDownloadInstaller, () => appUpdateService.downloadInstaller())
-  ipcMain.handle(IPC.appUpdateRevealInstaller, () => appUpdateService.revealInstaller())
+  // Opens the file manager, so the return-focus guard has to step aside like for any external window.
+  handleExternalOpen(IPC.appUpdateRevealInstaller, () => appUpdateService.revealInstaller())
   ipcMain.handle(IPC.backgroundServiceGetStatus, () => backgroundServiceManager.getStatus())
   ipcMain.handle(IPC.backgroundServiceControl, (_e, action: unknown) => {
     if (!BACKGROUND_SERVICE_ACTIONS.includes(action as OrbitBackgroundServiceAction)) {
