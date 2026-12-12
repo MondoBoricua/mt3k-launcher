@@ -5,7 +5,7 @@
 <h1 align="center">MT3K Launcher</h1>
 
 <p align="center">
-  Launcher de juegos <em>controller-first</em> para Windows, basado en ORBIT de Luis Garcia.
+  Launcher de juegos <em>controller-first</em> para Windows, mantenido por MT3K.
 </p>
 
 <p align="center">
@@ -143,8 +143,8 @@ Si tienes una idea o un bug en tu hardware, abre un [issue](https://github.com/M
 
 MT3K Launcher es software libre bajo la [GNU GPL v3](LICENSE), con la [excepción para el Discord Social SDK](LICENSE_EXCEPTION.md) heredada de ORBIT. Puedes usarlo, estudiarlo, modificarlo y redistribuirlo bajo los mismos términos, y el código fuente de cada build está en este repositorio.
 
-- **ORBIT**, la base de este proyecto: © Luis Garcia. [Sitio oficial](https://www.getorbitlauncher.com/).
-- **MT3K Launcher**, los cambios y el nombre nuevo: © MT3K.
+- **MT3K Launcher**: © MT3K, que lo desarrolla y mantiene.
+- **Código de origen**: MT3K Launcher parte de ORBIT 0.1.4 (© 2026 Luis Garcia, GPL-3.0), cuyo repositorio público ya no existe. Ese aviso de copyright se conserva porque la licencia lo exige.
 - **Ivan (España)**: idea del acompañante de Lossless Scaling.
 - **ROG Ally Life** ([fsr4-lite-rog-ally](https://github.com/db1522/fsr4-lite-rog-ally)): receta pública de FSR 4.1 Lite. El launcher la reimplementa; no incluye ese código.
 - **OptiScaler** (GPL-3.0): se descarga sin modificar al instalar FSR 4.1 Lite. No va empaquetado en MT3K Launcher.
@@ -152,4 +152,4 @@ MT3K Launcher es software libre bajo la [GNU GPL v3](LICENSE), con la [excepció
 
 ---
 
-**English.** MT3K Launcher is a controller-first game launcher for Windows based on ORBIT by Luis Garcia. It started as the ORBIT MT3K Edition fork of ORBIT 0.1.4 and continues independently since ORBIT's public repository disappeared in September 2026; it is not affiliated with ORBIT or its author. It adds ultrawide / 32:9 Home support, Steam removable-drive fixes, Steam metadata search, locally unlocked Plus features, in-app updates verified against GitHub's SHA-256 digests, and an experimental Xbox Mode registration through Windows Developer Mode that the installer offers. Updating from the MT3K Edition keeps your library, settings and Xbox Mode registration. GPL-3.0; the proprietary Discord Social SDK is added at build time and is not part of this repository. See [CHANGELOG.md](CHANGELOG.md).
+**English.** MT3K Launcher is a controller-first game launcher for Windows, developed and maintained by MT3K. It started as a fork of ORBIT 0.1.4 (© 2026 Luis Garcia, GPL-3.0) and has continued independently since ORBIT's public repository disappeared in September 2026; it is not affiliated with ORBIT or its author. It adds ultrawide / 32:9 Home support, Steam removable-drive fixes, Steam metadata search, locally unlocked Plus features, in-app updates verified against GitHub's SHA-256 digests, and an experimental Xbox Mode registration through Windows Developer Mode that the installer offers. Updating from the MT3K Edition keeps your library, settings and Xbox Mode registration. GPL-3.0; the proprietary Discord Social SDK is added at build time and is not part of this repository. See [CHANGELOG.md](CHANGELOG.md).

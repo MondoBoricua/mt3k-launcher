@@ -1,7 +1,11 @@
 # Third-party notices
 
-ORBIT is licensed under the GNU General Public License version 3 with the
+MT3K Launcher is licensed under the GNU General Public License version 3 with the
 additional permission described in [LICENSE_EXCEPTION.md](LICENSE_EXCEPTION.md).
+
+MT3K Launcher is Copyright © 2026 MT3K. It is a modified version of ORBIT 0.1.4,
+Copyright © 2026 Luis Garcia, released under the same license. MT3K has modified
+it since 2026-09-12; CHANGELOG.md lists the changes of each version.
 
 ## Discord Social SDK
 
