@@ -46,6 +46,36 @@ module.exports = async function verifySessionManager(policy) {
   const { GameSessionManager } = load('../src/main/gameSessionManager.ts')
   const win = { isDestroyed: () => false, isFocused: () => true, isVisible: () => true,
     isMinimized: () => false, setAlwaysOnTop() {}, on() {}, off() {} }
+  {
+    const { NativeHardwareControl } = load('../src/main/nativeHardwareControl.ts', {}, {
+      './controllerShortcut': await import('../src/main/controllerShortcut.ts')
+    })
+    const hooks = new Map()
+    const controller = new NativeHardwareControl({
+      getNativeWindowHandle: () => Buffer.alloc(8),
+      hookWindowMessage: (id, handler) => hooks.set(id, handler),
+      unhookWindowMessage: id => hooks.delete(id),
+      isDestroyed: () => false
+    }, { hardwareControlButton: 'menu', hardwareControlHoldSeconds: 2 })
+    Object.assign(controller, { getState: () => 1, rawData: () => 0, rawList: () => 0, registerRaw: () => 1 })
+    controller.initialize()
+    const press = key => {
+      controller.sample(key, { buttons: 0 }, 0)
+      controller.sample(key, { buttons: 16 }, 100)
+    }
+    for (const disconnect of [() => controller.enumerate(), hooks.get(0xfe)]) {
+      controller.devices.set('hid:1', undefined)
+      press('hid:1')
+      disconnect()
+      for (const map of [controller.holds, controller.masks, controller.pressedAt]) {
+        assert.equal(map.has('hid:1'), false, 'disconnect must release all HID state')
+      }
+    }
+    controller.dispose()
+    assert.equal(hooks.size, 0)
+    console.log('Controller disconnect: enumeration and device-change hooks release HID state.')
+  }
+
   function samplerFixture() {
     const { EventEmitter } = require('node:events')
     const { PassThrough } = require('node:stream')
