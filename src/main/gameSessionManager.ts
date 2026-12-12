@@ -695,7 +695,7 @@ class WindowsProcessSampler extends EventEmitter {
     )
     this.child = child
     const fail = (error: Error): void => {
-      if (this.stopping || this.failure) return
+      if (this.stopping || this.failure || this.child !== child) return
       this.failure = error
       this.reader?.close()
       this.reader = null
@@ -715,6 +715,11 @@ class WindowsProcessSampler extends EventEmitter {
     }
     const reader = createInterface({ input: child.stdout })
     this.reader = reader
+    reader.once('error', (error) => {
+      if (this.child !== child) return
+      fail(new Error(`Process monitor stream failed: ${error.message}`))
+      child.kill()
+    })
     reader.on('line', (line) => {
       if (!line.trim()) return
       try {

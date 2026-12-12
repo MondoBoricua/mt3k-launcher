@@ -46,6 +46,38 @@ module.exports = async function verifySessionManager(policy) {
   const { GameSessionManager } = load('../src/main/gameSessionManager.ts')
   const win = { isDestroyed: () => false, isFocused: () => true, isVisible: () => true,
     isMinimized: () => false, setAlwaysOnTop() {}, on() {}, off() {} }
+  function samplerFixture() {
+    const { EventEmitter } = require('node:events')
+    const { PassThrough } = require('node:stream')
+    const children = []
+    const { GameSessionManager } = load('../src/main/gameSessionManager.ts', {}, {
+      'node:child_process': { spawn() {
+        const child = Object.assign(new EventEmitter(), {
+          stdout: new PassThrough(), killed: false, kill() { this.killed = true }
+        })
+        children.push(child)
+        return child
+      } }
+    })
+    const session = new GameSessionManager(win)
+    session.ensureProviderPresenceSampler()
+    return { session, children }
+  }
+
+  {
+    const { session, children } = samplerFixture()
+    const pending = session.getProviderPresenceSnapshot()
+    children[0].stdout.emit('error', new Error('broken sampler pipe'))
+    assert.equal(await pending, undefined)
+    assert.equal(children[0].killed, true, 'stop the sampler after losing its output')
+    assert.equal(session.providerPresenceSampler, null)
+    session.ensureProviderPresenceSampler()
+    children[1].stdout.write('{"Kind":"snapshot","Processes":[]}\n')
+    assert.equal((await session.getProviderPresenceSnapshot()).sequence, 1)
+    session.finalizeForShutdown()
+    console.log('Sampler pipe failure: child stopped and fresh sample accepted.')
+  }
+
   const manager = new GameSessionManager(win)
   Object.assign(manager, { status: { phase: 'running' }, recoveryOpen: true,
     activeToken: 7, closeRoot: { pid: 32, created: 1700 } })
