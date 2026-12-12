@@ -15,6 +15,8 @@ app.commandLine.appendSwitch('disable-renderer-backgrounding')
 const fixture = `
 import React from 'react'
 import { createRoot } from 'react-dom/client'
+import { NotificationCenter } from '@renderer/components/NotificationCenter'
+import { useAuthStore } from '@renderer/state/authStore'
 import { LibraryView } from '@renderer/views/Library/LibraryView'
 import { useGamepadNavigation } from '@renderer/hooks/useGamepadNavigation'
 import { usePreferencesStore } from '@renderer/state/preferencesStore'
@@ -62,6 +64,7 @@ function api(parts = []) {
       calls.push(name)
       if (name === 'image.resolve' || name === 'image.hasCustom') return Promise.resolve(null)
       if (name === 'game.resolveCompletionTimes') return Promise.resolve({ ...completion, sourceGameId: Number(args[0].split(':')[1]) })
+      if (name === 'library.refresh') return Promise.reject(new Error('Offline'))
       if (name === 'library.statistics') return Promise.resolve(statistics)
       if (name === 'settings.get') return Promise.resolve(usePreferencesStore.getState())
       return Promise.resolve(null)
@@ -85,12 +88,22 @@ useOrbitPlusStore.setState({
 
 function Fixture() {
   useGamepadNavigation()
-  return <main className="h-screen overflow-hidden"><LibraryView /></main>
+  return <main className="h-screen overflow-hidden"><LibraryView /><NotificationCenter /></main>
 }
 
 createRoot(document.getElementById('root')).render(<Fixture />)
 window.installFilterQA = {
   errors, calls,
+  showRetry: () => {
+    useAuthStore.setState({ account: { steamId: '10' } })
+    useLibraryStore.setState({ snapshot: { ...snapshot, providerStatuses: [
+      { provider: 'steam', state: 'error', issue: 'source-unavailable', methods: [] }
+    ] } })
+  },
+  resetRetry: () => {
+    useAuthStore.setState({ account: null })
+    useLibraryStore.setState({ snapshot })
+  },
   back: () => triggerBack(),
   openStatistics: () => {
     const trigger = document.querySelector('[data-library-statistics-trigger]')
@@ -188,6 +201,16 @@ async function main() {
   try {
     await window.loadFile(path.join(output, 'index.html'))
     await wait(500)
+    await js('installFilterQA.showRetry()')
+    await wait(300)
+    const retry = '[...document.querySelectorAll("button")].find(b => b.textContent.includes("Erneut synchronisieren"))'
+    await js(retry + '.click()')
+    await wait(400)
+    assert.equal(await js('installFilterQA.calls.includes("library.refresh")'), true)
+    assert.equal(await js(retry + '.disabled'), false)
+    assert.equal(await js('document.body.innerText.includes("Die Synchronisierung konnte nicht gestartet werden")'), true,
+      'A failed manual library retry must notify the user')
+    await js('installFilterQA.resetRetry()')
     const all = ['Ember Tactics', 'Future Release', 'Glass Horizon', 'Install Me Later', 'Mosslight Valley', 'Nebula Protocol', 'Nebula Protocol', 'Quiet Signal']
     const installed = ['Future Release', 'Glass Horizon', 'Mosslight Valley', 'Nebula Protocol']
     const notInstalled = ['Ember Tactics', 'Install Me Later', 'Nebula Protocol', 'Quiet Signal']

@@ -1349,7 +1349,7 @@ export function LibraryView(): JSX.Element {
             data-focusable
             type="button"
             disabled={isRefreshing}
-            onClick={() => void refreshLibrary()}
+            onClick={() => void refreshLibrary({ manual: true })}
             className="flex shrink-0 items-center gap-2 rounded-full border border-amber-200/25 bg-amber-100/10 px-3 py-2 text-xs font-bold text-amber-50 transition-colors hover:bg-amber-100/15 disabled:cursor-wait disabled:opacity-60"
           >
             <RefreshCw size={14} className={isRefreshing ? 'animate-spin' : undefined} />
