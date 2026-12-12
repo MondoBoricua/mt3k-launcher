@@ -44,7 +44,9 @@ import {
   Trophy,
   Type,
   Undo2,
-  UserRound
+  UserRound,
+  FolderOpen,
+  HardDriveDownload
 } from 'lucide-react'
 import { SaveBackupDirectorySection } from './SaveBackupDirectorySection'
 import { SettingsSection, SettingsSections } from './SettingsSection'
@@ -109,7 +111,7 @@ import { playUiSound } from '@renderer/lib/uiAudio'
 import { notify } from '@renderer/state/notificationStore'
 import { latestLibraryActivity, normalizeLibraryTimestamp } from '@shared/libraryTime'
 import { useLibraryCollectionsStore } from '@renderer/state/libraryCollectionsStore'
-import { useAppUpdateStore } from '@renderer/state/appUpdateStore'
+import { installerFailureKey, useAppUpdateStore } from '@renderer/state/appUpdateStore'
 import { useSyncStore } from '@renderer/state/syncStore'
 import { openOrbitPlusSettings, useOrbitPlusStore } from '@renderer/state/orbitPlusStore'
 import type { TranslationKey } from '@renderer/i18n/translations'
@@ -952,6 +954,8 @@ export function SettingsView(): JSX.Element {
   const downloadAppUpdate = useAppUpdateStore((state) => state.download)
   const installAppUpdate = useAppUpdateStore((state) => state.install)
   const deferAppUpdate = useAppUpdateStore((state) => state.defer)
+  const downloadAppUpdateInstaller = useAppUpdateStore((state) => state.downloadInstaller)
+  const revealAppUpdateInstaller = useAppUpdateStore((state) => state.revealInstaller)
   const updateCheckInFlight = useRef(false)
   const pendingUpdateCount =
     (updateSnapshot?.windowsUpdates.length ?? 0) +
@@ -3123,7 +3127,7 @@ export function SettingsView(): JSX.Element {
                       aria-disabled={isRefreshingLibrary}
                       data-disabled={isRefreshingLibrary ? 'true' : undefined}
                       onClick={() => {
-                        if (!isRefreshingLibrary) void refreshLibrary()
+                        if (!isRefreshingLibrary) void refreshLibrary({ manual: true })
                       }}
                       className={`shrink-0 ${
                         isRefreshingLibrary ? 'cursor-wait opacity-50' : ''
@@ -3762,6 +3766,8 @@ export function SettingsView(): JSX.Element {
                   onDownload={() => void downloadAppUpdate()}
                   onInstall={() => void installAppUpdate()}
                   onDefer={() => void deferAppUpdate()}
+                  onDownloadInstaller={() => void downloadAppUpdateInstaller()}
+                  onRevealInstaller={() => void revealAppUpdateInstaller()}
                   onAutoDownloadChange={(active) => {
                     const change = appUpdateSnapshot.community
                       ? { appUpdateAutoDownloadCommunity: active }
@@ -3889,6 +3895,8 @@ function OrbitUpdatesPanel({
   onDownload,
   onInstall,
   onDefer,
+  onDownloadInstaller,
+  onRevealInstaller,
   onAutoDownloadChange
 }: {
   snapshot: AppUpdateSnapshot
@@ -3897,9 +3905,13 @@ function OrbitUpdatesPanel({
   onDownload: () => void
   onInstall: () => void
   onDefer: () => void
+  onDownloadInstaller: () => void
+  onRevealInstaller: () => void
   onAutoDownloadChange: (active: boolean) => void
 }): JSX.Element {
   const t = useT()
+  const installer = snapshot.installerDownload
+  const installerBusy = installer?.state === 'downloading' || installer?.state === 'verifying'
   const checking = snapshot.stage === 'checking'
   const available = snapshot.stage === 'available'
   const downloading = snapshot.stage === 'downloading'
@@ -4014,6 +4026,31 @@ function OrbitUpdatesPanel({
               </span>
             </FocusableButton>
           )}
+          {installer && installer.state !== 'saved' && snapshot.stage !== 'installing' && (
+            <FocusableButton
+              variant="ghost"
+              disabled={installerBusy}
+              onClick={onDownloadInstaller}
+              className="shrink-0 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <span className="flex items-center gap-2">
+                <HardDriveDownload size={14} />
+                {t(
+                  installer.state === 'failed'
+                    ? 'appUpdate.installer.retry'
+                    : 'appUpdate.action.downloadInstaller'
+                )}
+              </span>
+            </FocusableButton>
+          )}
+          {installer?.state === 'saved' && (
+            <FocusableButton variant="ghost" onClick={onRevealInstaller} className="shrink-0">
+              <span className="flex items-center gap-2">
+                <FolderOpen size={14} />
+                {t('appUpdate.installer.reveal')}
+              </span>
+            </FocusableButton>
+          )}
           {ready && !snapshot.installScheduled && (
             <FocusableButton onClick={onInstall} className="shrink-0">
               <span className="flex items-center gap-2">
@@ -4043,6 +4080,27 @@ function OrbitUpdatesPanel({
           text={statusText}
         />
       </div>
+
+      {installer && installer.state !== 'idle' && (
+        <div className="mt-3">
+          <UpdateMessage
+            icon={
+              installerBusy ? 'loading' : installer.state === 'failed' ? 'error' : 'success'
+            }
+            text={
+              installer.state === 'saved'
+                ? t('appUpdate.installer.saved', { file: installer.fileName ?? '' })
+                : installer.state === 'failed'
+                  ? t(installerFailureKey(installer))
+                  : installer.state === 'verifying'
+                    ? t('appUpdate.installer.verifying')
+                    : t('appUpdate.installer.downloading', {
+                        percent: Math.round(installer.percent ?? 0)
+                      })
+            }
+          />
+        </div>
+      )}
 
       {downloading && (
         <div className="mt-3 rounded-xl border border-white/[0.07] bg-black/20 px-4 py-3">

@@ -1,6 +1,14 @@
 import { create } from 'zustand'
-import type { AppUpdateSnapshot } from '@shared/ipc'
+import type { AppUpdateInstallerDownload, AppUpdateSnapshot } from '@shared/ipc'
+import type { TranslationKey } from '@renderer/i18n/translations'
 import { notify } from './notificationStore'
+
+/** The message for a manual installer download that did not finish. */
+export function installerFailureKey(installer: AppUpdateInstallerDownload): TranslationKey {
+  if (installer.error === 'verification-failed') return 'appUpdate.installer.verificationFailed'
+  if (installer.error === 'save-failed') return 'appUpdate.installer.saveFailed'
+  return 'appUpdate.installer.failed'
+}
 
 const initialSnapshot: AppUpdateSnapshot = {
   stage: 'unsupported',
@@ -29,6 +37,9 @@ interface AppUpdateState {
   hideBanner: () => void
   acceptPrompt: () => Promise<void>
   dismissPrompt: () => void
+  /** Saves the release installer to the Downloads folder instead of updating in place. */
+  downloadInstaller: () => Promise<void>
+  revealInstaller: () => Promise<void>
 }
 
 let listening = false
@@ -38,7 +49,50 @@ let dismissedVersion: string | undefined
 let dismissedPromptVersion: string | undefined
 let installWhenReady = false
 
+/** The request itself never reached the updater, so there is no snapshot to describe it. */
+function notifyInstallerActionFailed(action: 'download' | 'reveal'): void {
+  notify({
+    tone: 'error',
+    titleKey:
+      action === 'download'
+        ? 'appUpdate.notification.installerFailedTitle'
+        : 'appUpdate.installer.reveal',
+    messageKey: action === 'download' ? 'appUpdate.installer.failed' : 'appUpdate.installer.revealFailed',
+    durationMs: 7_000,
+    force: true,
+    replace: true
+  })
+}
+
+function announceInstaller(next: AppUpdateSnapshot): void {
+  const state = next.installerDownload?.state
+  if (state === previousSnapshot.installerDownload?.state) return
+  if (state === 'saved') {
+    notify({
+      tone: 'success',
+      titleKey: 'appUpdate.notification.installerSavedTitle',
+      messageKey: 'appUpdate.notification.installerSavedBody',
+      vars: { file: next.installerDownload?.fileName ?? '' },
+      durationMs: 8_000,
+      force: true,
+      replace: true
+    })
+  } else if (state === 'failed') {
+    notify({
+      tone: 'error',
+      titleKey: 'appUpdate.notification.installerFailedTitle',
+      messageKey: next.installerDownload
+        ? installerFailureKey(next.installerDownload)
+        : 'appUpdate.installer.failed',
+      durationMs: 7_000,
+      force: true,
+      replace: true
+    })
+  }
+}
+
 function announce(next: AppUpdateSnapshot): void {
+  announceInstaller(next)
   if (next.installedVersion && next.installedVersion !== previousSnapshot.installedVersion) {
     notify({
       tone: 'success',
@@ -170,6 +224,21 @@ export const useAppUpdateStore = create<AppUpdateState>((set, get) => {
       dismissedPromptVersion = get().snapshot.targetVersion
       installWhenReady = false
       set({ promptVisible: false })
+    },
+    downloadInstaller: async () => {
+      try {
+        applySnapshot(await window.api.app.updates.downloadInstaller())
+      } catch {
+        notifyInstallerActionFailed('download')
+      }
+    },
+    revealInstaller: async () => {
+      try {
+        // A missing file comes back as a fresh snapshot through onStatus.
+        await window.api.app.updates.revealInstaller()
+      } catch {
+        notifyInstallerActionFailed('reveal')
+      }
     }
   }
 })

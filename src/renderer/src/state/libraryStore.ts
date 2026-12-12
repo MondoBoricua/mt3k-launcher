@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { notify } from './notificationStore'
 import type { LibrarySnapshot } from '@shared/ipc'
 import { visibleGames } from '@shared/guestModePolicy'
 
@@ -13,7 +14,7 @@ interface LibraryState {
   init: () => Promise<void>
   scheduleRefresh: (delayMs?: number) => void
   refreshStartup: () => Promise<void>
-  refresh: () => Promise<void>
+  refresh: (options?: { manual?: boolean }) => Promise<void>
   applySnapshot: (snapshot: LibrarySnapshot) => void
   setGuestAllowedIds: (allowedIds: string[] | null) => void
 }
@@ -130,7 +131,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => {
       }
     },
 
-    refresh: async () => {
+    refresh: async (options) => {
       if (refreshTimer !== undefined) {
         window.clearTimeout(refreshTimer)
         refreshTimer = undefined
@@ -143,6 +144,14 @@ export const useLibraryStore = create<LibraryState>((set, get) => {
           receive(snapshot)
         } catch (err) {
           console.error('Library refresh failed, keeping cached snapshot', err)
+          if (options?.manual) {
+            notify({
+              titleKey: 'nav.library',
+              messageKey: 'settings.integrations.syncError',
+              tone: 'error',
+              force: true
+            })
+          }
         } finally {
           endRefresh(set)
         }

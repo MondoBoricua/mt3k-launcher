@@ -46,6 +46,97 @@ module.exports = async function verifySessionManager(policy) {
   const { GameSessionManager } = load('../src/main/gameSessionManager.ts')
   const win = { isDestroyed: () => false, isFocused: () => true, isVisible: () => true,
     isMinimized: () => false, setAlwaysOnTop() {}, on() {}, off() {} }
+  {
+    const { NativeHardwareControl } = load('../src/main/nativeHardwareControl.ts', {}, {
+      './controllerShortcut': await import('../src/main/controllerShortcut.ts')
+    })
+    const hooks = new Map()
+    const controller = new NativeHardwareControl({
+      getNativeWindowHandle: () => Buffer.alloc(8),
+      hookWindowMessage: (id, handler) => hooks.set(id, handler),
+      unhookWindowMessage: id => hooks.delete(id),
+      isDestroyed: () => false
+    }, { hardwareControlButton: 'menu', hardwareControlHoldSeconds: 2 })
+    Object.assign(controller, { getState: () => 1, rawData: () => 0, rawList: () => 0, registerRaw: () => 1 })
+    controller.initialize()
+    const press = key => {
+      controller.sample(key, { buttons: 0 }, 0)
+      controller.sample(key, { buttons: 16 }, 100)
+    }
+    for (const disconnect of [() => controller.enumerate(), hooks.get(0xfe)]) {
+      controller.devices.set('hid:1', undefined)
+      press('hid:1')
+      disconnect()
+      for (const map of [controller.holds, controller.masks, controller.pressedAt]) {
+        assert.equal(map.has('hid:1'), false, 'disconnect must release all HID state')
+      }
+    }
+    controller.dispose()
+    assert.equal(hooks.size, 0)
+    console.log('Controller disconnect: enumeration and device-change hooks release HID state.')
+  }
+
+  function samplerFixture() {
+    const { EventEmitter } = require('node:events')
+    const { PassThrough } = require('node:stream')
+    const children = []
+    const { GameSessionManager } = load('../src/main/gameSessionManager.ts', {}, {
+      'node:child_process': { spawn() {
+        const child = Object.assign(new EventEmitter(), {
+          stdout: new PassThrough(), killed: false, kill() { this.killed = true }
+        })
+        children.push(child)
+        return child
+      } }
+    })
+    const session = new GameSessionManager(win)
+    session.ensureProviderPresenceSampler()
+    return { session, children }
+  }
+
+  {
+    const { session, children } = samplerFixture()
+    const pending = session.getProviderPresenceSnapshot()
+    children[0].stdout.emit('error', new Error('broken sampler pipe'))
+    assert.equal(await pending, undefined)
+    assert.equal(children[0].killed, true, 'stop the sampler after losing its output')
+    assert.equal(session.providerPresenceSampler, null)
+    session.ensureProviderPresenceSampler()
+    children[1].stdout.write('{"Kind":"snapshot","Processes":[]}\n')
+    assert.equal((await session.getProviderPresenceSnapshot()).sequence, 1)
+    session.finalizeForShutdown()
+    console.log('Sampler pipe failure: child stopped and fresh sample accepted.')
+  }
+
+  {
+    const { session, children } = samplerFixture()
+    assert.equal(await session.getProviderPresenceSnapshot(), undefined)
+    assert.equal(children[0].killed, false, 'allow a slow first sample')
+    now += 10_000
+    const retry = session.getProviderPresenceSnapshot()
+    assert.equal(children[0].killed, true, 'replace a silent sampler even before sequence one')
+    children[1].stdout.write('{"Kind":"snapshot","Processes":[]}\n')
+    assert.equal((await retry).sequence, 1)
+    session.finalizeForShutdown()
+    now -= 10_000
+    console.log('Silent sampler: startup grace respected and stalled child replaced.')
+  }
+
+  {
+    const { session, children } = samplerFixture()
+    children[0].stdout.write('{"Kind":"snapshot","Processes":[{"ProcessId":42}]}\n')
+    children[0].emit('exit', 1)
+    const sampler = session.takeProviderPresenceSampler()
+    assert.equal(sampler.getLatest().sequence, 1)
+    sampler.start()
+    const baseline = sampler.waitForNext(0, 3000)
+    children[1].stdout.write('{"Kind":"snapshot","Processes":[{"ProcessId":84}]}\n')
+    assert.equal((await baseline).processes[0].ProcessId, 84, 'launch must await the new monitor baseline')
+    sampler.stop()
+    session.finalizeForShutdown()
+    console.log('Launch after monitor exit: baseline belongs to the replacement child.')
+  }
+
   const manager = new GameSessionManager(win)
   Object.assign(manager, { status: { phase: 'running' }, recoveryOpen: true,
     activeToken: 7, closeRoot: { pid: 32, created: 1700 } })

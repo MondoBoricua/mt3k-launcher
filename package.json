@@ -100,6 +100,7 @@
     "verify:store-catalog": "node --experimental-strip-types scripts/verify-store-catalog.ts",
     "verify:steam-wishlist": "node --experimental-strip-types scripts/verify-steam-wishlist.ts",
     "verify:updates": "node --experimental-strip-types scripts/verify-app-updates.ts",
+    "verify:update-installer": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-update-installer-download.ts",
     "verify:community-updates": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-community-updates.ts",
     "verify:save-restore": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-save-restore.ts",
     "verify:guest-mode": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-guest-mode.ts",

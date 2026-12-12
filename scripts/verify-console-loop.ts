@@ -115,7 +115,8 @@ const externalOpenChannels = [
   'capturesOpen', 'capturesOpenFolder', 'orbitPlusPatreonConnect', 'orbitPlusCheckoutOpen', 'appOpenLogFolder',
   'launcherDownloadsControl', 'applicationsLaunch', 'geforceNowOpenBrowser', 'xcloudGameLaunch', 'moonlightOpenDownload',
   'systemOpenUpdateSettings', 'systemOpenSettings', 'friendsConnect', 'friendsOpenProvider', 'discordServerOpen',
-  'retroSystemDirectoryOpen', 'retroEmulatorDownloadOpen', 'gameInstall', 'gameUninstall', 'openExternal'
+  'retroSystemDirectoryOpen', 'retroEmulatorDownloadOpen', 'gameInstall', 'gameUninstall', 'openExternal',
+  'appUpdateRevealInstaller'
 ]
 for (const channel of externalOpenChannels) {
   assert.match(ipcSource, new RegExp(`handleExternalOpen\\(\\s*IPC\\.${channel},`), `${channel} yields the return focus guard`)

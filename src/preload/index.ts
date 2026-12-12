@@ -881,6 +881,10 @@ const orbitApi = {
       download: (): Promise<AppUpdateSnapshot> => ipcRenderer.invoke(IPC.appUpdateDownload),
       install: (): Promise<AppUpdateSnapshot> => ipcRenderer.invoke(IPC.appUpdateInstall),
       defer: (): Promise<AppUpdateSnapshot> => ipcRenderer.invoke(IPC.appUpdateDefer),
+      downloadInstaller: (): Promise<AppUpdateSnapshot> =>
+        ipcRenderer.invoke(IPC.appUpdateDownloadInstaller),
+      /** Resolves false when there was nothing to show; the new state arrives through onStatus. */
+      revealInstaller: (): Promise<boolean> => ipcRenderer.invoke(IPC.appUpdateRevealInstaller),
       onStatus: (callback: (snapshot: AppUpdateSnapshot) => void): (() => void) => {
         const listener = (
           _e: Electron.IpcRendererEvent,
