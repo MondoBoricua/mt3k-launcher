@@ -313,13 +313,17 @@ assert.equal(activeElement, top)
 const dialogCancel = new FakeElement('dialog-cancel', 'content', domRect(500, 300))
 const dialogConfirm = new FakeElement('dialog-confirm', 'content', domRect(620, 300))
 setScene([top, dialogCancel, dialogConfirm], top)
-activeFocusScope = new FakeFocusScope([dialogCancel, dialogConfirm])
+const hiddenAction = new FakeElement('hidden', 'content', domRect(400, 300))
+Object.assign(hiddenAction, { offsetParent: null, getClientRects: () => [] })
+const disabledAction = new FakeElement('disabled', 'content', domRect(450, 300))
+disabledAction.matches = (selector) => selector === ':disabled'
+activeFocusScope = new FakeFocusScope([hiddenAction, disabledAction, dialogCancel, dialogConfirm])
 assert.equal(
   moveFocus('right'),
   true,
   'A fixed-position focus scope must recover controller focus from outside the dialog'
 )
-assert.equal(activeElement, dialogCancel)
+assert.equal(activeElement, dialogCancel, 'Skip hidden and natively disabled actions on scope entry')
 assert.equal(
   moveFocus('left'),
   false,

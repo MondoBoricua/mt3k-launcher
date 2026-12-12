@@ -680,6 +680,10 @@ class WindowsProcessSampler extends EventEmitter {
 
   start(): void {
     if (process.platform !== 'win32' || this.child) return
+    // A launch can inherit an idle sampler whose child already exited.
+    // Only a live child can supply a reusable baseline.
+    this.processesByPid.clear()
+    this.latest = { sequence: 0, capturedAt: 0, processes: [] }
     this.failure = null
     this.stopping = false
     const child = spawn(
@@ -695,7 +699,7 @@ class WindowsProcessSampler extends EventEmitter {
     )
     this.child = child
     const fail = (error: Error): void => {
-      if (this.stopping || this.failure) return
+      if (this.stopping || this.failure || this.child !== child) return
       this.failure = error
       this.reader?.close()
       this.reader = null
@@ -715,6 +719,11 @@ class WindowsProcessSampler extends EventEmitter {
     }
     const reader = createInterface({ input: child.stdout })
     this.reader = reader
+    reader.once('error', (error) => {
+      if (this.child !== child) return
+      fail(new Error(`Process monitor stream failed: ${error.message}`))
+      child.kill()
+    })
     reader.on('line', (line) => {
       if (!line.trim()) return
       try {
@@ -1172,6 +1181,7 @@ export class GameSessionManager extends EventEmitter {
   } | undefined
   private providerPresenceTimer: ReturnType<typeof setTimeout> | null = null
   private providerLivenessTimer: ReturnType<typeof setInterval> | null = null
+  private providerSamplerStartedAt = 0
   private providerPresenceSampler: WindowsProcessSampler | null = null
   private providerPresenceDisposed = false
   private providerAttachedGameId: string | undefined
@@ -2164,6 +2174,7 @@ try {
     const sampler = new WindowsProcessSampler()
     try {
       sampler.start()
+      this.providerSamplerStartedAt = Date.now()
       this.providerPresenceSampler = sampler
       return sampler
     } catch {
@@ -2181,19 +2192,19 @@ try {
   private async getProviderPresenceSnapshot(): Promise<ProcessSnapshot | undefined> {
     let sampler = this.ensureProviderPresenceSampler()
     if (!sampler) return undefined
-    let current = sampler.getLatest()
+    const current = sampler.getLatest()
     if (
       current.sequence > 0 &&
       Date.now() - current.capturedAt <= PROVIDER_PRESENCE_STALL_TIMEOUT_MS
     ) {
       return current
     }
-    if (current.sequence > 0) {
+    // A hung PowerShell startup never advances sequence, so it has no capture time.
+    if (current.sequence > 0 || Date.now() - this.providerSamplerStartedAt >= PROCESS_STALL_TIMEOUT_MS) {
       sampler.stop()
       if (this.providerPresenceSampler === sampler) this.providerPresenceSampler = null
       sampler = this.ensureProviderPresenceSampler()
       if (!sampler) return undefined
-      current = sampler.getLatest()
     }
     try {
       const snapshot = await sampler.waitForNext(0, SNAPSHOT_TIMEOUT_MS)

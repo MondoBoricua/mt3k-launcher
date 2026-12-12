@@ -81,7 +81,7 @@ export class NativeHardwareControl extends EventEmitter {
     this.window.hookWindowMessage(0xff, (_w, l) => {
       try { this.readRaw(pointer(l)) } catch (error) { this.fail(error) }
     })
-    this.window.hookWindowMessage(0xfe, () => { this.nextEnumeration = 0; this.devices.clear(); this.holds.clear() })
+    this.window.hookWindowMessage(0xfe, () => { this.resetDevices() })
   }
   private registration(flags: number, hwnd: bigint): Buffer {
     const size = 8 + pointerSize, buffer = Buffer.alloc(size * 2)
@@ -114,7 +114,20 @@ export class NativeHardwareControl extends EventEmitter {
       seen.add(key)
       if (!this.devices.has(key)) this.devices.set(key, undefined)
     }
-    for (const key of this.devices.keys()) if (!seen.has(key)) { this.devices.delete(key); this.holds.delete(key) }
+    for (const key of this.devices.keys()) if (!seen.has(key)) this.forgetDevice(key)
+  }
+  private forgetDevice(key: string): void {
+    this.devices.delete(key)
+    this.holds.delete(key)
+    this.masks.delete(key)
+    this.pressedAt.delete(key)
+  }
+  private resetDevices(): void {
+    this.devices.clear()
+    this.holds.clear()
+    this.masks.clear()
+    this.pressedAt.clear()
+    this.nextEnumeration = 0
   }
   private readRaw(handle: bigint): void {
     const size = [0]
@@ -144,7 +157,7 @@ export class NativeHardwareControl extends EventEmitter {
           if (this.getState(i, buffer) === 0) {
             count++
             this.sample(key, { buttons: buffer.readUInt16LE(4), leftTrigger: buffer[6], rightTrigger: buffer[7] }, now)
-          } else { this.holds.delete(key); this.masks.delete(key); this.pressedAt.delete(key) }
+          } else this.forgetDevice(key)
         }
       }
       for (const [key, reading] of this.devices) if (reading) this.sample(key, reading, now)
@@ -183,6 +196,6 @@ export class NativeHardwareControl extends EventEmitter {
       this.rawRegistered = false
       if (!this.window.isDestroyed()) { this.window.unhookWindowMessage(0xff); this.window.unhookWindowMessage(0xfe) }
     }
-    this.devices.clear(); this.holds.clear(); this.masks.clear(); this.pressedAt.clear(); this.nextEnumeration = 0
+    this.resetDevices()
   }
 }

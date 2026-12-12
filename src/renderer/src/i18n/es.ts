@@ -761,7 +761,7 @@ export const spanish = {
   "downloads.center.steamHint": "Steam comparte el progreso con MT3K Launcher, pero pausar y reanudar siguen disponibles en su gestor de descargas.",
   "downloads.info.open": "Info de transferencia",
   "downloads.info.close": "Cerrar el panel de información",
-  "downloads.info.eyebrow": "MT3K // LINK STATUS",
+  "downloads.info.eyebrow": "MT3K // ESTADO DE CONEXIÓN",
   "downloads.info.title": "Telemetría de transferencia",
   "downloads.info.live": "Canal activo",
   "downloads.info.speed": "Velocidad",

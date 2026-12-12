@@ -3127,7 +3127,7 @@ export function SettingsView(): JSX.Element {
                       aria-disabled={isRefreshingLibrary}
                       data-disabled={isRefreshingLibrary ? 'true' : undefined}
                       onClick={() => {
-                        if (!isRefreshingLibrary) void refreshLibrary()
+                        if (!isRefreshingLibrary) void refreshLibrary({ manual: true })
                       }}
                       className={`shrink-0 ${
                         isRefreshingLibrary ? 'cursor-wait opacity-50' : ''

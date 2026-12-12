@@ -18,10 +18,12 @@ import { createRoot } from 'react-dom/client'
 import { DownloadCenterPanel } from '@renderer/components/DownloadCenterPanel'
 import { useDownloadStore } from '@renderer/state/downloadStore'
 import { usePreferencesStore } from '@renderer/state/preferencesStore'
+import { moveFocus } from '@renderer/lib/spatialNavigation'
 import { triggerBack } from '@renderer/lib/backHandlerStack'
 
 const errors = []
 let downloadGets = 0
+const pendingControls = []
 window.addEventListener('error', (event) => errors.push(event.message))
 window.addEventListener('unhandledrejection', (event) => errors.push(String(event.reason)))
 
@@ -55,7 +57,7 @@ function api(parts = []) {
         downloadGets += 1
         return Promise.resolve({ ...snapshot, checkedAt: Date.now() })
       }
-      if (name === 'downloads.control') return Promise.resolve({ state: 'accepted' })
+      if (name === 'downloads.control') return new Promise(resolve => pendingControls.push(resolve))
       if (name === 'image.resolve') return Promise.resolve(null)
       if (parts.at(-1).startsWith('on')) return () => {}
       errors.push('Unexpected API call: ' + name + ' ' + JSON.stringify(args))
@@ -81,6 +83,15 @@ createRoot(document.getElementById('root')).render(<Fixture />)
 window.downloadCenterQA = {
   errors,
   back: triggerBack,
+  moveFocus,
+  finishControl: state => pendingControls.shift()({ state }),
+  selectOther: () => {
+    const other = { ...activity, id: 'xbox:other', title: 'Other download' }
+    useDownloadStore.setState({
+      snapshot: { ...snapshot, activities: [activity, other] },
+      selectedActivityId: other.id
+    })
+  },
   getCalls: () => downloadGets,
   setPresentation: (language, density, theme) => {
     usePreferencesStore.setState({ language })
@@ -151,8 +162,29 @@ async function main() {
     'The primary Xbox action receives initial focus'
   )
 
+  const pause = 'document.querySelector("[data-download-primary-action=true]")'
+  await js(pause + '.click()')
+  await settle()
+  await js('downloadCenterQA.selectOther()')
+  await settle()
+  await js(pause + '.click()')
+  await settle()
+  await js('downloadCenterQA.finishControl("unsupported")')
+  await settle()
+  assert.equal(await js(pause + '.disabled'), true, 'Late result must not unlock another pending download')
+  assert.equal(await js('Boolean(document.querySelector("[role=alert]"))'), false, 'Do not report another download’s error')
+  await js('downloadCenterQA.finishControl("accepted")')
+  await settle()
+  assert.equal(await js(pause + '.disabled'), false, 'The current result unlocks the action')
+
   await js('document.querySelector("[aria-controls=download-center-info-panel]").click()')
   await settle()
+  await js('downloadCenterQA.moveFocus("down")')
+  assert.equal(
+    await js('Boolean(document.activeElement?.closest("[data-download-info-panel=true]"))'),
+    true,
+    'D-pad must not reach controls behind download diagnostics'
+  )
   const initialGetCalls = await js('downloadCenterQA.getCalls()')
   assert.ok(initialGetCalls >= 1, 'Opening the info dock refreshes monitor diagnostics')
   await js('new Promise((resolve) => setTimeout(resolve, 2_200))')
@@ -199,6 +231,15 @@ async function main() {
     fs.writeFile(path.join(output, 'download-info-1280-de.png'), image.toPNG())
   )
 
+  for (const [language, heading] of [
+    ['en', 'LINK STATUS'], ['es', 'ESTADO DE CONEXIÓN'], ['ru', 'СОСТОЯНИЕ КАНАЛА'], ['de', 'VERBINDUNGSSTATUS']
+  ]) {
+    await js(`downloadCenterQA.setPresentation("${language}", "normal", "midnight")`)
+    await settle()
+    assert.equal(await js('document.querySelector("[data-download-info-panel] header p").textContent'),
+      'MT3K // ' + heading, language + ': localized diagnostics heading')
+  }
+
   await js('downloadCenterQA.back()')
   await settle()
   assert.equal(await js('Boolean(document.querySelector("[data-download-info-panel=true]"))'), false)
@@ -240,5 +281,6 @@ async function main() {
 
 main().then(() => app.quit()).catch((error) => {
   console.error(error)
+  for (const win of BrowserWindow.getAllWindows()) win.destroy()
   app.exit(1)
 })

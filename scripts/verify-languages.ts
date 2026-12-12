@@ -37,6 +37,11 @@ for (const dictionary of [translations, mainTranslations]) {
   }
 }
 
+for (const language of ['de', 'es', 'ru'] as const) {
+  assert.notEqual(translations[language]['downloads.info.eyebrow'], translations.en['downloads.info.eyebrow'],
+    `${language}: translate the link status heading`)
+}
+
 assert.equal(DEFAULT_LANGUAGE, 'en')
 for (const value of [undefined, null, '', 'fr', 'ES', 'es-ES', {}, 1]) {
   assert.equal(isLanguage(value), false)
