@@ -375,6 +375,18 @@ export type AppUpdateError =
 export type AppUpdateBlockedReason = 'game-active' | 'not-downloaded'
 export type AppUpdateDownloadPauseReason = 'game-active' | 'launcher-download-active'
 export type AppUpdateVerification = 'pending' | 'verifying' | 'verified' | 'installer-managed'
+export type AppUpdateInstallerDownloadState = 'idle' | 'downloading' | 'verifying' | 'saved' | 'failed'
+export type AppUpdateInstallerDownloadError = 'download-failed' | 'verification-failed' | 'save-failed'
+
+/** The release installer saved to the user's Downloads folder on request, as an
+ * alternative to the in-app update. Only the file name crosses to the renderer. */
+export interface AppUpdateInstallerDownload {
+  state: AppUpdateInstallerDownloadState
+  version: string
+  percent?: number
+  fileName?: string
+  error?: AppUpdateInstallerDownloadError
+}
 
 /** Sanitized application-update state. Download URLs, local paths and raw
  * installer errors intentionally never cross into the renderer. */
@@ -409,6 +421,8 @@ export interface AppUpdateSnapshot {
   installScheduled: boolean
   installCountdownEndsAt?: number
   error?: AppUpdateError
+  /** Present while the found release offers an installer the user can download by hand. */
+  installerDownload?: AppUpdateInstallerDownload
 }
 export const HARDWARE_CONTROL_BUTTONS = [
   'menu',
@@ -2306,6 +2320,8 @@ export const IPC = {
   appUpdateDownload: 'app:update:download',
   appUpdateInstall: 'app:update:install',
   appUpdateDefer: 'app:update:defer',
+  appUpdateDownloadInstaller: 'app:update:download-installer',
+  appUpdateRevealInstaller: 'app:update:reveal-installer',
   appUpdateStatus: 'app:update:status',
   backgroundServiceGetStatus: 'background-service:status:get',
   backgroundServiceControl: 'background-service:control',

@@ -1,4 +1,4 @@
-import { app, autoUpdater as electronAutoUpdater, net, type BrowserWindow } from 'electron'
+import { app, autoUpdater as electronAutoUpdater, net, shell, type BrowserWindow } from 'electron'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
@@ -20,6 +20,7 @@ import {
   IPC,
   type AppUpdateError,
   type AppUpdateInstallMode,
+  type AppUpdateInstallerDownload,
   type AppUpdateSnapshot,
   type AppUpdateVerification,
   type GameLaunchPhase
@@ -40,6 +41,7 @@ import {
   type AppUpdateReleaseCandidate
 } from '@shared/appUpdatePolicy'
 import { fetchWithElectronNet } from './networkFetch'
+import { InstallerDownloadError, downloadVerifiedInstaller } from './appUpdateInstallerDownload'
 import {
   PENDING_INSTALL_LAUNCH_GRACE_MS,
   PENDING_INSTALL_MAX_RUNTIME_MS,
@@ -430,6 +432,11 @@ export class AppUpdateService {
   private snapshot: AppUpdateSnapshot
   private updater: AppUpdater | null = null
   private release: AppUpdateReleaseCandidate | null = null
+  /** The release's Setup asset, kept apart because the Xbox Mode build updates itself from the zip. */
+  private installerRelease: AppUpdateReleaseCandidate | null = null
+  private installerDownloadAbort: AbortController | null = null
+  private installerPath: string | null = null
+  private lastInstallerProgressEmittedAt = 0
   private expectedNsisVersion: string | null = null
   private automaticCheckTimer: NodeJS.Timeout | null = null
   private installTimer: NodeJS.Timeout | null = null
@@ -489,6 +496,8 @@ export class AppUpdateService {
     this.installTimer = null
     this.downloadAbortController?.abort()
     this.downloadAbortController = null
+    this.installerDownloadAbort?.abort()
+    this.installerDownloadAbort = null
     this.nsisCancellationExpected = true
     this.nsisDownloadToken?.cancel()
     this.nsisDownloadToken = null
@@ -559,6 +568,96 @@ export class AppUpdateService {
     this.installTimer = null
     this.setSnapshot({ installScheduled: false, installCountdownEndsAt: undefined })
     return this.getSnapshot()
+  }
+
+  /** Saves the release installer to the Downloads folder for a manual install.
+   * It is something the user asked for, so unlike the background update it
+   * does not pause for a running game. */
+  downloadInstaller(): AppUpdateSnapshot {
+    const release = this.installerRelease
+    if (
+      this.disposed ||
+      !release ||
+      this.installerDownloadAbort ||
+      this.snapshot.stage === 'installing'
+    ) {
+      return this.getSnapshot()
+    }
+    void this.performInstallerDownload(release)
+    return this.getSnapshot()
+  }
+
+  /** Shows the saved installer in the file manager; forgets it when it is gone. */
+  revealInstaller(): AppUpdateSnapshot {
+    const current = this.snapshot.installerDownload
+    if (this.disposed || current?.state !== 'saved') return this.getSnapshot()
+    if (!this.installerPath || !existsSync(this.installerPath)) {
+      this.installerPath = null
+      this.setSnapshot({ installerDownload: { state: 'idle', version: current.version } })
+      return this.getSnapshot()
+    }
+    shell.showItemInFolder(this.installerPath)
+    return this.getSnapshot()
+  }
+
+  private async performInstallerDownload(release: AppUpdateReleaseCandidate): Promise<void> {
+    const controller = new AbortController()
+    this.installerDownloadAbort = controller
+    this.installerPath = null
+    const version = release.version
+    const owns = (): boolean => this.installerDownloadAbort === controller && !this.disposed
+    const report = (patch: Omit<AppUpdateInstallerDownload, 'version'>): void => {
+      if (owns()) this.setSnapshot({ installerDownload: { version, ...patch } })
+    }
+    report({ state: 'downloading', percent: 0 })
+    try {
+      const result = await downloadVerifiedInstaller({
+        asset: release.asset,
+        directory: app.getPath('downloads'),
+        userAgent: `ORBIT/${this.snapshot.currentVersion}`,
+        signal: controller.signal,
+        resolveUrl: resolveAllowedDownloadUrl,
+        fetchResolved: (url, init) =>
+          fetchWithElectronNet(url, { ...init, credentials: 'omit', redirect: 'error' }),
+        onProgress: (transferredBytes) => {
+          const now = Date.now()
+          if (now - this.lastInstallerProgressEmittedAt < PROGRESS_EMIT_INTERVAL_MS) return
+          this.lastInstallerProgressEmittedAt = now
+          report({ state: 'downloading', percent: (transferredBytes / release.asset.size) * 100 })
+        },
+        onVerifying: () => report({ state: 'verifying', percent: 100 })
+      })
+      if (!owns()) return
+      this.installerPath = result.path
+      report({ state: 'saved', fileName: result.fileName })
+    } catch (error) {
+      if (controller.signal.aborted) {
+        report({ state: 'idle' })
+        return
+      }
+      console.warn(
+        '[app-update] installer download failed:',
+        error instanceof Error ? error.message : error
+      )
+      report({
+        state: 'failed',
+        error: error instanceof InstallerDownloadError ? error.reason : 'download-failed'
+      })
+    } finally {
+      if (this.installerDownloadAbort === controller) this.installerDownloadAbort = null
+    }
+  }
+
+  /** Keeps a finished or running installer download when the same version is found again. */
+  private installerDownloadFor(
+    installer: AppUpdateReleaseCandidate | null
+  ): AppUpdateInstallerDownload | undefined {
+    const current = this.snapshot.installerDownload
+    if (installer && current?.version === installer.version) return current
+    this.installerDownloadAbort?.abort()
+    this.installerDownloadAbort = null
+    this.installerPath = null
+    return installer ? { state: 'idle', version: installer.version } : undefined
   }
 
   refreshBlockers(): void {
@@ -923,8 +1022,10 @@ export class AppUpdateService {
       }
       if (comparison <= 0) {
         this.release = null
+        this.installerRelease = null
         this.expectedNsisVersion = null
         this.setSnapshot({
+          installerDownload: this.installerDownloadFor(null),
           stage: 'up-to-date',
           targetVersion: undefined,
           releaseName: undefined,
@@ -948,7 +1049,14 @@ export class AppUpdateService {
       }
 
       this.release = release
+      // The Xbox Mode build updates itself from the zip; the installer is a separate asset there.
+      this.installerRelease = !this.community
+        ? null
+        : this.communityPackage
+          ? parseCommunityAppUpdateRelease(payload, 'installer')
+          : release
       this.setSnapshot({
+        installerDownload: this.installerDownloadFor(this.installerRelease),
         stage: 'available',
         targetVersion: release.version,
         releaseName: release.name,
@@ -1393,6 +1501,8 @@ export class AppUpdateService {
     this.activeInstallTransactionId = transactionId
     this.installFailureHandled = false
     this.installerLaunchConfirmed = false
+    // The app is about to quit; a half-written manual download would only be left behind.
+    this.installerDownloadAbort?.abort()
     this.setSnapshot({
       stage: 'installing',
       installScheduled: false,

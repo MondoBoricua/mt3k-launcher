@@ -46,6 +46,12 @@ jobs:
       - name: Verify data backup
         run: npm run verify:data-backup
 
+      - name: Verify update policy and installer download
+        run: |
+          npm run verify:updates
+          npm run verify:community-updates
+          npm run verify:update-installer
+
       - name: Verify cross-store duplicates
         run: npm run verify:cross-store-duplicates
 
