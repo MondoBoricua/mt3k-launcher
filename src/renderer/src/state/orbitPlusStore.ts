@@ -17,18 +17,18 @@ import { useSettingsNavigationStore } from './settingsNavigationStore'
 import { useNavigationStore } from './navigationStore'
 
 export function openOrbitPlusSettings(): void {
-  // The community edition unlocks everything locally and has no Plus page to open.
-  if (useOrbitPlusStore.getState().snapshot.communityEdition) return
   useSettingsNavigationStore.getState().setPage('plus')
   useNavigationStore.getState().setMainView('settings')
 }
 
 const DEFAULT_PATREON_MEMBERSHIP_URL =
-  'https://www.patreon.com/cw/GAMINGCONSOLEMODE/membership'
+  'https://www.patreon.com/MT3K'
 const REFRESH_INTERVAL_MS = ORBIT_PLUS_PATREON_REFRESH_INTERVAL_MS
 const ACCESS_RECHECK_LEAD_MS = 30_000
 
 const EMPTY_SNAPSHOT: OrbitPlusSnapshot = {
+  // Keep checkout hidden even if the initial IPC fails. Only main can grant access.
+  communityEdition: true,
   access: 'locked',
   connected: false,
   serviceAvailable: false,

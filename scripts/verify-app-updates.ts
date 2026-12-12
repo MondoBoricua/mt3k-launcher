@@ -35,7 +35,7 @@ function release(version: string, prerelease = false): Record<string, unknown> {
     tag_name: `v${version}`,
     name: `ORBIT ${version}`,
     body: 'Security and controller polish.',
-    html_url: `https://github.com/toonymak1993/orbit/releases/tag/v${version}`,
+    html_url: `https://github.com/MondoBoricua/mt3k-launcher/releases/tag/v${version}`,
     published_at: '2026-08-27T10:00:00Z',
     draft: false,
     prerelease,
@@ -46,7 +46,7 @@ function release(version: string, prerelease = false): Record<string, unknown> {
         size: 10_000_000,
         digest,
         state: 'uploaded',
-        browser_download_url: `https://github.com/toonymak1993/orbit/releases/download/v${version}/${betaPrefix}-XboxMode-Setup-${version}-x64.exe`
+        browser_download_url: `https://github.com/MondoBoricua/mt3k-launcher/releases/download/v${version}/${betaPrefix}-XboxMode-Setup-${version}-x64.exe`
       }
     ]
   }
@@ -71,7 +71,7 @@ assert.equal(canRetryAppUpdateDownload({ stage: 'error', error: 'verification-fa
 assert.equal(canRetryAppUpdateDownload({ stage: 'available' }), false)
 assert.equal(
   isAllowedAppUpdateDownloadUrl(
-    'https://github.com/toonymak1993/orbit/releases/download/v1.0.0/MT3KLauncher.exe'
+    'https://github.com/MondoBoricua/mt3k-launcher/releases/download/v1.0.0/MT3KLauncher.exe'
   ),
   true
 )
@@ -208,7 +208,7 @@ const newestBeta = selectLatestBetaRelease([
 assert.equal(newestBeta?.version, '2.0.0-beta.11')
 
 const manifest = JSON.parse(
-  readFileSync(resolve(root, 'resources/release-manifest.json'), 'utf8')
+  readFileSync(resolve(root, 'resources/release-manifest.mt3k.json'), 'utf8')
 ) as Record<string, any>
 assert.equal(manifest.updateMode, 'github-release')
 assert.equal(manifest.automaticUpdatesEnabled, true)
@@ -216,31 +216,36 @@ assert.equal(manifest.xboxMode.automaticLegacyRemoval, false)
 assert.equal(manifest.xboxMode.legacyPackageRetentionRequired, true)
 assert.match(manifest.updates.owner, /^[a-zA-Z0-9-]+$/)
 assert.match(manifest.updates.repository, /^[a-zA-Z0-9._-]+$/)
-assert.ok(manifest.updates.signerThumbprints.length > 0)
+assert.equal(manifest.updates.community, true)
+assert.deepEqual(manifest.updates.signerThumbprints, [])
+assert.equal(manifest.updates.owner, 'MondoBoricua')
+assert.equal(manifest.updates.repository, 'mt3k-launcher')
+assert.equal(manifest.signingCertificate, undefined)
 
 const installerScript = readFileSync(
-  resolve(root, 'scripts/windows/Install-OrbitXboxMode.ps1'),
+  resolve(root, 'scripts/windows/Register-Mt3kLauncherXboxMode.ps1'),
   'utf8'
 )
-assert.match(installerScript, /\[switch\]\$UpdateOnly/)
-assert.match(installerScript, /!\$ValidateOnly -and !\$UpdateOnly -and !\$isAdministrator/)
-assert.doesNotMatch(installerScript, /Add-ValidatedCertificateTrust|Import-Certificate/)
+assert.match(installerScript, /\$packageName = 'MT3K\.OrbitGamingHome'/)
+assert.match(installerScript, /Get-AppxPackage -Name \$packageName/)
+assert.doesNotMatch(installerScript, /Add-ValidatedCertificateTrust|Import-Certificate|Set-ExecutionPolicy/i)
 assert.doesNotMatch(installerScript, /Remove-AppxPackage -Package \$legacyPackage\.PackageFullName/)
-assert.match(installerScript, /legacyPackageRetained = \$true/)
-assert.match(installerScript, /61E90C0AACBF2F407A575903FCC197F45B61706D/)
-assert.match(installerScript, /Update-only mode will not change machine policy/)
+assert.match(installerScript, /Add-AppxPackage -Register \$restoreManifest/)
 
-const xboxBootstrapper = readFileSync(resolve(root, 'build/xbox/OrbitXboxInstaller.nsi'), 'utf8')
-assert.match(xboxBootstrapper, /\/ORBIT-UPDATE=/)
-assert.match(xboxBootstrapper, /-UpdateOnly -Launch/)
-assert.doesNotMatch(xboxBootstrapper, /Local Machine\\Trusted People|ORBIT-Development\.cer/)
+const installer = readFileSync(resolve(root, 'build/installer.nsh'), 'utf8')
+assert.match(installer, /Register-Mt3kLauncherXboxMode\.ps1/)
+assert.doesNotMatch(installer, /Local Machine\\Trusted People|ORBIT-Development\.cer/)
 
-const builderConfig = readFileSync(resolve(root, 'electron-builder.yml'), 'utf8')
+const builderConfig = readFileSync(resolve(root, 'electron-builder.mt3k.yml'), 'utf8')
 assert.match(builderConfig, /provider: github/)
-assert.match(builderConfig, /owner: toonymak1993/)
-assert.match(builderConfig, /certificateSha1:\s*61E90C0AACBF2F407A575903FCC197F45B61706D/)
-assert.match(builderConfig, /rfc3161TimeStampServer:\s*http:\/\/time\.certum\.pl/)
-assert.doesNotMatch(builderConfig, /differentialPackage:\s*false/)
+assert.ok(builderConfig.includes('owner: ' + manifest.updates.owner))
+assert.ok(builderConfig.includes('repo: ' + manifest.updates.repository))
+assert.match(builderConfig, /forceCodeSigning:\s*false/)
+assert.doesNotMatch(builderConfig, /certificateSha1:|rfc3161TimeStampServer:/)
+assert.match(builderConfig, /differentialPackage:\s*false/)
+for (const name of ['release-manifest', 'orbit-plus']) {
+  assert.ok(builderConfig.includes(`from: resources/${name}.mt3k.json\n    to: ${name}.json`))
+}
 
 const appUpdateService = readFileSync(resolve(root, 'src/main/appUpdateService.ts'), 'utf8')
 assert.match(appUpdateService, /isValidAppUpdateContentRange/)

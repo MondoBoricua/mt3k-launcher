@@ -703,17 +703,8 @@ if (process.platform === 'win32') {
   }
 }
 const installerScript = readFileSync(new URL('../build/installer.nsh', import.meta.url), 'utf8')
-const installerBuildScript = readFileSync(
-  new URL('./windows/Build-OrbitInstaller.ps1', import.meta.url),
-  'utf8'
-)
-const electronBuilderPatchScript = readFileSync(
-  new URL('./windows/Apply-OrbitElectronBuilderPatch.mjs', import.meta.url),
-  'utf8'
-)
-assert.match(installerBuildScript, /Apply-OrbitElectronBuilderPatch\.mjs/u)
-assert.match(electronBuilderPatchScript, /Windows Smart App Control/u)
-assert.match(electronBuilderPatchScript, /UninstallerReader\.exec\(installerPath, uninstallerPath\)/u)
+const builder = readFileSync(new URL('../electron-builder.mt3k.yml', import.meta.url), 'utf8')
+assert.match(builder, /include: build\/installer\.nsh/)
 assert.match(installerScript, /orbit-background-agent-shutdown/)
 assert.match(installerScript, /\$\{ifNot\} \$\{isUpdated\}/)
 assert.match(installerScript, /CurrentVersion\\Explorer\\StartupApproved\\Run/)

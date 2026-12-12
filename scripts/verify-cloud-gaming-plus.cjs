@@ -8,15 +8,19 @@ const { EventEmitter } = require('node:events')
 const ts = require('typescript')
 const root = path.resolve(__dirname, '..')
 const productionOrbitPlusConfig = JSON.parse(
-  fs.readFileSync(path.join(root, 'resources', 'orbit-plus.json'), 'utf8')
+  fs.readFileSync(path.join(root, 'resources', 'orbit-plus.mt3k.json'), 'utf8')
 )
 const pendingOrbitPlusConfig = JSON.stringify({
-  patreonMembershipUrl: productionOrbitPlusConfig.patreonMembershipUrl,
-  serviceUrl: productionOrbitPlusConfig.serviceUrl,
+  communityEdition: false,
+  patreonMembershipUrl: 'https://www.patreon.com/MT3K',
+  serviceUrl: 'https://membership.invalid',
   gumroad: {
     enabled: false,
     testMode: true,
-    offers: productionOrbitPlusConfig.gumroad.offers
+    offers: {
+      annual: { checkoutUrl: 'https://checkout.invalid/l/year', productId: 'annual-test-product', priceCents: 1999, currency: 'EUR', billing: 'yearly' },
+      lifetime: { checkoutUrl: 'https://checkout.invalid/l/life', productId: 'lifetime-test-product', priceCents: 4999, currency: 'EUR', billing: 'one-time' }
+    }
   }
 })
 const cache = new Map()
@@ -36,6 +40,8 @@ class MemoryStore {
 }
 class Controller { async start() { return true } dispose() {} }
 const stubs = {
+  'node:path': path.win32,
+  path, fs,
   electron: {
     app: { isPackaged: false, getAppPath: () => root, getPath: () => path.join(root, '.codex-qa'), getVersion: () => 'test' },
     safeStorage: { isEncryptionAvailable: () => true, encryptString: value => Buffer.from(value), decryptString: value => value.toString() },
@@ -47,7 +53,7 @@ const stubs = {
     existsSync: () => true,
     readdirSync: () => [],
     readFileSync: (file, ...args) =>
-      path.basename(String(file)) === 'orbit-plus.json'
+      path.win32.basename(String(file)) === 'orbit-plus.mt3k.json'
         ? pendingOrbitPlusConfig
         : fs.readFileSync(file, ...args)
   },
@@ -85,22 +91,33 @@ function load(relative) {
   cache.set(filename, module)
   const output = ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText
   const requireFixture = name => {
+    if (name === 'node:path' && key.startsWith('src/main/orbitPlus/')) return path
     if (name in stubs) return stubs[name]
     if (name.startsWith('node:')) return require(name)
     if (name.startsWith('@shared/')) return load('src/shared/' + name.slice(8) + '.ts')
     if (name.startsWith('.')) return load(path.resolve(path.dirname(filename), name + '.ts'))
     throw new Error('Unexpected dependency: ' + name)
   }
-  vm.runInThisContext(`(function(require, module, exports) { ${output}\n})`, { filename })(requireFixture, module, module.exports)
+  vm.runInThisContext(`(function(require, module, exports, process) { ${output}\n})`, { filename })(requireFixture, module, module.exports, {
+    platform: 'win32', env: { PROGRAMFILES: 'C:\\Program Files' }
+  })
   return module.exports
 }
 
 async function main() {
-  assert.equal(productionOrbitPlusConfig.gumroad.enabled, true)
-  assert.equal(productionOrbitPlusConfig.gumroad.testMode, false)
-  assert.match(productionOrbitPlusConfig.gumroad.offers.annual.checkoutUrl, /^https:\/\//)
-  assert.match(productionOrbitPlusConfig.gumroad.offers.lifetime.checkoutUrl, /^https:\/\//)
+  const manifest = load('src/main/releaseManifest.ts').getReleaseManifest()
+  assert.equal(manifest.updates.community, true)
+  assert.equal(manifest.updates.repository, 'mt3k-launcher')
+  assert.deepEqual(productionOrbitPlusConfig, { communityEdition: true })
   const { orbitPlusService: plus, OrbitPlusService } = load('src/main/orbitPlus/orbitPlusService.ts')
+  const readFixture = stubs['node:fs'].readFileSync
+  stubs['node:fs'].readFileSync = fs.readFileSync
+  const community = new OrbitPlusService().getSnapshot()
+  stubs['node:fs'].readFileSync = readFixture
+  assert.equal(community.communityEdition, true)
+  assert.equal(community.purchaseUrl, 'https://www.patreon.com/MT3K')
+  assert.deepEqual(community.offers, [])
+  assert.equal(community.serviceAvailable, false)
   const { ORBIT_PLUS_OFFLINE_ACCESS_MINIMUM_MS } = load('src/shared/ipc.ts')
   const { geForceNowCatalogService: catalog } = load('src/main/geforceNow/geforceNowCatalogService.ts')
   const { geForceNowWebService: web } = load('src/main/geforceNow/geforceNowWebService.ts')
@@ -356,7 +373,9 @@ async function main() {
   const handlersSource = fs.readFileSync(path.join(root, 'src/main/ipcHandlers.ts'), 'utf8')
   const handlersAst = ts.createSourceFile('ipcHandlers.ts', handlersSource, ts.ScriptTarget.Latest, true)
   const validator = handlersAst.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'validateSettingsPartial')
-  const validatorJs = ts.transpileModule(validator.getText(handlersAst), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  const guestKeys = handlersAst.statements.find(node => ts.isVariableStatement(node) &&
+    node.declarationList.declarations.some(declaration => declaration.name.getText(handlersAst) === 'GUEST_MODE_MANAGED_KEYS'))
+  const validatorJs = ts.transpileModule(guestKeys.getText(handlersAst) + '\n' + validator.getText(handlersAst), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
   const validate = vm.runInNewContext(validatorJs + ';validateSettingsPartial', { ...load('src/shared/geforceNow.ts') })
   for (const value of ['web', 'native']) assert.doesNotThrow(() => validate({ geForceNowLaunchMode: value }))
   for (const value of ['desktop', '--url-route=bad', null, 1, {}, undefined]) assert.throws(() => validate({ geForceNowLaunchMode: value }), /Invalid GeForce NOW launch mode/)

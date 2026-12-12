@@ -9,7 +9,9 @@ const { app, BrowserWindow } = prepareOnly ? {} : require('electron')
 const { build } = createRequire(require.resolve('vite'))('esbuild')
 
 const root = path.resolve(__dirname, '..')
-const output = path.join(root, '.codex-qa', process.argv.includes('--mt3k-theme') ? 'mt3k-theme' : 'settings-navigation')
+const communityMode = process.argv.includes('--community')
+const output = path.join(root, '.codex-qa',
+  communityMode ? 'settings-community' : process.argv.includes('--mt3k-theme') ? 'mt3k-theme' : 'settings-navigation')
 const experienceOnly = process.argv.includes('--experience-only')
 const viewsOnly = process.argv.includes('--views-only')
 const textScaleMode = viewsOnly || process.argv.includes('--text-scale')
@@ -160,6 +162,15 @@ function api(parts = []) {
         return () => listeners.delete(args[0])
       }
       calls.push(name)
+      if (name === 'orbitPlus.get') return Promise.reject(new Error('First snapshot unavailable'))
+      if (name === 'app.openExternal') {
+        window.settingsQA.externalUrl = args[0]
+        return Promise.resolve()
+      }
+      if (name === 'app.openLegalDocument') {
+        window.settingsQA.document = args[0]
+        return Promise.resolve(args[0] === 'notices')
+      }
       if (name === 'settings.get') return Promise.resolve(settings)
       if (name === 'image.resolve' && pulseArtworkEnabled) {
         if (String(args[0]).startsWith('local:')) return Promise.resolve(null)
@@ -346,6 +357,7 @@ window.settingsQA = {
   setPage: (page) => useSettingsNavigationStore.getState().setPage(page),
   setLanguage: (language) => usePreferencesStore.setState({ language }),
   hasPlusFeature: (feature) => useOrbitPlusStore.getState().hasFeature(feature),
+  initPlus: () => useOrbitPlusStore.getState().init(),
   showPlusCommerce: () => useOrbitPlusStore.setState({
     initialized: true,
     snapshot: {
@@ -546,6 +558,42 @@ async function main() {
   }
   await window.loadFile(path.join(output, 'index.html'), process.argv.includes('--mt3k-theme') ? { query: { fixture: 'mt3k' } } : undefined)
   await settle()
+  if (communityMode) {
+    const snapshot = await js('settingsQA.initPlus()')
+    assert.equal(snapshot.issue, 'verification-failed')
+    assert.equal(snapshot.communityEdition, true, 'A failed first IPC must not expose checkout')
+    assert.equal(snapshot.access, 'locked', 'An IPC error does not grant features')
+    for (const language of ['en', 'de', 'es', 'ru']) {
+      await js(`settingsQA.setLanguage('${language}'); settingsQA.setPage("plus")`)
+      await waitFor('Boolean(document.querySelector("[data-orbit-plus-community]"))')
+      await settle()
+      assert.equal(await js('document.querySelectorAll("[data-orbit-plus-community] button").length'), 1)
+      await js('settingsQA.externalUrl = null; settingsQA.focus("[data-orbit-plus-community] button")')
+      await button(0)
+      assert.equal(await js('settingsQA.externalUrl'), 'https://www.patreon.com/MT3K')
+      await fs.writeFile(path.join(output, `community-${language}.png`), (await window.webContents.capturePage()).toPNG())
+      await js('settingsQA.setPage("system")')
+      await waitFor('settingsQA.state().headers.includes("about")')
+      await settle()
+      await js('settingsQA.document = null; settingsQA.focus("#settings-about-header")')
+      await button(0)
+      await button(13)
+      await button(13)
+      await button(0)
+      assert.equal(await js('settingsQA.document'), 'license')
+      assert.ok(await js('document.querySelector("#settings-about-panel [role=alert]")?.textContent'))
+      await button(15)
+      await button(0)
+      assert.equal(await js('settingsQA.document'), 'notices')
+      assert.equal(await js('document.querySelector("#settings-about-panel [role=alert]")'), null)
+      assert.ok(await js('document.querySelector("#settings-about-panel").scrollWidth <= document.querySelector("#settings-about-panel").clientWidth + 1'))
+      await fs.writeFile(path.join(output, `legal-${language}.png`), (await window.webContents.capturePage()).toPNG())
+      console.log(`Community ${language}: failed initial IPC, Patreon URL, controller navigation, license error and notices passed`)
+    }
+    assert.deepEqual(await js('settingsQA.errors'), [])
+    window.destroy()
+    return
+  }
   if (process.argv.includes('--mt3k-theme')) {
     const screens = path.join(root, 'design/mt3k-theme/screens')
     await fs.mkdir(screens, { recursive: true })

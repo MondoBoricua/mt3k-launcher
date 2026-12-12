@@ -35,7 +35,7 @@ import { GumroadLicenseService, type GumroadProviderSnapshot } from './gumroadLi
 import { orbitPlusCommunitySnapshot, parseOrbitPlusCommunityEdition } from './orbitPlusPolicy'
 
 const DEFAULT_PATREON_MEMBERSHIP_URL =
-  'https://www.patreon.com/cw/GAMINGCONSOLEMODE/membership'
+  'https://www.patreon.com/MT3K'
 const REQUEST_TIMEOUT_MS = 12_000
 const FRESH_ENTITLEMENT_MS = 20 * 60_000
 const MEMBERSHIP_END_CONFIRMATION_DELAY_MS = 1_500
@@ -77,7 +77,7 @@ const sessionStore = new Store<EncryptedSessionStore>({
 function configPath(): string {
   return app.isPackaged
     ? join(process.resourcesPath, 'orbit-plus.json')
-    : join(app.getAppPath(), 'resources', 'orbit-plus.json')
+    : join(app.getAppPath(), 'resources', 'orbit-plus.mt3k.json')
 }
 
 function readPublicConfig(): PublicOrbitPlusConfig {
@@ -96,6 +96,10 @@ function loadConfig(): {
 } {
   const config = readPublicConfig()
   const communityEdition = parseOrbitPlusCommunityEdition(config.communityEdition)
+  // Ignore legacy environment overrides in the community edition.
+  if (communityEdition) {
+    return { purchaseUrl: validatedPatreonMembershipUrl(DEFAULT_PATREON_MEMBERSHIP_URL), communityEdition }
+  }
   let purchaseUrl = DEFAULT_PATREON_MEMBERSHIP_URL
   let serviceUrl: string | undefined
   let gumroad: GumroadCommerceConfig | undefined
@@ -119,8 +123,6 @@ function loadConfig(): {
   } catch {
     gumroad = undefined
   }
-  // Community builds never contact the membership service or the license store.
-  if (communityEdition) return { purchaseUrl, communityEdition }
   return { purchaseUrl, serviceUrl, gumroad, communityEdition }
 }
 

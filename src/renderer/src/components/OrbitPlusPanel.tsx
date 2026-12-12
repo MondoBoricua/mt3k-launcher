@@ -177,7 +177,7 @@ export function OrbitPlusPanel({ context = 'settings' }: { context?: 'onboarding
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-[10px] font-black uppercase tracking-[0.24em] text-amber-200">
-                  {t('orbitPlus.eyebrow')}
+                  {t('settings.page.plus')}
                 </p>
                 <span className="rounded-full border border-emerald-300/25 bg-emerald-300/10 px-2 py-0.5 text-[8px] font-black uppercase tracking-[0.14em] text-emerald-200">
                   {t('orbitPlus.status.community')}
@@ -193,6 +193,17 @@ export function OrbitPlusPanel({ context = 'settings' }: { context?: 'onboarding
           <p className="mt-2 max-w-3xl text-sm leading-relaxed text-white/58">
             {t('orbitPlus.community.body')}
           </p>
+
+          <FocusableButton
+            variant="ghost"
+            className="mt-4 border-amber-200/30 text-amber-100"
+            onClick={() => void openMembership()}
+          >
+            <span className="flex items-center gap-2">
+              <ExternalLink size={14} aria-hidden />
+              {t('orbitPlus.community.support')}
+            </span>
+          </FocusableButton>
 
           <div className="mt-5">
             <h3 className="text-[10px] font-black uppercase tracking-[0.18em] text-amber-200/85">

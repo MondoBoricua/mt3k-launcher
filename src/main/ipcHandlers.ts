@@ -1,5 +1,6 @@
 import { mkdir } from 'node:fs/promises'
 import { diagnosticLog, diagnosticLogDirectory } from './diagnosticLogStartup'
+import { allowForegroundHandoff } from './foregroundHandoff'
 import { listCaptures, openCapture, openCapturesFolder } from './captures/captureLibrary'
 import { ATTRACT_IDLE_MINUTES } from '@shared/attractModePolicy'
 import { OLED_CARE_IDLE_MINUTES, OLED_CARE_MODES } from '@shared/oledCarePolicy'
@@ -854,6 +855,31 @@ function findArtworkGame(gameId: string): LibraryGame | null {
   }
 }
 
+// LICENSE has no extension and Windows has no default app for .md, so shell.openPath would
+// show the "open with" picker. Notepad ships with Windows and reads both.
+// Called only once the open is authorized and validated, right before handing over to Windows.
+function yieldForegroundToOpenedApp(target: string): void {
+  if (process.platform !== 'win32' || allowForegroundHandoff()) return
+  void diagnosticLog.write('warn', `[external-open] Windows refused the foreground hand-off for ${target}`)
+}
+
+async function openTextDocument(path: string): Promise<boolean> {
+  if (!existsSync(path)) return false
+  if (process.platform !== 'win32') return (await shell.openPath(path)) === ''
+  // Absolute path: a bare name would be resolved through the working directory and PATH.
+  const notepad = join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'notepad.exe')
+  if (!existsSync(notepad)) return false
+  yieldForegroundToOpenedApp('legal-document')
+  return new Promise<boolean>((resolve) => {
+    const viewer = spawn(notepad, [path], { detached: true, stdio: 'ignore', windowsHide: false })
+    viewer.once('error', () => resolve(false))
+    viewer.once('spawn', () => {
+      viewer.unref()
+      resolve(true)
+    })
+  })
+}
+
 export function registerIpcHandlers(
   mainWindow: BrowserWindow,
   options: { setSteamControllerPaused?: (paused: boolean) => void; startedInBackground?: boolean } = {}
@@ -1633,6 +1659,17 @@ export function registerIpcHandlers(
 
   ipcMain.handle(IPC.appVersion, () => getDisplayVersion())
   ipcMain.handle(IPC.appLogPath, () => diagnosticLog.path)
+  handleExternalOpen(IPC.appOpenLegalDocument, async (_event, document: unknown) => {
+    guestModeService.assertActionAllowed('change-settings')
+    const file = document === 'license' ? 'LICENSE' : document === 'notices' ? 'THIRD_PARTY_NOTICES.md' : null
+    if (!file) return false
+    const path = join(app.isPackaged ? process.resourcesPath : app.getAppPath(), file)
+    try {
+      return await openTextDocument(path)
+    } catch {
+      return false
+    }
+  })
   handleExternalOpen(IPC.appOpenLogFolder, async () => {
     guestModeService.assertActionAllowed('change-settings')
     try {
@@ -2603,6 +2640,7 @@ export function registerIpcHandlers(
   handleExternalOpen(IPC.openExternal, async (_e, value: unknown) => {
     const url = safeExternalHttpsUrl(value)
     if (!url) throw new Error('Invalid external URL')
+    yieldForegroundToOpenedApp('url')
     await shell.openExternal(url)
   })
 }

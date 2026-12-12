@@ -22,7 +22,7 @@ export const SETTINGS_PAGE_ORDER: SettingsPage[] = [
 interface SettingsNavigationState {
   page: SettingsPage
   direction: 1 | -1
-  /** Pages this build does not offer, e.g. ORBIT Plus in the MT3K community edition. */
+  /** Pages excluded from controller navigation. */
   hiddenPages: SettingsPage[]
   setPage: (page: SettingsPage) => void
   cyclePage: (step: 1 | -1) => void

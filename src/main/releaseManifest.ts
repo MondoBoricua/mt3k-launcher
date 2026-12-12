@@ -31,8 +31,8 @@ const fallbackManifest: ReleaseManifest = {
   updateMode: 'manual-package',
   automaticUpdatesEnabled: false,
   updates: {
-    owner: 'toonymak1993',
-    repository: 'orbit',
+    owner: 'MondoBoricua',
+    repository: 'mt3k-launcher',
     startupDelaySeconds: 12,
     checkIntervalHours: 6,
     autoDownload: true,
@@ -49,7 +49,7 @@ export function getReleaseManifest(): ReleaseManifest {
 
   const manifestPath = app.isPackaged
     ? join(process.resourcesPath, 'release-manifest.json')
-    : join(app.getAppPath(), 'resources', 'release-manifest.json')
+    : join(app.getAppPath(), 'resources', 'release-manifest.mt3k.json')
 
   try {
     const parsed = JSON.parse(readFileSync(manifestPath, 'utf8')) as Partial<ReleaseManifest>

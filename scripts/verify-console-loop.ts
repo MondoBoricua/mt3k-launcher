@@ -112,7 +112,7 @@ console.log('Return focus policy: launcher reclaim, user window, new session, ex
 // Every explicit hand-off to another app, page or folder must release the post-session focus guard.
 const ipcSource = readFileSync(new URL('../src/main/ipcHandlers.ts', import.meta.url), 'utf8')
 const externalOpenChannels = [
-  'capturesOpen', 'capturesOpenFolder', 'orbitPlusPatreonConnect', 'orbitPlusCheckoutOpen', 'appOpenLogFolder',
+  'capturesOpen', 'capturesOpenFolder', 'orbitPlusPatreonConnect', 'orbitPlusCheckoutOpen', 'appOpenLogFolder', 'appOpenLegalDocument',
   'launcherDownloadsControl', 'applicationsLaunch', 'geforceNowOpenBrowser', 'xcloudGameLaunch', 'moonlightOpenDownload',
   'systemOpenUpdateSettings', 'systemOpenSettings', 'friendsConnect', 'friendsOpenProvider', 'discordServerOpen',
   'retroSystemDirectoryOpen', 'retroEmulatorDownloadOpen', 'gameInstall', 'gameUninstall', 'openExternal',
