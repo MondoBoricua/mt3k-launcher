@@ -13,6 +13,7 @@ Base: ORBIT 0.1.4 con los cambios de 0.1.4-mt3k.26.
 
 ### Arreglos
 
+- **Enlaces y documentos al frente.** Al abrir un enlace o un documento desde el launcher, la ventana del navegador o del Bloc de notas sale delante en vez de quedarse detrás del launcher.
 - **Inicio de Plus.** Si falla la primera consulta de acceso, ya no aparecen opciones de compra.
 - **Notas de actualización.** Se conservan los comodines de los nombres de archivo y se muestran correctamente los enlaces que llevan paréntesis.
 
