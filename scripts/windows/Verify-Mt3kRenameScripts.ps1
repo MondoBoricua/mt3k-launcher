@@ -2,9 +2,7 @@
 # touch the registry. Run with pwsh on macOS or powershell on Windows.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$files = @('Register-Mt3kLauncherXboxMode.ps1', 'Register-OrbitMt3kXboxMode.ps1',
-  'Build-OrbitXboxPackage.ps1', 'Install-OrbitXboxMode.ps1',
-  'Verify-OrbitRelease.ps1', 'Verify-OrbitXboxPackage.ps1')
+$files = @('Register-Mt3kLauncherXboxMode.ps1')
 foreach ($file in $files) {
   $parseErrors = $null; $tokens = $null
   $null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot $file), [ref]$tokens, [ref]$parseErrors)
@@ -29,7 +27,7 @@ try {
   Remove-Item (Join-Path $temp 'ORBIT.exe')
   if ((Resolve-LauncherExe $temp) -ne 'MT3KLauncher.exe') { throw 'New-only archive rejected' }
 } finally { Remove-Item $temp -Recurse -Force }
-Write-Host 'PASS: six Windows scripts and embedded updater parse; actual archive helper accepts either executable and prefers MT3KLauncher.exe'
+Write-Host 'PASS: Windows registration script and embedded updater parse; actual archive helper accepts either executable and prefers MT3KLauncher.exe'
 
 # Run the exact NSIS probe with process/sleep mocks in child PowerShell hosts.
 # No executable is launched by the probe; a framework assembly stands in for
@@ -78,7 +76,7 @@ try {
   $manifestPath = Join-Path $stageFixture 'AppxManifest.xml'
   $original = (Get-Content (Join-Path $root 'build/xbox/AppxManifest.xml') -Raw).Replace('ORBIT.GamingHome', 'MT3K.OrbitGamingHome').Replace('app\MT3KLauncher.exe', 'app\ORBIT.exe')
   $original = $original -replace '<desktop6:(Registry|FileSystem)WriteVirtualization>disabled</desktop6:(Registry|FileSystem)WriteVirtualization>', ''
-  $original = $original.Replace('<rescap:Capability Name="unvirtualizedResources" />', '').Replace('Version="0.1.4.0"', 'Version="0.1.4.16"').Replace('Publisher="CN=Open Source Developer Luis Antonio Garcia Roque, O=Open Source Developer, L=Alfdorf, S=Baden-Württemberg, C=DE"', 'Publisher="CN=MT3K Edition"')
+  $original = $original.Replace('<rescap:Capability Name="unvirtualizedResources" />', '').Replace('Version="0.1.4.0"', 'Version="0.1.4.16"') -replace 'Publisher="[^"]+"', 'Publisher="CN=MT3K Edition"'
   [System.IO.File]::WriteAllText($manifestPath, $original)
   function Get-AppxPackage { param($Name) if ($global:mt3kNoPackage) { return }; [pscustomobject]@{ InstallLocation = $stageFixture; PackageFamilyName = 'MT3K.OrbitGamingHome_123456789abcd' } }
   function Add-AppxPackage {

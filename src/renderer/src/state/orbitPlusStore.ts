@@ -24,7 +24,7 @@ export function openOrbitPlusSettings(): void {
 }
 
 const DEFAULT_PATREON_MEMBERSHIP_URL =
-  'https://www.patreon.com/cw/GAMINGCONSOLEMODE/membership'
+  'https://www.patreon.com/MT3K'
 const REFRESH_INTERVAL_MS = ORBIT_PLUS_PATREON_REFRESH_INTERVAL_MS
 const ACCESS_RECHECK_LEAD_MS = 30_000
 

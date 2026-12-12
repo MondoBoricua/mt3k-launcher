@@ -5,7 +5,7 @@ import type {
 } from '@shared/ipc'
 
 const COMMERCE_PLANS: readonly OrbitPlusCommercePlan[] = ['annual', 'lifetime']
-const CHECKOUT_HOST = 'luisgarcia850.gumroad.com'
+const CHECKOUT_HOST = 'checkout.invalid'
 const ANNUAL_RECURRENCES = new Set(['annual', 'annually', 'yearly'])
 
 export interface GumroadOfferConfig extends OrbitPlusCommerceOffer {

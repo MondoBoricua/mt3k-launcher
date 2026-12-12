@@ -66,8 +66,8 @@ assert.equal(isOrbitPlusHomeLayoutId('float'), false)
 assert.equal(isOrbitPlusHomeLayoutId('cuadro'), true)
 
 assert.equal(
-  validatedPatreonMembershipUrl('https://www.patreon.com/cw/GAMINGCONSOLEMODE/membership'),
-  'https://www.patreon.com/cw/GAMINGCONSOLEMODE/membership'
+  validatedPatreonMembershipUrl('https://www.patreon.com/MT3K'),
+  'https://www.patreon.com/MT3K'
 )
 assert.throws(() => validatedPatreonMembershipUrl('https://patreon.example/membership'))
 assert.equal(validatedOrbitPlusServiceUrl(`${serviceUrl}/`, false), serviceUrl)
@@ -307,7 +307,7 @@ const activeSnapshot: OrbitPlusSnapshot = {
   connected: true,
   serviceAvailable: true,
   secureStorageAvailable: true,
-  purchaseUrl: 'https://www.patreon.com/cw/GAMINGCONSOLEMODE/membership',
+  purchaseUrl: 'https://www.patreon.com/MT3K',
   entitlement
 }
 assert.equal(orbitPlusHasFeature(activeSnapshot, 'manual-audio'), true)
@@ -434,14 +434,14 @@ const gumroadConfig = parseGumroadCommerceConfig({
   testMode: false,
   offers: {
     annual: {
-      checkoutUrl: 'https://luisgarcia850.gumroad.com/l/yxzbb?wanted=true',
+      checkoutUrl: 'https://checkout.invalid/l/yxzbb?wanted=true',
       productId: 'zkpocK00pDuRYyH0VRXxjA==',
       priceCents: 1999,
       currency: 'EUR',
       billing: 'yearly'
     },
     lifetime: {
-      checkoutUrl: 'https://luisgarcia850.gumroad.com/l/vdomon',
+      checkoutUrl: 'https://checkout.invalid/l/vdomon',
       productId: 'cM7QDxBO4m2EcKD9FvjGtA==',
       priceCents: 4999,
       currency: 'EUR',
@@ -452,7 +452,7 @@ const gumroadConfig = parseGumroadCommerceConfig({
 assert.ok(gumroadConfig)
 assert.equal(
   gumroadConfig.offers.annual.checkoutUrl,
-  'https://luisgarcia850.gumroad.com/l/yxzbb?wanted=true'
+  'https://checkout.invalid/l/yxzbb?wanted=true'
 )
 assert.deepEqual(
   publicGumroadOffers(gumroadConfig).map(({ plan, available }) => ({
@@ -483,7 +483,7 @@ assert.throws(() =>
       ...gumroadConfig.offers,
       annual: {
         ...gumroadConfig.offers.annual,
-        checkoutUrl: 'http://luisgarcia850.gumroad.com/l/yxzbb'
+        checkoutUrl: 'http://checkout.invalid/l/yxzbb'
       }
     }
   })
@@ -613,7 +613,7 @@ assert.equal(
 // Community edition (MT3K): every feature unlocked locally, permanently, with no refresh traffic
 const communitySnapshot = orbitPlusCommunitySnapshot(
   now,
-  'https://www.patreon.com/cw/GAMINGCONSOLEMODE/membership'
+  'https://www.patreon.com/MT3K'
 )
 const tenYearsLater = now + 10 * 365 * 24 * 60 * 60_000
 for (const feature of ORBIT_PLUS_FEATURES) {

@@ -1,8 +1,6 @@
 # MT3K Launcher: unsigned build of the controller-first launcher based on ORBIT.
 #
-# Same packaging as ORBIT's electron-builder.yml minus the Certum code signing
-# (that key belongs to ORBIT's author). The signed Xbox Mode AppX is not produced
-# here; the installer ships resources/xbox-mode and offers a Developer Mode
+# The installer ships resources/xbox-mode and offers a Developer Mode
 # registration when setup finishes (see build/installer.nsh).
 #
 # Keep appId for in-place NSIS upgrades; migrate folders at runtime.

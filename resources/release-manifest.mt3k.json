@@ -28,13 +28,7 @@
   "integrations": {
     "xboxClientId": "3785b570-8c14-4c8a-acf8-2cae0220960f"
   },
-  "publisher": "Open Source Developer Luis Antonio Garcia Roque",
-  "signingCertificate": {
-    "provider": "Certum SimplySign",
-    "subject": "CN=Open Source Developer Luis Antonio Garcia Roque, O=Open Source Developer, L=Alfdorf, S=Baden-Württemberg, C=DE",
-    "thumbprint": "61E90C0AACBF2F407A575903FCC197F45B61706D",
-    "publiclyTrusted": true
-  },
+  "publisher": "MT3K",
   "minimumWindowsVersion": "10.0.22000.0",
   "xboxMode": {
     "enabled": true,
