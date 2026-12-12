@@ -92,6 +92,21 @@ module.exports = async function verifySessionManager(policy) {
     console.log('Silent sampler: startup grace respected and stalled child replaced.')
   }
 
+  {
+    const { session, children } = samplerFixture()
+    children[0].stdout.write('{"Kind":"snapshot","Processes":[{"ProcessId":42}]}\n')
+    children[0].emit('exit', 1)
+    const sampler = session.takeProviderPresenceSampler()
+    assert.equal(sampler.getLatest().sequence, 1)
+    sampler.start()
+    const baseline = sampler.waitForNext(0, 3000)
+    children[1].stdout.write('{"Kind":"snapshot","Processes":[{"ProcessId":84}]}\n')
+    assert.equal((await baseline).processes[0].ProcessId, 84, 'launch must await the new monitor baseline')
+    sampler.stop()
+    session.finalizeForShutdown()
+    console.log('Launch after monitor exit: baseline belongs to the replacement child.')
+  }
+
   const manager = new GameSessionManager(win)
   Object.assign(manager, { status: { phase: 'running' }, recoveryOpen: true,
     activeToken: 7, closeRoot: { pid: 32, created: 1700 } })

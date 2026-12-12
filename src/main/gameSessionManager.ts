@@ -680,6 +680,10 @@ class WindowsProcessSampler extends EventEmitter {
 
   start(): void {
     if (process.platform !== 'win32' || this.child) return
+    // A launch can inherit an idle sampler whose child already exited.
+    // Only a live child can supply a reusable baseline.
+    this.processesByPid.clear()
+    this.latest = { sequence: 0, capturedAt: 0, processes: [] }
     this.failure = null
     this.stopping = false
     const child = spawn(
