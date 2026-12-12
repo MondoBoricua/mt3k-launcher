@@ -48,6 +48,31 @@ function Stop-StagedOrbit {
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 }
 
+# Renaming a folder fails while any file in it is open, so a launcher that Xbox Mode
+# brought back in the meantime is stopped again before each attempt. Either the whole
+# folder moves or nothing does: a locked build is never half deleted.
+function Move-StageWithRetry([string]$From, [string]$To) {
+  $attempts = 10
+  for ($attempt = 1; $attempt -le $attempts; $attempt++) {
+    Stop-StagedOrbit
+    try { Move-Item -LiteralPath $From -Destination $To -ErrorAction Stop; return }
+    catch {
+      if ($attempt -eq $attempts) { throw }
+      Write-Step "The installed copy is still in use (attempt $attempt): $($_.Exception.Message)"
+      Start-Sleep -Milliseconds 500
+    }
+  }
+}
+
+function Remove-StageLeftovers([string]$Pattern) {
+  $parent = Split-Path -Parent $Stage
+  if (!(Test-Path -LiteralPath $parent)) { return }
+  Get-ChildItem -LiteralPath $parent -Directory -Filter $Pattern -ErrorAction SilentlyContinue | ForEach-Object {
+    try { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction Stop }
+    catch { Write-Step "Leftover $($_.Name) could not be removed yet: $($_.Exception.Message)" }
+  }
+}
+
 function Resolve-OrbitSource {
   if ($Source) { $candidates = @($Source) }
   else {
@@ -191,36 +216,81 @@ try {
     $packageVersion = Resolve-PackageVersion $Source
   }
 
-  Stop-StagedOrbit
-  foreach ($pkg in $existing) {
-    Write-Step "Removing previous registration $($pkg.PackageFullName)"
-    Remove-AppxPackage -Package $pkg.PackageFullName
-  }
   if ($Remove) {
+    Stop-StagedOrbit
+    foreach ($pkg in $existing) {
+      Write-Step "Removing previous registration $($pkg.PackageFullName)"
+      Remove-AppxPackage -Package $pkg.PackageFullName
+    }
     if (Test-Path -LiteralPath $Stage) { Remove-Item -LiteralPath $Stage -Recurse -Force }
     Write-Step 'MT3K Launcher Xbox Mode registration removed.'
     exit 0
   }
 
+  # The new build is prepared next to the live one. Until it is complete and the swap
+  # succeeds, the copy Xbox Mode starts stays exactly as it was.
+  $stageName = Split-Path -Leaf $Stage
+  $incoming = "$Stage.incoming"
+  $retired = "$Stage.retired-" + [guid]::NewGuid().ToString('N')
+  Remove-StageLeftovers "$stageName.retired-*"
+  Remove-StageLeftovers "$stageName.failed-*"
+  if (Test-Path -LiteralPath $incoming) { Remove-Item -LiteralPath $incoming -Recurse -Force }
   Write-Step "Staging $Source into $Stage"
-  if (Test-Path -LiteralPath $Stage) { Remove-Item -LiteralPath $Stage -Recurse -Force }
-  foreach ($dir in 'app', 'assets', 'Public') { New-Item -ItemType Directory -Force -Path (Join-Path $Stage $dir) | Out-Null }
-  Copy-Item -Path (Join-Path $Source '*') -Destination (Join-Path $Stage 'app') -Recurse -Force
-  Copy-Item -Path (Join-Path $logos '*') -Destination (Join-Path $Stage 'assets') -Recurse -Force
-  Copy-Item -LiteralPath $capability -Destination (Join-Path $Stage 'CustomCapability.SCCD') -Force
+  try {
+    foreach ($dir in 'app', 'assets', 'Public') { New-Item -ItemType Directory -Force -Path (Join-Path $incoming $dir) | Out-Null }
+    Copy-Item -Path (Join-Path $Source '*') -Destination (Join-Path $incoming 'app') -Recurse -Force
+    Copy-Item -Path (Join-Path $logos '*') -Destination (Join-Path $incoming 'assets') -Recurse -Force
+    Copy-Item -LiteralPath $capability -Destination (Join-Path $incoming 'CustomCapability.SCCD') -Force
 
-  $manifest = New-LauncherManifest $manifestTemplate $launcherExe $packageVersion
-  $manifest.Save((Join-Path $Stage 'AppxManifest.xml'))
+    $manifest = New-LauncherManifest $manifestTemplate $launcherExe $packageVersion
+    $manifest.Save((Join-Path $incoming 'AppxManifest.xml'))
 
-  # product is a protocol discriminator checked by Install/Verify-OrbitXboxPackage;
-  # applicationId is the persistent AUMID. Neither is display copy.
-  $registration = [ordered]@{ schemaVersion = 1; product = 'ORBIT'; role = 'gaming-home'; applicationId = 'ORBIT'; version = $packageVersion; channel = 'stable' }
-  $registration | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Stage 'Public\registration.json') -Encoding UTF8
+    # product is a protocol discriminator checked by Install/Verify-OrbitXboxPackage;
+    # applicationId is the persistent AUMID. Neither is display copy.
+    $registration = [ordered]@{ schemaVersion = 1; product = 'ORBIT'; role = 'gaming-home'; applicationId = 'ORBIT'; version = $packageVersion; channel = 'stable' }
+    $registration | ConvertTo-Json | Set-Content -LiteralPath (Join-Path (Join-Path $incoming 'Public') 'registration.json') -Encoding UTF8
+    if (!(Test-Path -LiteralPath (Join-Path (Join-Path $incoming 'app') $launcherExe))) { throw 'The staged copy is incomplete.' }
 
-  Write-Step "Registering $packageName $packageVersion"
-  Add-AppxPackage -Register (Join-Path $Stage 'AppxManifest.xml')
-  $registered = Get-AppxPackage -Name $packageName
-  if (!$registered) { throw 'Windows did not report the registration.' }
+    $hadStage = Test-Path -LiteralPath $Stage
+    if ($hadStage) { Move-StageWithRetry $Stage $retired }
+    try { Move-Item -LiteralPath $incoming -Destination $Stage -ErrorAction Stop }
+    catch {
+      if ($hadStage) { Move-Item -LiteralPath $retired -Destination $Stage -ErrorAction Stop }
+      throw
+    }
+  } catch {
+    if (Test-Path -LiteralPath $incoming) { Remove-Item -LiteralPath $incoming -Recurse -Force -ErrorAction SilentlyContinue }
+    throw
+  }
+
+  try {
+    foreach ($pkg in $existing) {
+      Write-Step "Removing previous registration $($pkg.PackageFullName)"
+      Remove-AppxPackage -Package $pkg.PackageFullName
+    }
+    Write-Step "Registering $packageName $packageVersion"
+    Add-AppxPackage -Register (Join-Path $Stage 'AppxManifest.xml')
+    $registered = Get-AppxPackage -Name $packageName
+    if (!$registered) { throw 'Windows did not report the registration.' }
+  } catch {
+    $registrationError = $_
+    if ($hadStage) {
+      # Put the build that worked back, and register it again when it had been registered.
+      try {
+        $failed = "$Stage.failed-" + [guid]::NewGuid().ToString('N')
+        Move-StageWithRetry $Stage $failed
+        Move-Item -LiteralPath $retired -Destination $Stage -ErrorAction Stop
+        if ($existing.Count -gt 0) { Add-AppxPackage -Register (Join-Path $Stage 'AppxManifest.xml') }
+        Write-Step 'The previous Xbox Mode build was restored.'
+        Remove-Item -LiteralPath $failed -Recurse -Force -ErrorAction SilentlyContinue
+      } catch { Write-Step "The previous build could not be restored: $($_.Exception.Message)" }
+    }
+    throw $registrationError
+  }
+  if ($hadStage) {
+    try { Remove-Item -LiteralPath $retired -Recurse -Force -ErrorAction Stop }
+    catch { Write-Step "The previous copy will be removed on the next install: $($_.Exception.Message)" }
+  }
   Write-Step "Registered $($registered.PackageFullName) at $($registered.InstallLocation)"
   Write-Step 'Done. Open Settings > Gaming > Xbox mode > Choose home app and pick MT3K Launcher.'
   exit 0

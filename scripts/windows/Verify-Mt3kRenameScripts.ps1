@@ -215,4 +215,133 @@ try {
   Remove-Item $rollbackFixture -Recurse -Force
 }
 Write-Host 'PASS: refresh success/failure/preflight/no-registration recovery; build-scoped marker; rollback retries, UTF-8 and retained builds'
+
+# Exercise the full installer registration with AppX, WMI and the registry mocked.
+# The build Xbox Mode starts must survive every failure of an upgrade untouched.
+$swapRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('mt3k-swap-' + [guid]::NewGuid().ToString('N'))
+$registerScript = Join-Path $PSScriptRoot 'Register-Mt3kLauncherXboxMode.ps1'
+try {
+  $swapSource = Join-Path $swapRoot 'install'
+  $swapAssets = Join-Path $swapRoot 'assets'
+  $swapStage = Join-Path $swapRoot 'ORBIT-MT3K-XboxMode'
+  $swapLog = Join-Path $swapRoot 'register.log'
+  New-Item -ItemType Directory (Join-Path $swapSource 'resources'), (Join-Path $swapSource 'locales'), (Join-Path $swapAssets 'appx') -Force | Out-Null
+  Set-Content (Join-Path $swapSource 'MT3KLauncher.exe') 'new build'
+  Set-Content (Join-Path $swapSource 'locales/es.pak') 'new locale'
+  Set-Content (Join-Path $swapSource 'resources/release-manifest.json') '{"windowsFileVersion":"0.1.4.25"}'
+  Copy-Item (Join-Path $root 'build/xbox/AppxManifest.xml') $swapAssets
+  Set-Content (Join-Path $swapAssets 'CustomCapability.SCCD') 'sccd'
+  Set-Content (Join-Path $swapAssets 'appx/StoreLogo.png') 'logo'
+  function New-InstalledStage {
+    if (Test-Path $swapStage) { Microsoft.PowerShell.Management\Remove-Item $swapStage -Recurse -Force }
+    New-Item -ItemType Directory (Join-Path $swapStage 'app/locales') -Force | Out-Null
+    Set-Content (Join-Path $swapStage 'app/MT3KLauncher.exe') 'old build'
+    Set-Content (Join-Path $swapStage 'app/locales/es.pak') 'old locale'
+    Set-Content (Join-Path $swapStage 'AppxManifest.xml') '<old manifest/>'
+  }
+  function Assert-OldStageIntact([string]$Case) {
+    if ((Get-Content (Join-Path $swapStage 'app/MT3KLauncher.exe') -Raw).Trim() -ne 'old build') { throw "$Case : the installed executable changed" }
+    if ((Get-Content (Join-Path $swapStage 'app/locales/es.pak') -Raw).Trim() -ne 'old locale') { throw "$Case : the installed locales changed" }
+    if ((Get-Content (Join-Path $swapStage 'AppxManifest.xml') -Raw).Trim() -ne '<old manifest/>') { throw "$Case : the installed manifest changed" }
+  }
+  function Assert-NoSwapLeftovers([string]$Case) {
+    $left = @(Get-ChildItem $swapRoot -Directory | Where-Object { $_.Name -like 'ORBIT-MT3K-XboxMode.*' })
+    if ($left.Count) { throw "$Case : leftover folders $($left.Name -join ', ')" }
+  }
+  $global:mt3kSwap = @{ Packages = 1; Removed = 0; Registered = @(); FailRegister = 0; MoveFailures = 0; MoveAttempts = 0; Stops = 0; FailCopy = $false }
+  function Get-ItemProperty { param($LiteralPath, $ErrorAction) [pscustomobject]@{ AllowDevelopmentWithoutDevLicense = 1 } }
+  function Get-CimInstance { param($ClassName, $Filter, $ErrorAction) $global:mt3kSwap.Stops++; @() }
+  function Start-Sleep { param($Milliseconds) }
+  function Get-AppxPackage {
+    param($Name)
+    if ($global:mt3kSwap.Packages -gt 0) { [pscustomobject]@{ PackageFullName = 'MT3K.OrbitGamingHome_0.1.4.24_x64__test'; InstallLocation = $swapStage; PackageFamilyName = 'MT3K.OrbitGamingHome_test' } }
+  }
+  function Remove-AppxPackage { param($Package) $global:mt3kSwap.Removed++; $global:mt3kSwap.Packages = 0 }
+  function Add-AppxPackage {
+    param($Register)
+    if ($global:mt3kSwap.FailRegister -gt 0) { $global:mt3kSwap.FailRegister--; throw 'Simulated deployment error' }
+    $global:mt3kSwap.Registered += (Get-Content -LiteralPath $Register -Raw)
+    $global:mt3kSwap.Packages = 1
+  }
+  function Move-Item {
+    param($LiteralPath, $Destination, $ErrorAction)
+    if ($LiteralPath -eq $swapStage) {
+      $global:mt3kSwap.MoveAttempts++
+      if ($global:mt3kSwap.MoveAttempts -le $global:mt3kSwap.MoveFailures) { throw 'Simulated sharing violation' }
+    }
+    Microsoft.PowerShell.Management\Move-Item -LiteralPath $LiteralPath -Destination $Destination -ErrorAction Stop
+  }
+  function Copy-Item {
+    param($Path, $LiteralPath, $Destination, [switch]$Recurse, [switch]$Force)
+    if ($global:mt3kSwap.FailCopy -and $Path -and $Path.StartsWith($swapSource)) {
+      # Leave a half-copied tree behind, as an interrupted copy would.
+      Microsoft.PowerShell.Management\Copy-Item -Path (Join-Path $swapSource 'locales') -Destination $Destination -Recurse -Force
+      throw 'Simulated copy failure'
+    }
+    if ($Path) { Microsoft.PowerShell.Management\Copy-Item -Path $Path -Destination $Destination -Recurse:$Recurse -Force:$Force }
+    else { Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -Recurse:$Recurse -Force:$Force }
+  }
+  function Reset-Swap([hashtable]$With) {
+    $global:mt3kSwap = @{ Packages = 1; Removed = 0; Registered = @(); FailRegister = 0; MoveFailures = 0; MoveAttempts = 0; Stops = 0; FailCopy = $false }
+    foreach ($key in $With.Keys) { $global:mt3kSwap[$key] = $With[$key] }
+  }
+  function Invoke-Register { & $registerScript -Source $swapSource -AssetsRoot $swapAssets -Stage $swapStage -LogPath $swapLog *> $null; $LASTEXITCODE }
+
+  # 1. Upgrade over an installed build.
+  New-InstalledStage; Reset-Swap @{}
+  if ((Invoke-Register) -ne 0) { throw "Upgrade failed: $(Get-Content $swapLog -Tail 3)" }
+  if ((Get-Content (Join-Path $swapStage 'app/MT3KLauncher.exe') -Raw).Trim() -ne 'new build') { throw 'Upgrade did not stage the new build' }
+  if ((Get-Content (Join-Path $swapStage 'app/locales/es.pak') -Raw).Trim() -ne 'new locale') { throw 'Upgrade did not stage the new locales' }
+  if ($global:mt3kSwap.Removed -ne 1 -or $global:mt3kSwap.Registered.Count -ne 1 -or $global:mt3kSwap.Registered[0] -notmatch 'Version="0\.1\.4\.25"') { throw 'Upgrade did not replace the registration once with the new version' }
+  if (!(Test-Path (Join-Path $swapStage 'Public/registration.json')) -or !(Test-Path (Join-Path $swapStage 'CustomCapability.SCCD'))) { throw 'Upgrade lost the registration files' }
+  Assert-NoSwapLeftovers 'upgrade'
+
+  # 2. The launcher keeps a file open (Xbox Mode restarted it): nothing is deleted, nothing is unregistered.
+  New-InstalledStage; Reset-Swap @{ MoveFailures = 999 }
+  if ((Invoke-Register) -ne 1) { throw 'A locked install must fail' }
+  Assert-OldStageIntact 'locked install'
+  if ($global:mt3kSwap.Removed -ne 0 -or $global:mt3kSwap.Registered.Count -ne 0) { throw 'A locked install must keep the registration' }
+  if ($global:mt3kSwap.MoveAttempts -ne 10 -or $global:mt3kSwap.Stops -lt 10) { throw 'A locked install must stop the launcher before each of its ten attempts' }
+  Assert-NoSwapLeftovers 'locked install'
+
+  # 3. The lock goes away after two attempts.
+  New-InstalledStage; Reset-Swap @{ MoveFailures = 2 }
+  if ((Invoke-Register) -ne 0 -or $global:mt3kSwap.MoveAttempts -ne 3) { throw 'A briefly locked install must succeed on retry' }
+  if ((Get-Content (Join-Path $swapStage 'app/MT3KLauncher.exe') -Raw).Trim() -ne 'new build') { throw 'Retry did not stage the new build' }
+  Assert-NoSwapLeftovers 'retry'
+
+  # 4. The copy breaks halfway: the installed build is not involved at all.
+  New-InstalledStage; Reset-Swap @{ FailCopy = $true }
+  if ((Invoke-Register) -ne 1) { throw 'A failed copy must fail' }
+  Assert-OldStageIntact 'failed copy'
+  if ($global:mt3kSwap.Removed -ne 0 -or $global:mt3kSwap.MoveAttempts -ne 0) { throw 'A failed copy must not reach the swap' }
+  Assert-NoSwapLeftovers 'failed copy'
+
+  # 5. Windows refuses the new registration: the previous build comes back, registered again.
+  New-InstalledStage; Reset-Swap @{ FailRegister = 1 }
+  if ((Invoke-Register) -ne 1) { throw 'A refused registration must fail' }
+  Assert-OldStageIntact 'refused registration'
+  if ($global:mt3kSwap.Registered.Count -ne 1 -or $global:mt3kSwap.Registered[0].Trim() -ne '<old manifest/>') { throw 'The previous build was not registered again' }
+  Assert-NoSwapLeftovers 'refused registration'
+
+  # 6. First install: nothing staged, nothing registered.
+  Microsoft.PowerShell.Management\Remove-Item $swapStage -Recurse -Force
+  Reset-Swap @{ Packages = 0 }
+  if ((Invoke-Register) -ne 0 -or $global:mt3kSwap.Removed -ne 0 -or $global:mt3kSwap.Registered.Count -ne 1) { throw 'First install failed' }
+  if ((Get-Content (Join-Path $swapStage 'app/MT3KLauncher.exe') -Raw).Trim() -ne 'new build') { throw 'First install did not stage the build' }
+  Assert-NoSwapLeftovers 'first install'
+
+  # 7. Leftovers of an interrupted run are cleared and do not get in the way.
+  New-InstalledStage; Reset-Swap @{}
+  New-Item -ItemType Directory "$swapStage.incoming/app", "$swapStage.retired-0123", "$swapStage.failed-0123" -Force | Out-Null
+  Set-Content "$swapStage.incoming/app/stale.txt" 'stale'
+  if ((Invoke-Register) -ne 0) { throw 'Leftovers blocked the install' }
+  if (Test-Path (Join-Path $swapStage 'app/stale.txt')) { throw 'A stale partial copy leaked into the new build' }
+  Assert-NoSwapLeftovers 'leftovers'
+} finally {
+  Remove-Item Function:Get-ItemProperty, Function:Get-CimInstance, Function:Start-Sleep, Function:Get-AppxPackage, Function:Remove-AppxPackage, Function:Add-AppxPackage, Function:Move-Item, Function:Copy-Item -ErrorAction SilentlyContinue
+  Remove-Variable mt3kSwap -Scope Global -ErrorAction SilentlyContinue
+  if (Test-Path $swapRoot) { Remove-Item $swapRoot -Recurse -Force }
+}
+Write-Host 'PASS: installer registration builds the new copy aside, swaps with retries, and keeps or restores the installed build on lock, copy and deployment failures'
 exit 0
