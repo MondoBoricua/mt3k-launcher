@@ -479,7 +479,7 @@ for (const name of ['..\\evil.exe', '../evil.exe', 'setup.zip', 'a b.exe', '', `
   // An invalid release withdraws the installer that an earlier release offered.
   const check = service.slice(service.indexOf('private async performCheck('), service.indexOf('private downloadAppxUpdate('))
   const invalid = check.match(/this\.setError\('release-invalid'\)/g) ?? []
-  const withdrawn = check.match(/this\.withdrawInstallerOffer\(\)\n\s+this\.setError\('release-invalid'\)/g) ?? []
+  const withdrawn = check.match(/this\.withdrawInstallerOffer\(\)\r?\n\s+this\.setError\('release-invalid'\)/g) ?? []
   assert.ok(invalid.length > 0 && invalid.length === withdrawn.length)
   // The same tag with a different asset is a different installer.
   assert.match(service, /installer\.asset\.name, installer\.asset\.size, installer\.asset\.digest/)
