@@ -69,6 +69,7 @@
     "verify:web-controller:live": "node --experimental-strip-types scripts/verify-web-app-controller.ts --live",
     "verify:gamepad-keyboard": "node --experimental-strip-types scripts/verify-gamepad-keyboard.ts",
     "verify:controller-cursor": "node --experimental-strip-types scripts/verify-controller-cursor.ts",
+    "verify:nintendo": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-nintendo-controller.ts",
     "verify:steam-controller": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-steam-controller.ts",
     "verify:dualsense": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-dualsense-monitor.ts",
     "verify:background-service": "node --experimental-strip-types --import ./scripts/register-typescript-resolver.mjs scripts/verify-background-service.ts",

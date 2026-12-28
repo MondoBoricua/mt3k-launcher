@@ -37,6 +37,9 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Verify Nintendo Switch controllers
+        run: npm run verify:nintendo
+
       - name: Verify release notes
         run: npm run verify:release-notes
 

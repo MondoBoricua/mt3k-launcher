@@ -25,7 +25,7 @@ export interface TextSelectionState {
 }
 
 /**
- * PlayStation and Steam controllers use ORBIT's controller-first keyboard;
+ * PlayStation, Nintendo and Steam controllers use ORBIT's controller-first keyboard;
  * Xbox can request Windows' gaming-aware system input pane instead.
  */
 export function shouldUseOrbitKeyboard(
@@ -35,7 +35,8 @@ export function shouldUseOrbitKeyboard(
   return (
     explicitlyRequested ||
     controllerFamily === 'playstation' ||
-    controllerFamily === 'steam'
+    controllerFamily === 'steam' ||
+    controllerFamily === 'nintendo'
   )
 }
 

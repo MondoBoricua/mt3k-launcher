@@ -2118,7 +2118,7 @@ export const translations = {
       'Wähle eine bewusste Taste, die beim normalen Spielen selten ausgelöst wird.',
     'settings.hardwareControl.button.menu': 'Menü / Start',
     'settings.hardwareControl.button.view': 'Ansicht / Select',
-    'settings.hardwareControl.button.guide': 'Xbox / Guide',
+    'settings.hardwareControl.button.guide': 'Xbox / Guide / HOME',
     'settings.hardwareControl.button.playstation': 'PlayStation-Taste',
     'settings.hardwareControl.button.a': 'A-Taste',
     'settings.hardwareControl.button.b': 'B-Taste',
@@ -2139,7 +2139,7 @@ export const translations = {
       'Eine längere Haltezeit schützt besser vor versehentlichem Aktivieren.',
     'settings.hardwareControl.seconds': '{seconds} Sek.',
     'settings.hardwareControl.compatibility':
-      'Läuft lokal unter Windows mit XInput-Controllern und nativer DualSense-/DualSense-Edge-Unterstützung. Xbox/Guide hängt vom Controller-Treiber ab.',
+      'Läuft lokal unter Windows mit XInput-Controllern, nativer DualSense-/DualSense-Edge-Unterstützung und Nintendo-Switch-Controllern (Pro Controller, Joy-Con und lizenzierte Modelle). Xbox/Guide hängt vom Controller-Treiber ab. Falls HOME Steam öffnet, schalte „Guide-Taste legt Fokus auf Steam“ unter Steam > Einstellungen > Controller aus.',
     'settings.hardwareControl.status.disabled': 'Aus',
     'settings.hardwareControl.status.starting': 'Startet',
     'settings.hardwareControl.status.waiting': 'Wartet auf Controller',

@@ -17,6 +17,9 @@ import { DISCORD_CHAT_REGION_EVENT } from '@renderer/lib/discordChatNavigation'
 import { playUiSound } from '@renderer/lib/uiAudio'
 import {
   detectControllerFamily,
+  gamepadButtonIndex,
+  nativeInputActive,
+  NativeControllerStates,
   getGamepadInputSignature
 } from '@renderer/lib/controllerProfile'
 import { useControllerStore } from '@renderer/state/controllerStore'
@@ -42,8 +45,7 @@ import {
 } from '@renderer/lib/gamepadKeyboard'
 import {
   nativeControllerButtonPressed,
-  STANDARD_GAMEPAD_BUTTON,
-  type NativeControllerInputSnapshot
+  STANDARD_GAMEPAD_BUTTON
 } from '@shared/steamController'
 
 const STICK_DEADZONE = 0.5
@@ -73,7 +75,7 @@ const CONTROLLER_EMULATED_KEYBOARD_INPUTS = new Set([
   ']'
 ])
 
-// Standard gamepad mapping shared by Chromium and the native Steam fallback.
+// Standard gamepad mapping shared by Chromium and the native readers.
 const BTN_A = STANDARD_GAMEPAD_BUTTON.south
 const BTN_B = STANDARD_GAMEPAD_BUTTON.east
 const BTN_X = STANDARD_GAMEPAD_BUTTON.west
@@ -243,11 +245,9 @@ export function useGamepadNavigation(): void {
     const nextDirectionRepeatAt: DirectionRepeatState = {}
     const previousInputSignatures = new Map<string, string>()
     let activeGamepadKey: string | null = null
-    let nativeController: NativeControllerInputSnapshot | null = null
+    const nativeControllers = new NativeControllerStates()
     let rafId = 0
     let pollTimer = 0
-
-    const nativeControllerKey = 'native:steam-controller-2'
 
     function cancelScheduledPoll(): void {
       cancelAnimationFrame(rafId)
@@ -308,8 +308,9 @@ export function useGamepadNavigation(): void {
         if (!connectedKeys.has(key)) previousInputSignatures.delete(key)
       }
 
-      const activeNativeController =
-        activeGamepadKey === nativeControllerKey && nativeController?.connected
+      const activeNativeController = nativeControllers.connected.some(
+        (state) => activeGamepadKey === `native:${state.id}`
+      )
       const activePadStillConnected = pads.find((pad) => gamepadKey(pad) === activeGamepadKey)
       const nextActivePad =
         padWithNewActivity ??
@@ -382,26 +383,17 @@ export function useGamepadNavigation(): void {
     let consumeAttractWake = false
     function pollGamepads(now: number): void {
       const pads = Array.from(navigator.getGamepads?.() ?? []).filter(
-        (pad): pad is Gamepad => pad !== null
+        (pad): pad is Gamepad => pad !== null && nativeControllers.acceptsGamepad(pad.id)
       )
-      const currentNativeController = nativeController
-      const hasNativeController = currentNativeController?.connected === true
-      const hasNativeControllerActivity =
-        currentNativeController !== null &&
-        hasNativeController &&
-        (currentNativeController.buttons !== 0 ||
-          currentNativeController.axisX !== 0 ||
-          currentNativeController.axisY !== 0)
+      const nativePads = nativeControllers.connected
+      const hasNativeController = nativePads.length > 0
+      const active = nativePads.filter(nativeInputActive).at(-1)
       const hasGamepadActivity = updateActiveController(pads)
-      if (hasNativeControllerActivity && currentNativeController) {
-        // Prefer the exact Valve identity when Steam Input exposes the same
-        // physical controller a second time as a generic Xbox-compatible pad.
-        activeGamepadKey = nativeControllerKey
-        useControllerStore
-          .getState()
-          .setActiveController('steam', currentNativeController.id)
+      if (active) {
+        activeGamepadKey = `native:${active.id}`
+        useControllerStore.getState().setActiveController(active.family, active.id)
       }
-      const hasControllerActivity = hasGamepadActivity || hasNativeControllerActivity
+      const hasControllerActivity = hasGamepadActivity || !!active
       const carePreferences = attractPreferences.getState()
       const attract = useAttractModeStore.getState()
       // Vitrina y cuidado OLED comparten el reloj. Si la capa está puesta,
@@ -421,22 +413,22 @@ export function useGamepadNavigation(): void {
         return
       }
       const anyButtonPressed = (buttonIndex: number): boolean =>
-        pads.some((pad) => isPressed(pad.buttons[buttonIndex])) ||
-        nativeControllerButtonPressed(currentNativeController, buttonIndex)
+        pads.some((pad) => isPressed(pad.buttons[gamepadButtonIndex(pad, buttonIndex)])) ||
+        nativePads.some((pad) => nativeControllerButtonPressed(pad, buttonIndex))
 
       const directionPressed: Record<NavDirection, boolean> = {
         up: pads.some(
           (pad) => isPressed(pad.buttons[DPAD_UP]) || (pad.axes[1] ?? 0) < -STICK_DEADZONE
-        ) || anyButtonPressed(DPAD_UP) || currentNativeController?.axisY === -1,
+        ) || anyButtonPressed(DPAD_UP) || nativePads.some((pad) => pad.axisY === -1),
         down: pads.some(
           (pad) => isPressed(pad.buttons[DPAD_DOWN]) || (pad.axes[1] ?? 0) > STICK_DEADZONE
-        ) || anyButtonPressed(DPAD_DOWN) || currentNativeController?.axisY === 1,
+        ) || anyButtonPressed(DPAD_DOWN) || nativePads.some((pad) => pad.axisY === 1),
         left: pads.some(
           (pad) => isPressed(pad.buttons[DPAD_LEFT]) || (pad.axes[0] ?? 0) < -STICK_DEADZONE
-        ) || anyButtonPressed(DPAD_LEFT) || currentNativeController?.axisX === -1,
+        ) || anyButtonPressed(DPAD_LEFT) || nativePads.some((pad) => pad.axisX === -1),
         right: pads.some(
           (pad) => isPressed(pad.buttons[DPAD_RIGHT]) || (pad.axes[0] ?? 0) > STICK_DEADZONE
-        ) || anyButtonPressed(DPAD_RIGHT) || currentNativeController?.axisX === 1
+        ) || anyButtonPressed(DPAD_RIGHT) || nativePads.some((pad) => pad.axisX === 1)
       }
 
       // Hardware Control owns global/background controller input in the main
@@ -551,13 +543,10 @@ export function useGamepadNavigation(): void {
       window
     )
     const removeNativeControllerListener = window.api.controllerInput.onState((snapshot) => {
-      nativeController = snapshot
-      if (
-        snapshot.connected &&
-        (snapshot.buttons !== 0 || snapshot.axisX !== 0 || snapshot.axisY !== 0)
-      ) {
-        activeGamepadKey = nativeControllerKey
-        useControllerStore.getState().setActiveController('steam', snapshot.id)
+      nativeControllers.update(snapshot)
+      if (nativeInputActive(snapshot)) {
+        activeGamepadKey = `native:${snapshot.id}`
+        useControllerStore.getState().setActiveController(snapshot.family, snapshot.id)
       }
       wakePolling()
     })
@@ -578,10 +567,7 @@ export function useGamepadNavigation(): void {
       // Triton report. While a native control is held, the raw state is the
       // single owner so one press never advances or activates twice.
       if (
-        nativeController?.connected &&
-        (nativeController.buttons !== 0 ||
-          nativeController.axisX !== 0 ||
-          nativeController.axisY !== 0) &&
+        nativeControllers.connected.some(nativeInputActive) &&
         CONTROLLER_EMULATED_KEYBOARD_INPUTS.has(e.key)
       ) {
         e.preventDefault()

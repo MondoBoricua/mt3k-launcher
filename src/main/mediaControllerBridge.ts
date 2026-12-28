@@ -1,3 +1,5 @@
+import { NintendoHidReader } from './nintendoHidReader'
+import { nintendoMediaMask } from '../shared/nintendoController'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { unlink, writeFile } from 'node:fs/promises'
@@ -114,6 +116,9 @@ export class MediaControllerBridge {
   private backHoldTimer: NodeJS.Timeout | null = null
   private xinputMask = 0
   private dualSenseMask = 0
+  private nintendo?: NintendoHidReader
+  private nintendoMasks = new Map<string, number>()
+  private nintendoMask = 0
   private mask = 0
   private previousMask = 0
   private blockedUntilReleaseMask = 0
@@ -142,19 +147,26 @@ export class MediaControllerBridge {
     this.dispose()
     const generation = this.monitorGeneration
 
-    const [xinputReady, dualSenseReady] = await Promise.all([
+    this.nintendo = new NintendoHidReader()
+    this.nintendo.poll()
+    const [, xinputReady, dualSenseReady] = await Promise.all([
+      this.nintendo.discovery,
       this.startMonitor('xinput', XINPUT_MONITOR_SCRIPT, generation),
       this.startMonitor('dualsense', createDualSenseMediaMonitorScript(), generation)
     ])
-    const available =
-      generation === this.monitorGeneration &&
-      ((xinputReady && this.xinputChild !== null) ||
-        (dualSenseReady && this.dualSenseChild !== null))
+    if (generation !== this.monitorGeneration) return false
+    this.pollNintendo()
+    const available = this.nintendoMasks.size > 0 ||
+      (xinputReady && this.xinputChild) || (dualSenseReady && this.dualSenseChild)
     if (!available) {
       this.dispose()
       return false
     }
+    this.startInputTimer(handlers)
+    return true
+  }
 
+  private startInputTimer(handlers: MediaControllerHandlers): void {
     this.blockedUntilReleaseMask = this.mask
     this.previousMask = 0
 
@@ -185,6 +197,7 @@ export class MediaControllerBridge {
     }
 
     this.inputTimer = setInterval(() => {
+      this.pollNintendo()
       this.blockedUntilReleaseMask &= this.mask
       currentInputMask = this.mask & ~this.blockedUntilReleaseMask
       const contextVersion = this.inputContextVersion
@@ -245,7 +258,6 @@ export class MediaControllerBridge {
       }
       if (this.inputContextVersion === contextVersion) this.previousMask = currentInputMask
     }, 32)
-    return true
   }
 
   private async startMonitor(
@@ -339,14 +351,7 @@ export class MediaControllerBridge {
         if (this.dualSenseScriptPath === scriptPath) this.dualSenseScriptPath = null
       }
       this.setSourceMask(source, 0)
-      // A crashed monitor is not a physical button release. Removing its bits
-      // from the previous frame prevents an accidental Back action on failure.
-      this.previousMask &= this.mask
-      if ((this.mask & MEDIA_BUTTONS.b) === 0) {
-        if (this.backHoldTimer) clearTimeout(this.backHoldTimer)
-        this.backHoldTimer = null
-        this.backHoldTriggered = false
-      }
+      this.sourceLost()
     }
     controllerProcess.once('exit', handleProcessEnd)
     controllerProcess.once('error', handleProcessEnd)
@@ -354,15 +359,45 @@ export class MediaControllerBridge {
     return readyPromise
   }
 
+  private sourceLost(): void {
+    // A vanished input source is not a physical Back release.
+    if ((this.mask & MEDIA_BUTTONS.b) !== 0) return
+    this.previousMask &= ~MEDIA_BUTTONS.b
+    if (this.backHoldTimer) clearTimeout(this.backHoldTimer)
+    this.backHoldTimer = null
+    this.backHoldTriggered = false
+  }
+
+  private pollNintendo(): void {
+    const next = new Map<string, number>()
+    for (const { path, state } of this.nintendo?.poll() ?? []) {
+      next.set(path, state ? nintendoMediaMask(state) : 0)
+    }
+    this.nintendoMask = combineMediaInputMasks(...next.values())
+    this.combineSources()
+    for (const [path, mask] of this.nintendoMasks) {
+      if (!next.has(path) && (mask & MEDIA_BUTTONS.b)) this.sourceLost()
+    }
+    this.nintendoMasks = next
+  }
+
   private setSourceMask(source: MediaMonitorSource, mask: number): void {
     const normalizedMask = Number.isFinite(mask) ? Math.max(0, Math.trunc(mask)) : 0
     if (source === 'xinput') this.xinputMask = normalizedMask
     else this.dualSenseMask = normalizedMask
-    this.mask = combineMediaInputMasks(this.xinputMask, this.dualSenseMask)
+    this.combineSources()
+  }
+
+  private combineSources(): void {
+    this.mask = combineMediaInputMasks(this.xinputMask, this.dualSenseMask, this.nintendoMask)
   }
 
   dispose(): void {
     this.monitorGeneration += 1
+    this.nintendo?.dispose()
+    this.nintendo = undefined
+    this.nintendoMasks.clear()
+    this.nintendoMask = 0
     if (this.inputTimer) clearInterval(this.inputTimer)
     if (this.backHoldTimer) clearTimeout(this.backHoldTimer)
     this.inputTimer = null

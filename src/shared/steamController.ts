@@ -26,8 +26,8 @@ export type NavigationAxisValue = -1 | 0 | 1
  * introducing a second navigation path.
  */
 export interface NativeControllerInputSnapshot {
-  family: 'steam'
-  id: 'steam-controller-2'
+  family: 'steam' | 'nintendo'
+  id: 'steam-controller-2' | 'nintendo-switch'
   connected: boolean
   buttons: number
   axisX: NavigationAxisValue

@@ -2104,7 +2104,7 @@ export const english = {
       'Choose a deliberate shortcut that is unlikely to trigger during normal play.',
     'settings.hardwareControl.button.menu': 'Menu / Start',
     'settings.hardwareControl.button.view': 'View / Select',
-    'settings.hardwareControl.button.guide': 'Xbox / Guide',
+    'settings.hardwareControl.button.guide': 'Xbox / Guide / HOME',
     'settings.hardwareControl.button.playstation': 'PlayStation button',
     'settings.hardwareControl.button.a': 'A button',
     'settings.hardwareControl.button.b': 'B button',
@@ -2125,7 +2125,7 @@ export const english = {
       'A longer hold reduces accidental activation while playing.',
     'settings.hardwareControl.seconds': '{seconds} s',
     'settings.hardwareControl.compatibility':
-      'Runs locally on Windows with XInput controllers and native DualSense / DualSense Edge support. Xbox / Guide support depends on the controller driver.',
+      'Runs locally on Windows with XInput controllers, native DualSense / DualSense Edge support and Nintendo Switch controllers (Pro Controller, Joy-Con and licensed pads). Xbox / Guide support depends on the controller driver. If HOME opens Steam, turn off "Guide button focuses Steam" in Steam > Settings > Controller.',
     'settings.hardwareControl.status.disabled': 'Off',
     'settings.hardwareControl.status.starting': 'Starting',
     'settings.hardwareControl.status.waiting': 'Waiting for controller',

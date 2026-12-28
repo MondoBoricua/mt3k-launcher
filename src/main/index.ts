@@ -1,3 +1,4 @@
+import { NintendoControllerInputService } from './nintendoControllerInput'
 import { profileMigrationAllowed } from './legacyUserDataPath'
 import { diagnosticLog, logReadyDiagnostics } from './diagnosticLogStartup'
 import { runStartupDataBackupAfterLock } from './dataBackupStartup'
@@ -251,11 +252,19 @@ function createWindow(
   })
 
   const steamControllerInput = new SteamControllerInputService(mainWindow)
+  const nintendoControllerInput = new NintendoControllerInputService(mainWindow)
   steamControllerInput.start()
-  mainWindow.once('closed', () => steamControllerInput.dispose())
+  nintendoControllerInput.start()
+  mainWindow.once('closed', () => {
+    steamControllerInput.dispose()
+    nintendoControllerInput.dispose()
+  })
 
   registerIpcHandlers(mainWindow, {
-    setSteamControllerPaused: (paused) => steamControllerInput.setPaused(paused),
+    setSteamControllerPaused: (paused) => {
+      steamControllerInput.setPaused(paused)
+      nintendoControllerInput.setPaused(paused)
+    },
     startedInBackground: startInBackground
   })
 
