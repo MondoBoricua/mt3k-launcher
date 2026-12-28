@@ -65,7 +65,7 @@ export function decodeNintendoReport(data: Uint8Array, device: NintendoDevice = 
     if (face & 0x10) buttons |= 0x100
     if (face & 0x20) buttons |= 0x200
     state.leftTrigger = face & 0x40 ? 255 : 0
-    state.rightTrigger = face & 0x80 ? 255 : 0
+    state.rightTrigger = (face | system) & 0x80 ? 255 : 0
     buttons |= hats[data[3]] ?? 0
     const axis = (i: number) => (data[i] | (data[i + 1] << 8)) - 0x8000
     state.x = axis(4)

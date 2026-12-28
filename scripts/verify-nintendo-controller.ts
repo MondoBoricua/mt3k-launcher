@@ -97,6 +97,12 @@ for (const [label, mask, basic, extended] of cases) {
     assert.equal(nintendoMediaMask(state), mask & 0x3f31f, label)
   }
 }
+for (const report of [simple(0x80), simple(0, 0x80), simple(0x80, 0x80)]) {
+  for (const kind of ['pro', 'licensed'] as const) {
+    assert.deepEqual(decodeNintendoReport(report, kind), { ...idle, rightTrigger: 255 }, 'ZR only')
+  }
+  assert.deepEqual(decodeNintendoReport(report, 'joy-con'), idle)
+}
 for (const data of [simple(0, 32), full(0, 32)]) {
   assert.ok(decode(data).capture)
   assert.deepEqual(nintendoSnapshot(decode(data)), nintendoSnapshot(idle))
@@ -262,6 +268,23 @@ finishWait!()
 await turn()
 assert.deepEqual(events, ['cancel', 'wait', 'close', 'free'])
 pauseWait = false
+events.length = 0
+let finishOpen: ((value: NintendoHidPort) => void) | undefined
+const opening = new NintendoHidReader({
+  async list() { return [path] },
+  open() { return new Promise<NintendoHidPort>((resolve) => { finishOpen = resolve }) }
+})
+opening.poll(0)
+const discovery = opening.discovery
+await turn()
+assert.ok(finishOpen)
+opening.dispose()
+assert.deepEqual(events, [])
+finishOpen(port())
+assert.equal(await discovery, true)
+assert.deepEqual(events, ['close', 'free'])
+assert.equal(opening['devices'].size, 0, 'a late open must not register after disposal')
+console.log('Alternate ZR and disposal during pending open passed')
 console.log('Pending reads, bounded drain, retry, disconnect and ordered teardown passed')
 
 const home = decode(simple(0, 16))
