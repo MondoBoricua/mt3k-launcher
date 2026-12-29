@@ -18,7 +18,7 @@ const intentionallyNonCyrillicRussianValues = new Set([
   'ORBIT', 'GeForce NOW', 'GOG', 'PlayStation', 'EA', 'Ubisoft', 'Xbox Game Pass',
   'Game Pass', 'RetroAchievements', 'Steam Store', 'SteamGridDB',
   'Steam · Epic · GOG · Xbox · Instant Gaming', 'ORBIT Core', 'Hardware Control',
-  'Menu / Start', 'View / Select', 'Xbox / Guide', 'Patreon', 'ORBIT Horizon',
+  'Menu / Start', 'View / Select', 'Xbox / Guide / HOME', 'Patreon', 'ORBIT Horizon',
   'KB{ids}', 'NVIDIA', 'AMD', 'Intel', 'Shift', 'Caps Lock', 'Backspace',
   'Orbit', 'Nova', 'Plus', 'MT3K', 'MT3K Launcher', 'MT3K Core', 'MT3K Horizon', 'Lossless Scaling', 'MT3K Pulse', 'MT3K Ambient', 'Pulse', 'Drift', 'Ember', 'Pixel', 'Xbox / Microsoft Store', 'xCloud', 'Xbox Cloud Gaming', 'Xbox Cloud Gaming (xCloud)',
   'Amazon Games'

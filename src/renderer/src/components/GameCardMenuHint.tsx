@@ -1,4 +1,5 @@
 import { useControllerStore } from '@renderer/state/controllerStore'
+import { CONTROLLER_BUTTON_LABELS } from '@renderer/lib/controllerProfile'
 import xboxMenuIcon from '@renderer/assets/icons/xbox-menu.png'
 
 interface Props {
@@ -22,6 +23,10 @@ export function GameCardMenuHint({
     >
       {controllerFamily === 'xbox' ? (
         <img src={xboxMenuIcon} alt="" className="block h-full w-full" />
+      ) : controllerFamily === 'nintendo' ? (
+        <span className="flex h-full w-full items-center justify-center rounded-full bg-[#7d8992] text-2xl font-bold leading-none text-white">
+          {CONTROLLER_BUTTON_LABELS.nintendo.menu}
+        </span>
       ) : (
         <span className="flex h-full w-full items-center justify-center rounded-full bg-[#7d8992] shadow-[inset_0_1px_1px_rgba(255,255,255,0.2)]">
           <span className="flex h-[19px] w-[12px] flex-col items-center justify-center gap-[2px] rounded-[5px] border-[1.5px] border-white/90 px-[2px]">

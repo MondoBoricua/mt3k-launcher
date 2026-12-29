@@ -2,6 +2,15 @@
 
 MT3K Launcher lo desarrolla y mantiene MT3K. Empezó como la MT3K Edition, un fork de ORBIT 0.1.4. Las versiones mantienen el formato `X.Y.Z-mt3k.N` para que las actualizaciones dentro de la app sigan funcionando.
 
+## 0.1.4-mt3k.28
+
+Base: ORBIT 0.1.4 con los cambios de 0.1.4-mt3k.27.
+
+### Novedades
+
+- **Mandos de Nintendo Switch.** El launcher ya funciona con el Pro Controller, los Joy-Con y los mandos con licencia de otras marcas por Bluetooth, también dentro de Netflix y las demás web apps. La A acepta y la B vuelve atrás, como en la consola, y en pantalla salen los nombres de los botones de Nintendo. Los mandos de Switch 2 todavía no están incluidos.
+- **HOME para volver al launcher.** En *Ajustes > Hardware > Control de hardware*, activa *Traer MT3K Launcher al frente* y elige *Xbox / Guía / HOME*. Al mantener HOME pulsado, el launcher vuelve al frente desde un juego o desde Steam. Si un toque corto te abre Steam, apaga *El botón Guía se centra en Steam* en *Steam > Configuraciones > Control*.
+
 ## 0.1.4-mt3k.27
 
 Base: ORBIT 0.1.4 con los cambios de 0.1.4-mt3k.26.

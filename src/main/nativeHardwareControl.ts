@@ -1,3 +1,5 @@
+import { NintendoHidReader, warnNintendo } from './nintendoHidReader'
+import { nintendoReading } from '../shared/nintendoController'
 import { EventEmitter } from 'node:events'
 import type { BrowserWindow } from 'electron'
 import koffi from 'koffi'
@@ -27,8 +29,14 @@ export class NativeHardwareControl extends EventEmitter {
   private nextEnumeration = 0
   private disposed = false
 
-  constructor(private readonly window: BrowserWindow, settings: OrbitSettings) {
-    super(); this.settings = settings
+  private readonly window: BrowserWindow
+  private nintendo?: NintendoHidReader
+  private nintendoKeys = new Set<string>()
+
+  constructor(window: BrowserWindow, settings: OrbitSettings) {
+    super()
+    this.window = window
+    this.settings = settings
   }
   getStatus(): HardwareControlStatus { return { ...this.status } }
   updateSettings(settings: OrbitSettings): void {
@@ -45,6 +53,7 @@ export class NativeHardwareControl extends EventEmitter {
     }
     try {
       this.initialize()
+      if (settings.hardwareControlButton !== 'playstation') this.nintendo = new NintendoHidReader()
       this.publish({ state: 'ready', connectedControllers: 0 })
       this.timer = setInterval(() => this.poll(), 32)
       this.poll()
@@ -145,11 +154,23 @@ export class NativeHardwareControl extends EventEmitter {
       if (reading) { this.devices.set(key, reading); this.sample(key, reading, performance.now()) }
     }
   }
-  private poll(): void {
+  private sampleNintendo(now: number): number {
+    const seen = new Set<string>()
     try {
-      const now = performance.now()
+      for (const { path, state } of this.nintendo?.poll(now) ?? []) {
+        const key = `nintendo:${path}`
+        seen.add(key)
+        if (state) this.sample(key, nintendoReading(state), now)
+      }
+    } catch (error) { warnNintendo(error) }
+    for (const key of this.nintendoKeys) if (!seen.has(key)) this.forgetDevice(key)
+    this.nintendoKeys = seen
+    return seen.size
+  }
+  private poll(now = performance.now()): void {
+    try {
       if (now >= this.nextEnumeration) { this.enumerate(); this.nextEnumeration = now + 2000 }
-      let count = this.devices.size
+      let count = this.devices.size + this.sampleNintendo(now)
       if (this.settings.hardwareControlButton !== 'playstation' && this.getState) {
         const buffer = Buffer.alloc(32)
         for (let i = 0; i < 4; i++) {
@@ -191,6 +212,9 @@ export class NativeHardwareControl extends EventEmitter {
   private stop(): void {
     if (this.timer) clearInterval(this.timer)
     this.timer = undefined
+    this.nintendo?.dispose()
+    this.nintendo = undefined
+    this.nintendoKeys.clear()
     if (this.rawRegistered) {
       this.registerRaw?.(this.registration(1, 0n), 2, 8 + pointerSize)
       this.rawRegistered = false

@@ -1,6 +1,7 @@
-import { isSteamControllerGamepadId } from '@shared/steamController'
+import { isSteamControllerGamepadId, type NativeControllerInputSnapshot } from '../../../shared/steamController'
+import { isLicensedNintendoGamepad } from '../../../shared/nintendoController'
 
-export type ControllerFamily = 'xbox' | 'playstation' | 'steam'
+export type ControllerFamily = 'xbox' | 'playstation' | 'steam' | 'nintendo'
 
 export type ControllerButtonId =
   | 'south'
@@ -20,6 +21,21 @@ export type ControllerButtonId =
 export type ControllerButtonLabels = Record<ControllerButtonId, string>
 
 export const CONTROLLER_BUTTON_LABELS: Record<ControllerFamily, ControllerButtonLabels> = {
+  nintendo: {
+    south: 'A',
+    east: 'B',
+    west: 'X',
+    north: 'Y',
+    leftBumper: 'L',
+    rightBumper: 'R',
+    leftTrigger: 'ZL',
+    rightTrigger: 'ZR',
+    menu: '+',
+    view: '−',
+    guide: 'HOME',
+    leftStick: 'LS',
+    rightStick: 'RS'
+  },
   xbox: {
     south: 'A',
     east: 'B',
@@ -74,6 +90,8 @@ export const CONTROLLER_BUTTON_LABELS: Record<ControllerFamily, ControllerButton
 export function detectControllerFamily(gamepadId: string): ControllerFamily {
   const normalizedId = gamepadId.toLowerCase()
   if (isSteamControllerGamepadId(gamepadId)) return 'steam'
+  if (/(?:vendor[:= ]+|vid[_:-]?)(?:0x)?057e\b|\b057e[-_:]/.test(normalizedId) ||
+      isLicensedNintendoGamepad(gamepadId)) return 'nintendo'
   const isPlayStation =
     normalizedId.includes('dualsense') ||
     normalizedId.includes('dualshock') ||
@@ -104,4 +122,33 @@ export function getGamepadInputSignature(gamepad: Gamepad): string {
     .join(',')
 
   return pressedButtons || activeAxes ? `${pressedButtons}|${activeAxes}` : ''
+}
+
+// Chromium standardizes by position. ORBIT actions follow the printed letters.
+export function gamepadButtonIndex(pad: Pick<Gamepad, 'id' | 'mapping'>, index: number): number {
+  if (index < 4 && pad.mapping === 'standard' && detectControllerFamily(pad.id) === 'nintendo') {
+    return index ^ 1
+  }
+  return index
+}
+
+export function nativeInputActive(state: NativeControllerInputSnapshot): boolean {
+  return state.connected && !!(state.buttons || state.axisX || state.axisY)
+}
+
+export class NativeControllerStates {
+  private readonly byFamily = new Map<NativeControllerInputSnapshot['family'], NativeControllerInputSnapshot>()
+
+  update(snapshot: NativeControllerInputSnapshot): void {
+    this.byFamily.delete(snapshot.family)
+    if (snapshot.connected) this.byFamily.set(snapshot.family, snapshot)
+  }
+
+  get connected(): NativeControllerInputSnapshot[] {
+    return [...this.byFamily.values()]
+  }
+
+  acceptsGamepad(id: string): boolean {
+    return !this.byFamily.has('nintendo') || !isLicensedNintendoGamepad(id)
+  }
 }
